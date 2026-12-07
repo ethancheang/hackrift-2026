@@ -1,0 +1,18 @@
+# Local environment settings and private keys
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# Operating system and editor files
+.DS_Store
+Thumbs.db
+.idea/
+*.swp
+
+# Local builds, coverage reports and logs
+/build/
+/dist/
+/coverage/
+*.log
