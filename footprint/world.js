@@ -213,13 +213,19 @@ export { inside };
 export const LIBRARY = [[1240,180],[1398,165],[1398,320],[1320,345]].map(P);
 export const LIBRARY_ENTRY = [[1360,300],[1398,300],[1398,405],[1360,405]].map(P);
 const bridgePaths = BRIDGES.map(b => b.path.map(P));
+// Level 5 corridors inside the towers, running along each atrium, so the bridges
+// lead somewhere: W5 wings <- W4 Link Bridge -> W3 wings -> W2 Canopy Walk -> Library.
+const indoorPaths = [
+  [[605, 1068], [592, 1097], [362, 1097], [322, 1060], [322, 830]],
+  [[940, 1060], [962, 1092], [1248, 1092], [1300, 1058], [1328, 1030], [1340, 880], [1346, 760], [1365, 735]]
+].map(path => path.map(P));
 function corridor(a,b,width=3.6) {
   const dx=b[0]-a[0], dz=b[1]-a[1], len=Math.hypot(dx,dz), nx=-dz/len*width/2, nz=dx/len*width/2;
   // Small overlapping ends keep the inset corridors connected at bends.
   const ex=dx/len*.75, ez=dz/len*.75;
   return [[a[0]-ex+nx,a[1]-ez+nz],[a[0]-ex-nx,a[1]-ez-nz],[b[0]+ex-nx,b[1]+ez-nz],[b[0]+ex+nx,b[1]+ez+nz]];
 }
-export const UPPER_AREAS = [...bridgePaths.flatMap(path=>path.slice(1).map((b,i)=>corridor(path[i],b))),LIBRARY,LIBRARY_ENTRY];
+export const UPPER_AREAS = [...[...bridgePaths, ...indoorPaths].flatMap(path=>path.slice(1).map((b,i)=>corridor(path[i],b))),LIBRARY,LIBRARY_ENTRY];
 const rect = (x,z,w,d) => [[x-w/2,z-d/2],[x+w/2,z-d/2],[x+w/2,z+d/2],[x-w/2,z+d/2]];
 const shelves = [[1332,215],[1362,215],[1338,255],[1368,255]].map(P);
 const tables = [[1368,295],[1335,300]].map(P);
@@ -246,12 +252,6 @@ function inset(pts,r) {
   return lines.map((l,i)=>{const prev=lines[(i+lines.length-1)%lines.length],cross=prev.d[0]*l.d[1]-prev.d[1]*l.d[0];const q=[l.a[0]-prev.a[0],l.a[1]-prev.a[1]],t=(q[0]*l.d[1]-q[1]*l.d[0])/cross;return [prev.a[0]+prev.d[0]*t,prev.a[1]+prev.d[1]*t];});
 }
 const safeAreas=UPPER_AREAS.map(p=>inset(p,.55));
-// W5's facade meets the first bridge exactly at its endpoint. Retreat the two
-// end vertices by a body width so neither the player nor an NPC clips that wall.
-{
-  const [a,b]=bridgePaths[0],len=Math.hypot(b[0]-a[0],b[1]-a[1]);
-  for(const i of [0,1]){safeAreas[0][i][0]+=(b[0]-a[0])/len*.9;safeAreas[0][i][1]+=(b[1]-a[1])/len*.9;}
-}
 function project(p,pts) {
   if(inside([p.x,p.z],pts)) return [p.x,p.z];
   let best,dist=Infinity;
@@ -305,7 +305,7 @@ function buildUpper(scene) {
     box(2,.15,.5,x,UPPER_Y+.5,z,wood,angle);
     UPPER_OBSTACLES.push(rect(x,z,2.2,.65));
   }
-  for(const path of bridgePaths) for(let i=0;i<path.length-1;i++){const a=path[i],b=path[i+1];for(let t=.2;t<1;t+=.3)box(.7,.08,.35,a[0]+(b[0]-a[0])*t,UPPER_Y+3.2,a[1]+(b[1]-a[1])*t,glow);}
+  for(const path of [...bridgePaths, ...indoorPaths]) for(let i=0;i<path.length-1;i++){const a=path[i],b=path[i+1];for(let t=.2;t<1;t+=.3)box(.7,.08,.35,a[0]+(b[0]-a[0])*t,UPPER_Y+3.2,a[1]+(b[1]-a[1])*t,glow);}
   for(const [px,py] of [[1330,220],[1375,260],[1365,310]]){const [x,z]=P([px,py]);box(1.4,.1,.8,x,UPPER_Y+3.2,z,glow);const light=new THREE.PointLight('#ffdba0',9,13,2);light.position.set(x,UPPER_Y+2.8,z);scene.add(light);}
   for(const lift of LIFTS) {
     const y=lift.level==='upper'?UPPER_Y:0,[x,z]=lift.p,fx=Math.sin(lift.angle),fz=Math.cos(lift.angle);
