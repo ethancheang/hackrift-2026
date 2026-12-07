@@ -10,7 +10,7 @@ A player who has been active online walks through a crowded SIT Campus Heart. A 
 
 | Module | Responsibility | Depends on |
 |---|---|---|
-| [`session`](SPEC-session.md) | Collect the volunteer's name, LinkedIn URL, and consent for a live self-search, or start a labelled prepared session. | None |
+| [`session`](SPEC-session.md) | Bind the volunteer’s host-confirmed name and LinkedIn URL to a live session and require their consent before discovery, or start a labelled prepared session. | None |
 | [`playable-space`](SPEC-playable-space.md) | Provide the campus geometry, movement, third-person camera, crowd, and reachable places for encounters. | None |
 | [`findings`](SPEC-findings.md) | Discover and connect evidence, resolve attribution where possible, and supply source-backed findings or clearly identified prepared data. | `session` |
 | [`exposure-assessment`](SPEC-exposure-assessment.md) | Assess the potential consequences of attributed findings and explain the judgement and limits of the search. | `findings` |

@@ -26,7 +26,7 @@ Each task has one owner. Every numbered prerequisite belongs to that owner. Loca
 **Scope:** S · **Likely files:** Discovery adapter and its tests
 
 - [ ] **Acceptance.** Handle start, completion, interruption, and session end. An interrupted run preserves verified evidence and reports incomplete coverage.
-- [ ] **Verify locally.** Use a local caller with consent off and on. Check zero provider calls before consent and one start afterwards. Interrupt after one result and deliver a late event from the old session. Check session isolation.
+- [ ] **Verify locally.** Use a local caller that models the session gate. Inspect the provider input on an authorised start and confirm it receives only the bound name and URL. Interrupt after one result and deliver a late event from the old session. Check session isolation.
 
 ### T7 Resolve attribution and preserve supporting pages
 
@@ -82,8 +82,8 @@ Each task has one owner. Every numbered prerequisite belongs to that owner. Loca
 
 **Scope:** S · **Likely files:** Frontend session adapter and encounter UI
 
-- [ ] **Acceptance.** Route answer and skip through the session interface. Show incomplete status on failure and require an explicit choice to start replay or fictional mode.
-- [ ] **Verify locally.** Drive both clarification branches and an interrupted session from a local double. Verify the prompt ID, callback, new mode label, and cleared results on restart.
+- [ ] **Acceptance.** Read `pendingClarification` from the snapshot, display its `question`, and submit the answer or skip with its `promptId`. Show incomplete status on failure and require an explicit choice to start replay or fictional mode.
+- [ ] **Verify locally.** Drive both clarification branches and an interrupted session from a local double. Check the question appears, the callback receives its ID, and a `null` prompt dismisses the NPC question. Check the new mode label and cleared results on restart.
 
 ### T11 Check presentation on the demo machine
 
@@ -106,8 +106,8 @@ Each task has one owner. Every numbered prerequisite belongs to that owner. Loca
 
 **Scope:** M · **Likely files:** Session module, discovery interface binding, and session tests
 
-- [ ] **Acceptance.** Expose the UI operations from the plan. Start the selected provider once after live consent, route clarification replies, and return all available evidence at session end. Keep mode and session ID intact across the flow.
-- [ ] **Verify locally.** Use an in-memory discovery provider and a local UI caller. Start each mode, issue an answer or skip, end after one reveal, and verify the two-record snapshot. Start afresh and reject late results from the prior session.
+- [ ] **Acceptance.** Expose the UI operations from the plan. For live runs, bind the host-confirmed identity server-side, check consent, and start discovery once for the bound pair. Expose `pendingClarification`, forward its answer or skip once, clear it, and return all available evidence at session end. Keep mode and session ID intact across the flow.
+- [ ] **Verify locally.** Use an in-memory discovery provider and a local UI caller. Attempt direct live starts with no binding, no consent, and a substituted name or URL. Verify zero provider calls. Retry with the bound pair and consent and verify one call across duplicate starts. Exercise answer and skip separately and inspect prompt delivery, clearing, and rejection of stale replies. Check prepared modes and the full two-record snapshot on early exit. Start afresh and reject late results from the prior session.
 
 ### T6 Prepare rubric calibration
 
@@ -146,5 +146,5 @@ Each task has one owner. Every numbered prerequisite belongs to that owner. Loca
 
 - [ ] **First playable loop.** Siang Woo connects the UI to Ethan’s real session with fictional findings. Walk, reveal one, end early, and inspect both sources. Repeat in reverse order.
 - [ ] **Private live walkthrough.** Run the same UI and session with Jiro’s live provider. The volunteer checks an independently discovered source against the NPC line and debrief. Record live evidence and timing separately.
-- [ ] **Attribution and assessment.** Exercise answer and skip across the real components. Ethan and a second teammate independently classify the same examples and review disagreements before approving a rubric.
+- [ ] **Attribution and assessment.** Trace the same prompt ID from discovery through the session snapshot to the NPC and back. Exercise answer and skip separately and verify the prompt clears. Ethan and a second teammate independently classify the same examples and review disagreements before approving a rubric.
 - [ ] **Submission rehearsal.** Jiro demonstrates the discovery-failure test and starts a labelled prepared replay. Siang Woo operates the game and checks the UI bindings. Ethan checks scoring, coordinates the pitch, and records results by mode. Review the public display policy and measured timings before a projected live run.

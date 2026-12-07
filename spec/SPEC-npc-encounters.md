@@ -12,7 +12,7 @@ Prefer a softer opening. When three assessed findings are ready for the opening 
 
 1. Provide three assessed fictional findings before play. Observe the preferred opening order. Check every detail in each line against its supporting evidence: a source confirming attendance at a match cannot support a claim that the player scored a goal.
 2. Delay discovery, then release one or two verified findings. Movement remains available while waiting. The game can use the available findings without inventing additional reveals. With zero findings, exploration and ending the session still work.
-3. Supply a clarification request. The NPC can ask, accept an answer or skip, and return control to findings. No candidate-specific reveal occurs while attribution remains unresolved.
+3. Set `pendingClarification` in a session snapshot. The NPC displays its `question` and submits an answer or skip with its `promptId`. When the next snapshot clears the prompt, the NPC dismisses it and the player resumes roaming. No candidate-specific reveal occurs while attribution remains unresolved.
 4. Make the voice service unavailable. The player can read the dialogue and continue. Test public presentation policy for both visual and spoken output once the team chooses it.
 
 ## Boundaries and open questions
