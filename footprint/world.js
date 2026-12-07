@@ -51,7 +51,9 @@ const LABELS = [
   ['Block W6', 450, 680, 49], ['Campus Green', 1110, 760, 8], ['The Node', 1310, 260, 12],
   ['Food Court', 1318, 880, 9], ['Campus Boulevard → Punggol Coast Mall & MRT', 1450, 120, 10]
 ];
-export const MAP_BOUNDS = { x1: P([200, 0])[0], x2: P([1560, 0])[0], z1: P([0, 110])[1], z2: P([0, 1240])[1] };
+// Playable area: the campus heart (Campus Green and the plaza under the W4 bridge).
+// The rest of the campus stays visible as scenery.
+export const MAP_BOUNDS = { x1: P([640, 0])[0], x2: P([1250, 0])[0], z1: P([0, 560])[1], z2: P([0, 1100])[1] };
 export const SPAWN = P([780, 1000]);
 export const FOOTPRINTS = BLOCKS.map(b => ({ name: b.name, kind: b.kind, pts: b.pts.map(P) }));
 export const GREEN_PTS = GREEN.map(P);
@@ -185,6 +187,20 @@ export function buildWorld(scene) {
   scene.add(trunk, crown);
 
   for (const [text, px, py, storeys] of LABELS) { const [x, z] = P([px, py]); label(scene, text, x, storeys + 4, z); }
+
+  // Low hedges mark the edge of the playable area, skipping stretches inside buildings.
+  const hedge = new THREE.InstancedMesh(new THREE.BoxGeometry(2.1, 1.1, 1.2), new THREE.MeshLambertMaterial({ color: '#3f7a3a' }), 400);
+  let hn = 0; const { x1, x2, z1, z2 } = MAP_BOUNDS, hm = new THREE.Matrix4();
+  const edges = [[x1, z1, x2, z1], [x2, z1, x2, z2], [x2, z2, x1, z2], [x1, z2, x1, z1]];
+  for (const [ax, az, bx, bz] of edges) {
+    const len = Math.hypot(bx - ax, bz - az), rot = Math.atan2(bz - az, bx - ax);
+    for (let d = 1; d < len && hn < 400; d += 2) {
+      const x = ax + (bx - ax) * d / len, z = az + (bz - az) * d / len;
+      if (FOOTPRINTS.some(b => inside([x, z], b.pts))) continue;
+      hm.makeRotationY(-rot).setPosition(x, 0.55, z); hedge.setMatrixAt(hn++, hm);
+    }
+  }
+  hedge.count = hn; hedge.castShadow = true; scene.add(hedge);
 
   const colliders = FOOTPRINTS.filter(b => b.kind !== 'podium' || b.name === 'Food Court' || b.name === 'W6').map(b => b.pts);
   return { colliders, inside };
