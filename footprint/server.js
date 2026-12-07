@@ -13,8 +13,9 @@ const MODEL = 'eleven_flash_v2_5'; // lowest latency
 // Only these voices can be requested, so the proxy can't be used as a free TTS service.
 // Singaporean-accent voices from the ElevenLabs library, in the same order as the NPC roles in game.js.
 export const VOICES = ['O3B4h9iVPqH69Lunrme0', 'keq9BWrGRYbiHfZFjX0i', 'i9SZdx1xJqqryIiaFdmN', 'SuG4FbxBzXRts1WBLBrE', 'PHS7Re4X5gu9oeMk7Pms'];
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png' };
-const PUBLIC = new Set(['/index.html', '/game.js', '/persona.js']);
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.glb': 'model/gltf-binary' };
+const PUBLIC = new Set(['/index.html', '/game.js', '/persona.js', '/world.js', '/flow.js']);
+const isPublic = f => PUBLIC.has(f) || (/^\/assets\/[\w\-./]+\.(glb|png)$/.test(f) && !f.includes('..'));
 
 async function tts(req, res) {
   let body = '';
@@ -37,7 +38,7 @@ createServer(async (req, res) => {
     if (req.method === 'POST' && path === '/api/tts') return await tts(req, res);
     if (path === '/api/voices') return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ voices: KEY ? VOICES : [] }));
     const file = path === '/' ? '/index.html' : normalize(path).replaceAll('\\', '/');
-    if (!PUBLIC.has(file)) return res.writeHead(404).end();
+    if (!isPublic(file)) return res.writeHead(404).end();
     res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream' });
     res.end(await readFile(join(root, file)));
   } catch (e) { console.error(e); if (!res.headersSent) res.writeHead(500); res.end(); }

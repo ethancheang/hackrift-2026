@@ -1,43 +1,59 @@
-// Fictional sample profile. The real version replaces this with findings from a
-// public-web search of the consenting player; every item keeps its source.
-// risk: 1 low, 2 medium, 3 high
+﻿// Prepared fictional profile. All links and evidence below are illustrative.
+const first = name => String(name ?? '').trim().split(/\s+/)[0] || 'friend';
 export const FINDINGS = [
   {
-    fact: 'Studies Computer Science (Year 2) at SIT',
+    id: 'home-block', fact: 'Lives near Block 123 in Sengkang (fictional)',
+    source: 'Instagram story highlight showing a block number', url: 'https://www.instagram.com/sample-profile/',
+    evidence: 'Home again · Block 123, Sengkang · playground downstairs',
+    harm: 9, confidence: 0.9,
+    why: 'A visible block number narrows down where someone can find you at home.',
+    fix: 'Remove or crop the block number from public highlights and limit who can see home photos.',
+    line: n => `Eh ${first(n)}, you stay near Block 123 in Sengkang ah? Saw the playground in your story.`
+  },
+  {
+    id: 'run-routine', fact: 'Runs 5 km from home most mornings around 6:30',
+    source: 'Strava public activities', url: 'https://www.strava.com/athletes/sample-profile',
+    evidence: 'Morning Run · 5.02 km · 6:31 AM · Sengkang',
+    harm: 8, confidence: 0.6,
+    why: 'Repeated routes and start times can reveal where you will be and where you live.',
+    fix: 'Hide the start and end of your routes and make activities followers-only in Strava.',
+    clarify: n => `Eh ${first(n)}, you the one who runs along Punggol Waterway in the morning or not?`,
+    line: n => `Morning ${first(n)}! You run five km from home around six thirty most mornings ah?`
+  },
+  {
+    id: 'birthday', fact: 'Birthday is 14 March',
+    source: 'Facebook public About section and birthday wishes', url: 'https://www.facebook.com/sample-profile',
+    evidence: 'Birthday: 14 March · Happy birthday! Hope you enjoy today.',
+    harm: 7, confidence: 0.95,
+    why: 'A birthday adds a personal detail that can make impersonation more convincing.',
+    fix: 'Hide your birthday in About and review the audience for birthday posts on your profile.',
+    line: n => `${first(n)}, fourteen March your birthday right? Got any plans or not?`
+  },
+  {
+    id: 'bank-internship', fact: "Interned in a bank's payments team",
+    source: 'LinkedIn experience', url: 'https://www.linkedin.com/in/sample-profile',
+    evidence: 'Payments Team Intern · Sample Bank · Summer internship',
+    harm: 5, confidence: 0.95,
+    why: 'Scammers can use your team details to impersonate HR or IT with a believable request.',
+    fix: 'Keep the role public if useful, but remove internal team details and verify HR or IT requests separately.',
+    line: n => `${first(n)} ah, how was your internship in the bank payments team? Busy or not?`
+  },
+  {
+    id: 'futsal', fact: 'Plays futsal Thursday nights in Punggol',
+    source: 'Instagram post with location tag', url: 'https://www.instagram.com/p/sample-profile/',
+    evidence: 'Thursday night futsal again! · Location: Punggol',
+    harm: 4, confidence: 0.9,
+    why: 'A regular activity and location give strangers a recurring place to look for you.',
+    fix: 'Remove recurring location tags or share these posts with close friends.',
+    line: n => `Eh ${first(n)}, Thursday night futsal at Punggol again ah? You all play every week?`
+  },
+  {
+    id: 'studies', fact: 'Studies Year 2 Computer Science at SIT',
     source: 'LinkedIn public profile', url: 'https://www.linkedin.com/in/sample-profile',
-    risk: 1, line: n => `Eh ${n}! You Year 2 comp sci at SIT right? I think we same lectorial one leh.`,
-    fix: 'In LinkedIn settings, set your public profile to show only your name and headline.'
-  },
-  {
-    fact: 'Plays futsal on Thursday nights in Punggol',
-    source: 'Instagram public post with location tag', url: 'https://www.instagram.com/sample.profile',
-    risk: 2, line: n => `Oi ${n}! Thursday futsal at Punggol again ah? Last week you score two goal sia, power!`,
-    fix: 'Make your Instagram account private and stop tagging locations you visit every week.'
-  },
-  {
-    fact: 'Interned at a bank in the payments team',
-    source: 'LinkedIn experience section', url: 'https://www.linkedin.com/in/sample-profile',
-    risk: 1, line: n => `${n} ah, your internship at the bank how? Payments team very siong or not?`,
-    fix: 'Scammers use employer details to impersonate HR or IT. Keep the team and manager names off public pages.'
-  },
-  {
-    fact: 'Birthday is 14 March',
-    source: 'Facebook public "About" section and birthday wishes', url: 'https://www.facebook.com/sample.profile',
-    risk: 3, line: n => `Wah ${n}, fourteen March your birthday right? Coming soon already, got plan or not?`,
-    fix: 'Hide your birth date on Facebook. Birthdays are used in security questions and to verify your identity.'
-  },
-  {
-    fact: 'Lives near a specific block in Sengkang',
-    source: 'Instagram story highlight showing a block number', url: 'https://www.instagram.com/sample.profile',
-    risk: 3, line: n => `Eh ${n}, you stay Sengkang right? That block with the playground in your story, I know where one.`,
-    fix: 'Delete posts where your block number, unit or street sign can be seen.'
-  },
-  {
-    fact: 'Runs 5 km from home most mornings around 6:30',
-    source: 'Strava public activities', url: 'https://www.strava.com/athletes/sample',
-    risk: 3, line: n => `Morning ${n}! Still run from your house six thirty every day ah? Same route also, very steady leh.`,
-    fix: 'Turn on Strava privacy zones and make activities visible to followers only.'
+    evidence: 'Singapore Institute of Technology · Computer Science · Year 2',
+    harm: 2, confidence: 0.95,
+    why: 'Course details offer broad context, with less precision than a home location or routine.',
+    fix: 'Review your public profile visibility and choose whether to show your course and year.',
+    line: n => `Eh ${first(n)}, you Year 2 comp sci at SIT right? How is the course so far?`
   }
 ];
-
-export const RISK = { 1: { label: 'Low', points: 8 }, 2: { label: 'Medium', points: 15 }, 3: { label: 'High', points: 22 } };

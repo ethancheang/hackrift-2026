@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Footprint · How much do strangers know?</title>
-<script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js"}}</script>
+<script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js","three/addons/":"https://unpkg.com/three@0.160.0/examples/jsm/"}}</script>
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; font: 16px/1.45 system-ui, sans-serif; color: #17202a; background: #cfe3ea; overflow: hidden; }
@@ -29,6 +29,49 @@
   table { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 14px; }
   th, td { text-align: left; padding: 8px; border-bottom: 1px solid #e3e8ec; vertical-align: top; }
   .risk { font-weight: 700; } .r1 { color: #4d7c0f; } .r2 { color: #b45309; } .r3 { color: #b91c1c; }
+  button { background: #7a1f17; min-height: 44px; }
+  button:hover { filter: brightness(.93); }
+  a { color: #7a1f17; text-underline-offset: 3px; overflow-wrap: anywhere; }
+  :focus-visible { outline: 3px solid #7a1f17; outline-offset: 3px; }
+  ::selection { background: #efd9d5; color: #39130f; }
+  input { accent-color: #7a1f17; caret-color: #7a1f17; }
+  #bubble b { color: #7a1f17; }
+  #choices { position: fixed; z-index: 12; bottom: max(72px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); display: flex; gap: 10px; padding: 14px; width: min(640px, calc(100% - 24px)); background: white; border-radius: 14px; box-shadow: 0 8px 28px #0003; }
+  #choices button { flex: 1; min-height: 54px; }
+  #result { background: #f2f0ed; }
+  #result .wide { width: min(1400px, 100%); max-height: calc(100dvh - 32px); border-radius: 0; }
+  #score { color: #7a1f17; font-variant-numeric: tabular-nums; }
+  .score-scale { font-size: 18px; color: #5b6770; }
+  #prepared-label, #hud-prepared { display: block; font-size: 13px; color: #5b6770; }
+  blockquote { margin: 10px 0 0; overflow-wrap: anywhere; }
+  .finding-status { display: block; margin-top: 8px; font-size: 12px; font-weight: 600; }
+  .not-you { background: #f0f1f2; color: #586069; }
+  .not-you a { color: #586069; }
+  meter { display: block; width: 64px; height: 12px; accent-color: #7a1f17; margin-top: 6px; }
+  .row-choices { display: flex; flex-direction: column; gap: 8px; min-width: 145px; }
+  .row-choices button { font-size: 14px; }
+  .row-choices [aria-pressed=true] { background: #7a1f17; border-color: #7a1f17; color: white; }
+  #choice-summary { font-weight: 600; }
+  th { font-size: 12px; color: #5b6770; }
+  td { overflow-wrap: anywhere; }
+  @media (max-width: 1000px) {
+    #result table, #result tbody, #result tr, #result td { display: block; }
+    #result thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    #result tr { border: 1px solid #d9d5d2; border-radius: 14px; padding: 16px; margin-bottom: 16px; }
+    #result td { border: 0; padding: 6px 0; }
+    #result td::before { content: attr(data-label); display: block; font-size: 12px; font-weight: 700; color: #5b6770; margin-bottom: 3px; }
+    .row-choices { flex-direction: row; flex-wrap: wrap; }
+    .row-choices button { flex: 1; }
+  }
+  @media (max-width: 540px) {
+    .card { padding: 20px; }
+    #hud { gap: 8px; align-items: flex-start; font-size: 12px; }
+    #hud > * { padding: 8px; }
+    #hud button { font-size: 12px; }
+    #choices { flex-direction: column; gap: 8px; bottom: max(16px, env(safe-area-inset-bottom)); }
+    #choices button { min-height: 48px; }
+    #help { max-width: calc(100% - 28px); }
+  }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -45,15 +88,19 @@
   <button id="start" disabled>Start walking</button>
 </form></div>
 
-<div id="hud" hidden><div><b>Footprint</b> · <span id="count">0</span>/<span id="total">0</span> things strangers knew</div><button id="end" class="ghost">End and see my score</button></div>
+<div id="hud" hidden><div><b>Footprint</b> · <span id="count">0</span>/<span id="total">0</span> things strangers knew<span id="hud-prepared">Prepared run · sample profile</span></div><button id="end" class="ghost">End and see my score</button></div>
 <div id="help" hidden>WASD or arrow keys to walk · drag to look around · Space to reply</div>
+<canvas id="minimap" width="220" height="190" hidden></canvas>
 <div id="bubble"><b>Stranger</b><span id="line"></span></div>
 
-<div id="result" class="screen" hidden><div class="card wide">
-  <h2>Your digital footprint score</h2>
-  <div id="score">0</div><p id="band" class="muted"></p>
-  <table><thead><tr><th>What they knew</th><th>Where it came from</th><th>Risk</th><th>How to fix it</th></tr></thead><tbody id="rows"></tbody></table>
-  <p class="muted">Higher score means more of your life is findable by strangers. Every item above came from a public page.</p>
+<div id="choices" hidden></div><div id="result" class="screen" hidden><div class="card wide">
+  <h2 id="debrief-title" tabindex="-1">Your digital footprint</h2>
+  <p><span id="score">0</span><span class="score-scale"> / 100</span></p>
+  <p id="band"></p><p id="prepared-label" hidden></p>
+  <p class="muted">Ranked by potential harm if a stranger knows it. The score describes these findings, not the likelihood of something happening. Findings marked “Not you” do not count.</p>
+  <p>Choose what you want to keep public and what you want to change. Both are valid. These choices are for reflection; they do not change your account settings or the score.</p>
+  <table role="table" aria-label="Findings ranked by potential harm"><thead><tr><th scope="col">Rank</th><th scope="col">Finding</th><th scope="col">Source &amp; evidence</th><th scope="col">Why it ranks here</th><th scope="col">Harm</th><th scope="col">What you can do</th><th scope="col">Your choice</th></tr></thead><tbody id="rows"></tbody></table>
+  <p id="choice-summary" role="status" aria-live="polite"></p>
   <button id="again">Play again</button>
 </div></div>
 
