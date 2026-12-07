@@ -105,7 +105,8 @@ function person(color) {
 const player = person('#c2410c');
 player.position.set(-5, 0, 60);
 
-const NAMES = ['Student with headphones', 'Auntie with a tote bag', 'Guy in a blue cap', 'Girl with a laptop', 'Uncle on his phone', 'Runner in black', 'Student in a hoodie', 'Lady with an umbrella'];
+// One role per voice in server.js (Kai, Jacqueline, Kopi Gao, Alyssa, Amir).
+const NAMES = ['Student with headphones', 'Auntie with a tote bag', 'Uncle on his phone', 'Girl with a laptop', 'Guy in a blue cap'];
 const COLORS = ['#2563eb', '#16a34a', '#7c3aed', '#0891b2', '#ca8a04', '#475569', '#db2777', '#65a30d'];
 const npcs = Array.from({ length: 18 }, (_, i) => {
   const mesh = person(COLORS[i % COLORS.length]);

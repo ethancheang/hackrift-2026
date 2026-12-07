@@ -11,7 +11,8 @@ const KEY = process.env.ELEVENLABS_API_KEY || env.match(/^ELEVENLABS_API_KEY=(.+
 const PORT = Number(process.env.PORT) || 8765;
 const MODEL = 'eleven_flash_v2_5'; // lowest latency
 // Only these voices can be requested, so the proxy can't be used as a free TTS service.
-export const VOICES = ['21m00Tcm4TlvDq8ikWAM', 'pNInz6obpgDQGcFmaJgB', 'EXAVITQu4vr4xnSDxMaL', 'TxGEqnHWrfWFTfGW9XjX', 'AZnzlk1XvdvUeBnXmlld', 'yoZ06aMxZJJ28mfd3POQ'];
+// Singaporean-accent voices from the ElevenLabs library, in the same order as the NPC roles in game.js.
+export const VOICES = ['O3B4h9iVPqH69Lunrme0', 'keq9BWrGRYbiHfZFjX0i', 'i9SZdx1xJqqryIiaFdmN', 'SuG4FbxBzXRts1WBLBrE', 'PHS7Re4X5gu9oeMk7Pms'];
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png' };
 const PUBLIC = new Set(['/index.html', '/game.js', '/persona.js']);
 
