@@ -47,11 +47,6 @@ export const BRIDGES = [
   { y: 4, path: [[605, 1068], [660, 1050], [940, 1060]] },
   { y: 4, path: [[1365, 735], [1380, 560], [1395, 470], [1380, 390]] }
 ];
-const LABELS = [
-  ['Block W3', 1100, 1095, 50], ['Block W5', 470, 1095, 50], ['Block W1 Â· Learning Hub', 1350, 260, 46],
-  ['Block W6', 450, 680, 49], ['Campus Green', 1110, 760, 8], ['The Node', 1310, 260, 12],
-  ['Food Court', 1318, 880, 9], ['Campus Boulevard â†’ Punggol Coast Mall & MRT', 1450, 120, 10]
-];
 // Playable area: the campus heart (Campus Green and the plaza under the W4 bridge).
 // The rest of the campus stays visible as scenery.
 export const MAP_BOUNDS = { x1: P([700, 0])[0], x2: P([1245, 0])[0], z1: P([0, 560])[1], z2: P([0, 1090])[1] };
@@ -103,17 +98,6 @@ function photoTex(url, repeat) {
   const t = loader.load(url);
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
   t.repeat.set(repeat, repeat); return t;
-}
-
-function label(scene, text, x, y, z) {
-  const c = document.createElement('canvas'), g = c.getContext('2d');
-  g.font = 'bold 40px system-ui'; c.width = Math.ceil(g.measureText(text).width) + 36; c.height = 62;
-  g.font = 'bold 40px system-ui'; g.fillStyle = 'rgba(255,255,255,.92)';
-  g.beginPath(); g.roundRect(0, 0, c.width, c.height, 14); g.fill();
-  g.fillStyle = '#7a1f17'; g.fillRect(0, 0, 8, c.height);
-  g.fillStyle = '#1b2228'; g.textBaseline = 'middle'; g.fillText(text, 22, 33);
-  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthWrite: false }));
-  s.scale.set(c.width / 12, c.height / 12, 1); s.position.set(x, y, z); scene.add(s);
 }
 
 function inside([x, z], pts) {
@@ -176,7 +160,6 @@ export function buildWorld(scene) {
   });
   scene.add(trunk, crown);
 
-  for (const [text, px, py, storeys] of LABELS) { const [x, z] = P([px, py]); label(scene, text, x, storeys * STOREY / 4.5 + 3, z); }
 
   // Low hedges mark the edge of the playable area, skipping stretches inside buildings.
   const hedge = new THREE.InstancedMesh(new THREE.BoxGeometry(2.1, 1.1, 1.2), new THREE.MeshLambertMaterial({ color: '#3f7a3a' }), 400);
@@ -244,11 +227,11 @@ export const UPPER_OBSTACLES = [...shelves.map(([x,z])=>rect(x,z,1,4)),...tables
 export const UPPER_IDLE = [[1378,335],[1375,370]].map(P);
 function stop(id,level,px,py,angle,title,group) {return {id,level,p:P([px,py]),angle,title,group};}
 export const LIFTS = [
-  stop('A0','ground',936,1045,-Math.PI/2,'Ground · Plaza','A'),
-  stop('A5','upper',932,1060,-Math.PI/2,'Level 5 · Link Bridge','A'),
-  stop('B0','ground',1234,800,-Math.PI/2,'Ground · Campus Green','B'),
-  stop('B5','upper',1365,729,Math.PI,'Level 5 · Canopy Walk to Library','B'),
-  stop('C5','upper',1386,375,-Math.PI/2,'Level 5 · Library','B')
+  stop('A0','ground',936,1045,-Math.PI/2,'Ground Â· Plaza','A'),
+  stop('A5','upper',932,1060,-Math.PI/2,'Level 5 Â· Link Bridge','A'),
+  stop('B0','ground',1234,800,-Math.PI/2,'Ground Â· Campus Green','B'),
+  stop('B5','upper',1365,729,Math.PI,'Level 5 Â· Canopy Walk to Library','B'),
+  stop('C5','upper',1386,375,-Math.PI/2,'Level 5 Â· Library','B')
 ];
 
 export const GROUND_LOBBIES = LIFTS.filter(d=>d.level==='ground').map(d=>{
@@ -324,7 +307,6 @@ function buildUpper(scene) {
   }
   for(const path of bridgePaths) for(let i=0;i<path.length-1;i++){const a=path[i],b=path[i+1];for(let t=.2;t<1;t+=.3)box(.7,.08,.35,a[0]+(b[0]-a[0])*t,UPPER_Y+3.2,a[1]+(b[1]-a[1])*t,glow);}
   for(const [px,py] of [[1330,220],[1375,260],[1365,310]]){const [x,z]=P([px,py]);box(1.4,.1,.8,x,UPPER_Y+3.2,z,glow);const light=new THREE.PointLight('#ffdba0',9,13,2);light.position.set(x,UPPER_Y+2.8,z);scene.add(light);}
-  const [lx,lz]=P([1378,395]);label(scene,'Library',lx,UPPER_Y+2.7,lz);
   for(const lift of LIFTS) {
     const y=lift.level==='upper'?UPPER_Y:0,[x,z]=lift.p,fx=Math.sin(lift.angle),fz=Math.cos(lift.angle);
     // The landing sits in front of the visible door, safely inside its walkable area.
@@ -338,6 +320,5 @@ function buildUpper(scene) {
     box(1.3,2.25,.25,doorX+fx*.04,y+1.15,doorZ+fz*.04,cream,lift.angle);
     box(.04,2.25,.28,doorX+fx*.06,y+1.15,doorZ+fz*.06,metal,lift.angle);
     box(1.6,.3,.3,doorX,y+2.7,doorZ,glow,lift.angle);
-    label(scene,`LIFT ${lift.id[0]} ${lift.level==='ground'?'?':'?'}`,doorX,y+3.2,doorZ);
   }
 }

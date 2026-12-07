@@ -352,7 +352,7 @@ function openLift(){
   keys.clear();liftOptions=LIFTS.filter(d=>d.group===door.group);
   liftPanel.replaceChildren();const title=document.createElement('h2');title.textContent=`Lift ${door.id[0]}`;liftPanel.append(title);
   liftOptions.forEach((d,i)=>{const button=document.createElement('button');button.textContent=`${i+1}. ${d.title}${d.id===door.id?' (here)':''}`;button.disabled=d.id===door.id;button.addEventListener('click',()=>chooseLift(i));liftPanel.append(button);});
-  const cancel=document.createElement('button');cancel.textContent='Cancel · Esc';cancel.onclick=closeLift;liftPanel.append(cancel);liftPanel.showModal();
+  const cancel=document.createElement('button');cancel.textContent='Cancel Â· Esc';cancel.onclick=closeLift;liftPanel.append(cancel);liftPanel.showModal();
 }
 function chime(){
   try{const AudioContext=window.AudioContext||window.webkitAudioContext;if(!AudioContext)return;chimeContext??=new AudioContext();chimeContext.resume().catch(()=>{});
