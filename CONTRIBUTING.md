@@ -10,7 +10,7 @@
    git switch -c feature/project-brief
    ```
 
-2. Stage the files that belong together. Review them with `git diff --staged` and run `git diff --staged --check` to catch added whitespace errors and conflict markers.
+2. Stage the files that belong together and review them with `git diff --staged`. The [one-time setup](README.md#getting-started) enables a pre-commit hook that rejects new whitespace errors and conflict markers in staged changes. Run `git diff --staged --check` for an early check.
 3. Commit one logical change at a time. Use a type and an imperative summary, such as `docs: describe the project idea` or `fix: handle empty input`.
 4. Push your branch with `git push -u origin HEAD` and open a pull request against `main`. Explain the reason for the change and how you verified it. Ask a teammate to review it and resolve any failed checks before merging.
 
