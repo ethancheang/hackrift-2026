@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
-import { buildWorld, collide, SPAWN, MAP_BOUNDS, FOOTPRINTS, GREEN_PTS, UPPER_Y, UPPER_AREAS, LIBRARY, LIBRARY_ENTRY, LIFTS, UPPER_IDLE, upperWalkable, clampUpper } from './world.js';
+import { buildWorld, collide, SPAWN, MAP_BOUNDS, FOOTPRINTS, GREEN_PTS, FLOORS, floorY, levelAtY, FLOOR_AREAS, LIFTS, ROOMS, floorWalkable, clampFloor, roomAt } from './world.js';
 import { FINDINGS } from './persona.js';
 import { PREPARED_LABEL, revealQueue, needsClarify, askClarify, hideClarify, showDebrief } from './flow.js';
 
@@ -63,11 +63,12 @@ function walkable(x, z) {
   }
   return true;
 }
-function clear(a, b, level = a.y > 7 ? 'upper' : 'ground') {
+function clear(a, b, level = levelAtY(a.y)) {
+  if(levelAtY(a.y)!==levelAtY(b.y))return false;
   const steps = Math.ceil(a.distanceTo(b) / .4);
   for (let i = 0; i <= steps; i++) {
     const t = steps ? i / steps : 0;
-    if (!(level==='upper'?upperWalkable:walkable)(a.x + (b.x-a.x)*t, a.z + (b.z-a.z)*t)) return false;
+    if (!(level>2?((x,z)=>floorWalkable(level,x,z)):walkable)(a.x + (b.x-a.x)*t, a.z + (b.z-a.z)*t)) return false;
   }
   return true;
 }
@@ -80,27 +81,31 @@ for (const n of nodes) for (const [di,dj] of [[1,0],[0,1],[1,1],[1,-1]]) {
   const b = lookup.get(`${n.i+di},${n.j+dj}`); if (b && clear(n.p,b.p)) {n.links.push(b);b.links.push(n);}
 }
 function nearest(p) {
-  return (p.y>7?upperNodes:nodes).slice().sort((a,b) => a.p.distanceToSquared(p)-b.p.distanceToSquared(p)).find(n => clear(p,n.p));
+  return (p.y>0?floorNodes[levelAtY(p.y)]:nodes).slice().sort((a,b) => a.p.distanceToSquared(p)-b.p.distanceToSquared(p)).find(n => clear(p,n.p));
 }
 // A finer graph follows the narrow upper corridors and goes around furniture.
-const upperNodes=[], upperLookup=new Map();
-const allUpper=UPPER_AREAS.flat(), upperBounds={x1:Math.min(...allUpper.map(p=>p[0])),x2:Math.max(...allUpper.map(p=>p[0])),z1:Math.min(...allUpper.map(p=>p[1])),z2:Math.max(...allUpper.map(p=>p[1]))};
-for(let x=Math.floor(upperBounds.x1),i=0;x<=upperBounds.x2;x++,i++)for(let z=Math.floor(upperBounds.z1),j=0;z<=upperBounds.z2;z++,j++){
-  if(upperWalkable(x,z)){const n={p:new THREE.Vector3(x,UPPER_Y,z),i,j,links:[]};upperNodes.push(n);upperLookup.set(`${i},${j}`,n);}
+const floorNodes={}, allUpper=Object.values(FLOOR_AREAS).flat(2);
+const upperBounds={x1:Math.min(...allUpper.map(p=>p[0])),x2:Math.max(...allUpper.map(p=>p[0])),z1:Math.min(...allUpper.map(p=>p[1])),z2:Math.max(...allUpper.map(p=>p[1]))};
+for(const l of FLOORS.filter(l=>l>2)) {
+  const list=floorNodes[l]=[], lookup=new Map();
+  for(let x=Math.floor(upperBounds.x1),i=0;x<=upperBounds.x2;x++,i++)for(let z=Math.floor(upperBounds.z1),j=0;z<=upperBounds.z2;z++,j++) {
+    if(floorWalkable(l,x,z)){const n={p:new THREE.Vector3(x,floorY(l),z),i,j,links:[]};list.push(n);lookup.set(`${i},${j}`,n);}
+  }
+  for(const n of list)for(const [di,dj] of [[1,0],[0,1],[1,1],[1,-1]]){const b=lookup.get(`${n.i+di},${n.j+dj}`);if(b&&clear(n.p,b.p)){n.links.push(b);b.links.push(n);}}
+  let component=0;
+  for(const seed of list)if(seed.component===undefined){const todo=[seed];seed.component=component++;for(let i=0;i<todo.length;i++)for(const n of todo[i].links)if(n.component===undefined){n.component=seed.component;todo.push(n);}}
 }
-for(const n of upperNodes)for(const [di,dj] of [[1,0],[0,1],[1,1],[1,-1]]){const b=upperLookup.get(`${n.i+di},${n.j+dj}`);if(b&&clear(n.p,b.p)){n.links.push(b);b.links.push(n);}}
-let component=0;
-for(const seed of upperNodes)if(seed.component===undefined){const todo=[seed];seed.component=component++;for(let i=0;i<todo.length;i++)for(const n of todo[i].links)if(n.component===undefined){n.component=seed.component;todo.push(n);}}
 const spawn = new THREE.Vector3(SPAWN[0],0,SPAWN[1]);
 const reachable = [], seen = new Set(), seed = nearest(spawn);
 if (seed) { reachable.push(seed); seen.add(seed); }
 for (let i = 0; i < reachable.length; i++) for (const n of reachable[i].links) if (!seen.has(n)) { seen.add(n); reachable.push(n); }
 function randomSpot(n) {
-  const component=n?.level==='upper'?nearest(n.mesh.position)?.component:null;
-  const pool=n?.level==='upper'?upperNodes.filter(v=>v.component===component):reachable;
+  const component=n?.level>2?nearest(n.mesh.position)?.component:null;
+  const pool=n?.level>2?floorNodes[n.level].filter(v=>v.component===component):reachable;
   return pool.length?pool[Math.floor(Math.random()*pool.length)].p.clone():n.mesh.position.clone();
 }
 function route(a,b) {
+  if(levelAtY(a.y)!==levelAtY(b.y))return [];
   if (clear(a,b)) return [b.clone()];
   const start = nearest(a), end = nearest(b);
   if (!start || !end) return [];
@@ -122,7 +127,7 @@ const roles = [
 ];
 const player = new THREE.Group(); player.position.copy(spawn); scene.add(player);
 const npcs = [];
-let level='ground';
+let level=2;
 let playerActor, ready = false;
 function character(gltf, mesh = new THREE.Group()) {
   const model = clone(gltf.scene);
@@ -150,9 +155,14 @@ Promise.all(['male-a',...roles.map(r=>r[0])].map(id => loader.loadAsync(`./asset
   for (let i=0;i<30;i++) {
     const k=i%roles.length, [,name,voice]=roles[k], actor=character(models[k+1]);
     actor.mesh.position.copy(i<8 ? reachable.slice().sort((a,b)=>a.p.distanceToSquared(spawn)-b.p.distanceToSquared(spawn))[12+i*3].p : randomSpot());
-    const upper=i>=25;
-    if(upper){const points=[LIFTS[1].p,[-60,47],LIFTS[3].p,...UPPER_IDLE],p=points[i-25];actor.mesh.position.set(p[0],UPPER_Y,p[1]);clampUpper(actor.mesh.position);}
-    npcs.push({...actor,level:upper?'upper':'ground',libraryIdle:i>=28,name,voice:VOICES[voice],state:'idle',pause:Math.random()*3,path:[],speed:2.4+Math.random()*1.2});
+    const npcLevel=i<20?2:3+(i-20)%6, seated=i>=26;
+    if(npcLevel>2){
+      const room=ROOMS.find(r=>r.level===npcLevel&&r.seat);
+      const p=seated?room.seat:LIFTS.find(d=>d.level===npcLevel&&d.group===(i%2?'D':'B')).p;
+      actor.mesh.position.set(p[0],floorY(npcLevel),p[1]);clampFloor(npcLevel,actor.mesh.position);
+      if(seated)animate(actor,'sit');
+    }
+    npcs.push({...actor,level:npcLevel,seated,name,voice:VOICES[voice],state:'idle',pause:Math.random()*3,path:[],speed:2.4+Math.random()*1.2});
   }
   ready=true; startButton.textContent='Start walking'; startButton.disabled=!$('#ok').checked;
 }).catch(error => { console.error('Character loading failed',error); startButton.textContent='Could not load characters. Reload to retry.'; });
@@ -209,12 +219,12 @@ function startApproach() {
   let n=candidates.find(n=>{ n.path=route(n.mesh.position,player.position); return n.path.length; });
   if(!n) {
     n=npcs.find(n=>n.state==='wander'||n.state==='idle');
-    const doors=LIFTS.filter(d=>d.level===level).map(d=>({d,p:new THREE.Vector3(d.p[0],level==='upper'?UPPER_Y:0,d.p[1])})).sort((a,b)=>a.p.distanceToSquared(player.position)-b.p.distanceToSquared(player.position));
+    const doors=LIFTS.filter(d=>d.level===level).map(d=>({d,p:new THREE.Vector3(d.p[0],floorY(level),d.p[1])})).sort((a,b)=>a.p.distanceToSquared(player.position)-b.p.distanceToSquared(player.position));
     const arrival=doors.find(({p})=>route(p,player.position).length);
     if(!n||!arrival)return;
-    n.level=level;n.libraryIdle=false;n.mesh.position.copy(arrival.p);n.path=route(n.mesh.position,player.position);
+    n.level=level;n.seated=false;n.mesh.position.copy(arrival.p);n.path=route(n.mesh.position,player.position);
   }
-  encounter++; talker=n; n.state='approach'; n.repath=clock+1;
+  n.seated=false; encounter++; talker=n; n.state='approach'; n.repath=clock+1;
   const f=queue[completed];
   pendingAudio=fetchVoice(needsClarify(f)?f.clarify(playerName):f.line(playerName),n.voice);
 }
@@ -238,7 +248,7 @@ async function startTalk(n) {
 }
 function finish() {
   if(!playing) return;
-  playing=false; closeLift(); liftTrip=null; liftFade.style.opacity='0'; liftPrompt.hidden=true; encounter++; stopVoice(); dismiss(); hideClarify(); releaseClips(); keys.clear();
+  playing=false; roomToast.hidden=true; closeLift(); liftTrip=null; liftFade.style.opacity='0'; liftPrompt.hidden=true; encounter++; stopVoice(); dismiss(); hideClarify(); releaseClips(); keys.clear();
   if(talker) { talker.state='idle'; animate(talker,'idle'); } talker=null;
   $('#bubble').style.display='none'; $('#hud').hidden=true; $('#help').hidden=true; $('#minimap').hidden=true;
   showDebrief({findings:FINDINGS,answers,prepared:true});
@@ -247,7 +257,7 @@ function finish() {
 const keys=new Set(); let yaw=Math.PI, pitch=.35, zoom=14, dragging=false, dragDistance=0;
 addEventListener('keydown',e=>{
   if(!playing)return;
-  if(liftPanel.open){if(e.key==='Escape'){e.preventDefault();closeLift();}else if(/^[123]$/.test(e.key)){e.preventDefault();chooseLift(Number(e.key)-1);}return;}
+  if(liftPanel.open){if(e.key==='Escape'){e.preventDefault();closeLift();}else if(/^[1-9]$/.test(e.key)){e.preventDefault();chooseLift(Number(e.key)-1);}return;}
   if(liftTrip)return;
   if(e.code==='KeyE'&&!e.repeat){e.preventDefault();openLift();return;}
   if(/INPUT|TEXTAREA|BUTTON/.test(e.target.tagName))return;
@@ -269,7 +279,7 @@ function step(n,dt,speed) {
   const target=n.path[0]; if(!target) {animate(n,'idle');return;}
   delta.subVectors(target,n.mesh.position);const d=delta.length();
   if(d<.12){n.path.shift();return;}
-  const previous=n.mesh.position.clone();n.mesh.position.addScaledVector(delta,Math.min(d,speed*dt)/d);if(n.level==='upper')clampUpper(n.mesh.position,previous);else collide(n.mesh.position,colliders,radius);
+  const previous=n.mesh.position.clone();n.mesh.position.addScaledVector(delta,Math.min(d,speed*dt)/d);if(n.level>2)clampFloor(n.level,n.mesh.position,previous);else collide(n.mesh.position,colliders,radius);
   n.mesh.rotation.y=Math.atan2(delta.x,delta.z);animate(n,speed>8?'sprint':'walk');
 }
 const ray=new THREE.Raycaster(), focus=new THREE.Vector3(), desired=new THREE.Vector3(), direction=new THREE.Vector3();
@@ -292,13 +302,12 @@ function polygon(pts,color) {ctx.fillStyle=color;ctx.beginPath();pts.forEach(([x
 function minimap() {
   ctx.fillStyle='#f3eee3';ctx.fillRect(0,0,map.width,map.height);polygon(GREEN_PTS,'#98b57b');
   for(const b of FOOTPRINTS)polygon(b.pts,b.kind==='hub'?'#b66a58':'#a5aaac');
-  for(const pts of UPPER_AREAS)polygon(pts,level==='upper'?'#dbb664':'#cfcbc1');
-  polygon(LIBRARY,'#e9c98a');polygon(LIBRARY_ENTRY,'#e9c98a');
+  if(level>2)for(const pts of FLOOR_AREAS[level])polygon(pts,'#dbb664');
   for(const d of LIFTS.filter(d=>d.level===level)){ctx.fillStyle='#315e77';ctx.fillRect(mx(d.p[0])-2,mz(d.p[1])-2,4,4);}
   ctx.save();ctx.translate(mx(player.position.x),mz(player.position.z));ctx.rotate(-player.rotation.y);
   ctx.fillStyle='#163d50';ctx.beginPath();ctx.moveTo(0,7);ctx.lineTo(-4,-4);ctx.lineTo(4,-4);ctx.closePath();ctx.fill();ctx.restore();
   if(talker){ctx.fillStyle='#bf3028';ctx.beginPath();ctx.arc(mx(talker.mesh.position.x),mz(talker.mesh.position.z),4,0,Math.PI*2);ctx.fill();}
-  ctx.fillStyle='#24333b';ctx.font='11px system-ui';ctx.fillText(`Campus Heart ? ${level==='upper'?'Level 5':'Ground'} ? N ?`,8,map.height-8);
+  ctx.fillStyle='#24333b';ctx.font='11px system-ui';ctx.fillText(`Campus Heart \u00b7 Level ${level} \u00b7 N \u2191`,8,map.height-8);
 }
 let last=performance.now();
 function frame(now) {
@@ -309,19 +318,19 @@ function frame(now) {
     if((f||r) && talker?.state!=='talk' && !liftPanel.open && !liftTrip) {
       delta.set(-Math.sin(yaw)*f+Math.cos(yaw)*r,0,-Math.cos(yaw)*f-Math.sin(yaw)*r).normalize();
       const speed=keys.has('shift')?11:6.5;
-      const previous=player.position.clone();player.position.addScaledVector(delta,speed*dt);if(level==='upper')clampUpper(player.position,previous);else collide(player.position,colliders,radius);
+      const previous=player.position.clone();player.position.addScaledVector(delta,speed*dt);if(level>2)clampFloor(level,player.position,previous);else collide(player.position,colliders,radius);
       player.rotation.y=Math.atan2(delta.x,delta.z);animate(playerActor,speed>8?'sprint':'walk');
     } else animate(playerActor,'idle');
     if(!talker && !liftPanel.open && !liftTrip && completed<queue.length && clock>=nextEncounter)startApproach();
     for(const n of npcs) {
-      if(n.state==='idle'&&!n.libraryIdle){n.pause-=dt;if(n.pause<=0){n.path=route(n.mesh.position,randomSpot(n));n.state='wander';}}
+      if(n.state==='idle'&&!n.seated){n.pause-=dt;if(n.pause<=0){n.path=route(n.mesh.position,randomSpot(n));n.state='wander';}}
       if(n.state==='wander'){step(n,dt,n.speed);if(!n.path.length){n.state='idle';n.pause=1+Math.random()*4;animate(n,'idle');}}
       if(n.state==='approach'&&!liftPanel.open&&!liftTrip){
         if(!liftPanel.open&&!liftTrip&&n.level===level&&n.mesh.position.distanceTo(player.position)<=2.05 && clear(n.mesh.position,player.position))startTalk(n);
         else {if(clock>=n.repath){n.path=route(n.mesh.position,player.position);n.repath=clock+1;}step(n,dt,clear(n.mesh.position,player.position)?Math.min(10,Math.max(0,n.mesh.position.distanceTo(player.position)-2)/dt):10);}
       }
     }
-    updateLift(dt);minimap();
+    updateLift(dt);updateRoomToast();minimap();
   }
   playerActor?.mixer.update(dt);for(const n of npcs)n.mixer.update(dt);
   sun.target.position.copy(player.position);sun.position.copy(player.position).add(new THREE.Vector3(-80,140,65));
@@ -371,10 +380,25 @@ function updateLift(dt){
   if(!liftTrip)return;
   liftTrip.elapsed+=dt;
   if(liftTrip.elapsed>=.6&&!liftTrip.moved){
-    const d=liftTrip.destination;level=d.level;player.position.set(d.p[0],level==='upper'?UPPER_Y:0,d.p[1]);
+    const d=liftTrip.destination;level=d.level;player.position.set(d.p[0],floorY(level),d.p[1]);
     player.rotation.y=d.angle;yaw=d.angle+Math.PI;
     camera.position.copy(player.position).add(new THREE.Vector3(Math.sin(yaw)*6,2,Math.cos(yaw)*6));
     liftTrip.moved=true;liftFade.style.opacity='0';nextEncounter=clock+3;
   }
   if(liftTrip.elapsed>=.95)liftTrip=null;
+}
+
+const roomToast=document.createElement('div');
+roomToast.id='room-toast';roomToast.setAttribute('role','status');roomToast.hidden=true;
+roomToast.style.cssText='position:fixed;top:80px;left:50%;transform:translateX(-50%);padding:10px 16px;border-radius:8px;background:#203943;color:white;z-index:6;pointer-events:none;max-width:85vw';
+document.body.append(roomToast);
+// One local light follows occupied rooms instead of adding dozens of shader lights.
+const roomLight=new THREE.PointLight('#ffdba0',12,10,2);roomLight.visible=false;scene.add(roomLight);
+let currentRoom=null, roomToastUntil=0;
+function updateRoomToast(){
+  const room=roomAt(level,player.position.x,player.position.z);
+  if(room!==currentRoom){currentRoom=room;if(room){roomToast.textContent=room.name;roomToastUntil=clock+2;}}
+  roomLight.visible=playing&&!!room;
+  if(room)roomLight.position.set(room.x,floorY(level)+2.6,room.z);
+  roomToast.hidden=!playing||!room||clock>=roomToastUntil;
 }

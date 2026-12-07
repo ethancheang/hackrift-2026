@@ -127,8 +127,10 @@ export function buildWorld(scene) {
   // Buildings
   for (const b of FOOTPRINTS) {
     const def = BLOCKS[FOOTPRINTS.indexOf(b)];
-    const building = extrude(b.pts, def.h * STOREY, MATS[b.kind]); building.userData.building = true; scene.add(building);
-    if (b.kind === 'core') { // green wall strips on the corner cores, as on the real towers
+    // Atriums are open voids: draw only a glass skylight on top so level 5 corridors stay visible.
+    const building = b.kind === 'atrium' ? extrude(b.pts, 0.2, MATS.atrium, def.h * STOREY) : extrude(b.pts, (b.kind === 'tower' || b.kind === 'hub' || b.kind === 'core') ? floorY(3)-.4 : def.h * STOREY, MATS[b.kind]);
+    building.userData.building = b.kind !== 'atrium'; scene.add(building);
+    if (b.kind === 'core' && b.name !== 'W3' && b.name !== 'W5') { // green wall strips on the corner cores, as on the real towers
       const [x, z] = b.pts.reduce((a, p) => [a[0] + p[0] / 8, a[1] + p[1] / 8], [0, 0]);
       for (const a of [0.4, 2.0, 3.6, 5.2]) {
         const g = new THREE.Mesh(new THREE.BoxGeometry(1.2, def.h * STOREY * 0.9, 5), new THREE.MeshLambertMaterial({ color: '#4c8a43' }));
@@ -225,100 +227,168 @@ function corridor(a,b,width=3.6) {
   const ex=dx/len*.75, ez=dz/len*.75;
   return [[a[0]-ex+nx,a[1]-ez+nz],[a[0]-ex-nx,a[1]-ez-nz],[b[0]+ex-nx,b[1]+ez-nz],[b[0]+ex+nx,b[1]+ez+nz]];
 }
-export const UPPER_AREAS = [...[...bridgePaths, ...indoorPaths].flatMap(path=>path.slice(1).map((b,i)=>corridor(path[i],b))),LIBRARY,LIBRARY_ENTRY];
+// L2 is the plaza datum; L3 starts above the tall ground lobby. L5 remains 14.4 m.
+export const FLOORS = [2,3,4,5,6,7,8];
+export const floorY = level => level === 2 ? 0 : (level - 1) * STOREY;
+export const levelAtY = y => y < STOREY ? 2 : Math.round(y / STOREY) + 1;
 const rect = (x,z,w,d) => [[x-w/2,z-d/2],[x+w/2,z-d/2],[x+w/2,z+d/2],[x-w/2,z+d/2]];
-const shelves = [[1332,215],[1362,215],[1338,255],[1368,255]].map(P);
-const tables = [[1368,295],[1335,300]].map(P);
-export const UPPER_OBSTACLES = [...shelves.map(([x,z])=>rect(x,z,1,4)),...tables.map(([x,z])=>rect(x,z,2.8,3.4))];
-export const UPPER_IDLE = [[1378,335],[1375,370]].map(P);
-function stop(id,level,px,py,angle,title,group) {return {id,level,p:P([px,py]),angle,title,group};}
-export const LIFTS = [
-  stop('A0','ground',936,1045,-Math.PI/2,'Ground · Plaza','A'),
-  stop('A5','upper',932,1060,-Math.PI/2,'Level 5 · Link Bridge','A'),
-  stop('B0','ground',1234,800,-Math.PI/2,'Ground · Campus Green','B'),
-  stop('B5','upper',1365,729,Math.PI,'Level 5 · Canopy Walk to Library','B'),
-  stop('C5','upper',1386,375,-Math.PI/2,'Level 5 · Library','B')
-];
-
-export const GROUND_LOBBIES = LIFTS.filter(d=>d.level==='ground').map(d=>{
+export const FLOOR_AREAS = Object.fromEntries(FLOORS.map(l=>[l, l===2 ? [rect((MAP_BOUNDS.x1+MAP_BOUNDS.x2)/2,(MAP_BOUNDS.z1+MAP_BOUNDS.z2)/2,MAP_BOUNDS.x2-MAP_BOUNDS.x1,MAP_BOUNDS.z2-MAP_BOUNDS.z1)] : indoorPaths.flatMap(path=>path.slice(1).map((b,i)=>corridor(path[i],b)))]));
+FLOOR_AREAS[5].push(...bridgePaths.flatMap(path=>path.slice(1).map((b,i)=>corridor(path[i],b))));
+for(const l of [4,5]) FLOOR_AREAS[l].push(LIBRARY,LIBRARY_ENTRY);
+export const FLOOR_OBSTACLES = Object.fromEntries(FLOORS.map(l=>[l,[]]));
+export const ROOMS = [];
+const fixtures=[];
+function prop(l,x,z,w,h,d,kind='wood',bottom=0) {
+  fixtures.push({l,x,z,w,h,d,kind,bottom});
+  if(bottom<1.8) FLOOR_OBSTACLES[l].push(rect(x,z,w,d));
+}
+const names={
+  3:[['Anatomy Lab'],['Chemistry Lab','CT X-ray Lab']],
+  4:[['Manual Therapy Lab'],['Computer Lab','Food Product Development Lab']],
+  5:[['Anatomy Museum','Computer Lab'],['Rapid Prototyping Lab']],
+  6:[['Physiology Lab'],['Design Wet Lab and Heavy Duty Workshop','Analytical Lab']],
+  7:[['ICU Simulation Ward'],['Design Studio','Photography Studio']],
+  8:[['HDB Living Lab','Human Performance Lab'],['Communication Design Studio']]
+};
+function furnish(room) {
+  const {level:l,x,z,name}=room;
+  if(/ICU|Therapy|Anatomy Lab/.test(name)) {
+    for(const dx of [-2,2]) {prop(l,x+dx,z-1,1.4,.65,2.5,'cream');prop(l,x+dx,z-1.8,1.2,.15,.6,'cushion',.65);}
+  } else if(/HDB/.test(name)) {
+    prop(l,x-2,z,1.3,.7,3,'cushion');prop(l,x+2,z-2,2.5,1,1,'cream');
+  } else if(/Human Performance/.test(name)) {
+    for(const dx of [-2,2]){prop(l,x+dx,z-1,.25,2.1,1,'metal');prop(l,x+dx,z-1,1.6,.15,.3,'metal',1.8);}
+  } else if(/Studio/.test(name)) {
+    for(const dx of [-2,2]){prop(l,x+dx,z-1,.2,1.6,.7,'wood');prop(l,x+dx,z-1,1.2,.9,.15,'cream',.9);}
+  } else {
+    for(const dx of [-2,2]) {
+      prop(l,x+dx,z-1,1.6,.8,2.4,/Museum/.test(name)?'glass':'wood');
+      prop(l,x+dx,z-1,1,.65,.25,/Computer|Prototyping/.test(name)?'screen':'cream',.8);
+    }
+  }
+  // A chair is visual only; the seated actor's feet remain on the navigable floor.
+  fixtures.push({l,x,z:z+2,w:.7,h:.45,d:.7,kind:'wood',bottom:0});
+}
+for(const l of FLOORS.filter(l=>l>2)) for(const [tower,ti,px,pz] of [['W5',0,440,1097],['W3',1,1040,1092]]) {
+  const list=names[l][ti];
+  for(let i=0;i<Math.max(2,list.length);i++) {
+    const [x,cz]=P([px+i*80,pz]),z=cz-5,area=rect(x,z,10,9);
+    const room={level:l,name:`${tower} ${list[i%list.length]}`,x,z,area,seat:[x,z+2]};
+    ROOMS.push(room);FLOOR_AREAS[l].push(area);
+    // Three low walls, with a split front wall leaving a 2.8 m doorway.
+    prop(l,x,z-4.4,10,1.1,.2,'cream');
+    for(const dx of [-4.9,4.9])prop(l,x+dx,z,.2,1.1,8.8,'cream');
+    for(const dx of [-3.2,3.2])prop(l,x+dx,z+4.4,3.6,1.1,.2,'cream');
+    fixtures.push({l,x,z:z-3.8,w:6,h:.04,d:.3,kind:'glow',bottom:1.15});
+    furnish(room);
+  }
+}
+for(const [l,name,px,py] of [[6,'L6 Sky Terrace',1275,1090],[8,'L8 Garden Courtyard',322,820]]) {
+  const [x,z]=P([px,py]),area=rect(x,z,12,10);
+  FLOOR_AREAS[l].push(area);ROOMS.push({level:l,name,x,z,area});
+  for(const dx of [-4,4]) {
+    prop(l,x+dx,z-3,1.5,.7,1.5,'wood');if(l===8){prop(l,x+dx,z-3,.35,1.8,.35,'wood',.7);prop(l,x+dx,z-3,2.2,1.8,2.2,'green',2);}else prop(l,x+dx,z-3,1.4,.8,1.4,'green',.7);
+    prop(l,x+dx,z+2,1.2,.5,2,'wood');
+  }
+}
+for(const l of [4,5]) {
+  for(const [px,py] of [[1332,215],[1362,215],[1338,255],[1368,255]]) {const [x,z]=P([px,py]);prop(l,x,z,1,2.2,4,'books');}
+  for(const [px,py] of [[1368,295],[1335,300]]) {const [x,z]=P([px,py]);prop(l,x,z,1.8,.8,2.5);}
+  const [x,z]=P([1368,340]);
+  ROOMS.push({level:l,name:l===4?'Library & Archives':'Library',x,z,area:LIBRARY});
+  if(l===4) {
+    const [qx,qz]=P([1298,240]),area=rect(qx,qz,5,7);
+    ROOMS.unshift({level:l,name:'Library & Archives · Quiet Room',x:qx+1.5,z:qz,area});
+    prop(l,qx-2.3,qz,.2,1.1,7,'cream');prop(l,qx,qz-3.3,5,1.1,.2,'cream');
+    prop(l,qx,qz+3.3,5,1.1,.2,'cream');prop(l,qx,qz,1.2,.75,1.4);
+    for(const py of [285,315]) {const [nx,nz]=P([1320,py]);prop(l,nx,nz,1.4,.75,1.2);}
+  }
+}
+function stop(group,level,px,py,angle,title) {return {id:`${group}${level}`,level,p:P([px,py]),angle,title:`L${level} · ${title}`,group};}
+const descriptions={3:'Labs',4:'Labs · Archives via L5',5:'Link Bridge · Library',6:'Labs · Sky Terrace',7:'Studios · Simulation Ward',8:'Living Lab · Garden Courtyard'};
+export const LIFTS = [stop('A',2,936,1045,-Math.PI/2,'Plaza'),stop('B',2,1234,800,-Math.PI/2,'Campus Green')];
+for(const l of FLOORS.filter(l=>l>2)) {
+  LIFTS.push(stop('A',l,962,1092,0,descriptions[l]),stop('B',l,1346,760,Math.PI/2,descriptions[l]),stop('D',l,362,1097,0,descriptions[l]));
+}
+for(const l of [4,5])LIFTS.push(stop('C',l,1386,375,-Math.PI/2,l===4?'Library & Archives':'Library · Canopy Walk'));
+export const GROUND_LOBBIES = LIFTS.filter(d=>d.level===2).map(d=>{
   const doorX=d.p[0]+.9, facadeX=P([d.group==='A'?945:1255,0])[0];
   return rect((doorX+facadeX)/2,d.p[1],facadeX-doorX+.3,1.6);
 });
-
+FLOOR_OBSTACLES[2].push(...FOOTPRINTS.filter(b=>b.kind!=='podium'||b.name==='Food Court'||b.name==='W6').map(b=>b.pts),...GROUND_LOBBIES);
+for(const d of LIFTS.filter(d=>d.level>2)) {
+  const fx=Math.sin(d.angle),fz=Math.cos(d.angle);
+  FLOOR_OBSTACLES[d.level].push(rect(d.p[0]-fx*1.5,d.p[1]-fz*1.5,Math.abs(fx)>.5?.22:1.6,Math.abs(fx)>.5?1.6:.22));
+}
 // Inset each convex floor polygon so a person's radius stays behind the glass.
 function inset(pts,r) {
   const area=pts.reduce((sum,a,i)=>{const b=pts[(i+1)%pts.length];return sum+a[0]*b[1]-b[0]*a[1];},0), sign=Math.sign(area);
   const lines=pts.map((a,i)=>{const b=pts[(i+1)%pts.length],dx=b[0]-a[0],dz=b[1]-a[1],len=Math.hypot(dx,dz);return {a:[a[0]-sign*dz/len*r,a[1]+sign*dx/len*r],d:[dx,dz]};});
   return lines.map((l,i)=>{const prev=lines[(i+lines.length-1)%lines.length],cross=prev.d[0]*l.d[1]-prev.d[1]*l.d[0];const q=[l.a[0]-prev.a[0],l.a[1]-prev.a[1]],t=(q[0]*l.d[1]-q[1]*l.d[0])/cross;return [prev.a[0]+prev.d[0]*t,prev.a[1]+prev.d[1]*t];});
 }
-const safeAreas=UPPER_AREAS.map(p=>inset(p,.55));
 function project(p,pts) {
   if(inside([p.x,p.z],pts)) return [p.x,p.z];
   let best,dist=Infinity;
   pts.forEach((a,i)=>{const b=pts[(i+1)%pts.length],dx=b[0]-a[0],dz=b[1]-a[1],t=Math.max(0,Math.min(1,((p.x-a[0])*dx+(p.z-a[1])*dz)/(dx*dx+dz*dz))),q=[a[0]+dx*t,a[1]+dz*t],d=(p.x-q[0])**2+(p.z-q[1])**2;if(d<dist){dist=d;best=q;}});
   return best;
 }
-export function upperWalkable(x,z) {
-  if(!safeAreas.some(pts=>{const q=project({x,z},pts);return Math.hypot(q[0]-x,q[1]-z)<1e-6;}))return false;
-  return !UPPER_OBSTACLES.some(pts=>inside([x,z],pts)||Math.hypot(...project({x,z},pts).map((v,i)=>v-(i?z:x)))<.55);
+const boundsOf=pts=>({pts,x1:Math.min(...pts.map(p=>p[0])),x2:Math.max(...pts.map(p=>p[0])),z1:Math.min(...pts.map(p=>p[1])),z2:Math.max(...pts.map(p=>p[1]))});
+const safeAreas=Object.fromEntries(FLOORS.map(l=>[l,FLOOR_AREAS[l].map(p=>inset(p,.55))]));
+const safeBounds=Object.fromEntries(FLOORS.map(l=>[l,safeAreas[l].map(boundsOf)]));
+const obstacleBounds=Object.fromEntries(FLOORS.map(l=>[l,FLOOR_OBSTACLES[l].map(boundsOf)]));
+const nearBounds=(b,x,z,r=0)=>x>=b.x1-r&&x<=b.x2+r&&z>=b.z1-r&&z<=b.z2+r;
+export function floorWalkable(level,x,z) {
+  if(!safeBounds[level]?.some(b=>{if(!nearBounds(b,x,z,1e-6))return false;const q=project({x,z},b.pts);return Math.hypot(q[0]-x,q[1]-z)<1e-6;}))return false;
+  return !obstacleBounds[level].some(b=>nearBounds(b,x,z,.55)&&(inside([x,z],b.pts)||Math.hypot(...project({x,z},b.pts).map((v,i)=>v-(i?z:x)))<.55));
 }
-export function clampUpper(p,previous) {
-  const q=safeAreas.map(pts=>project(p,pts)).sort((a,b)=>(a[0]-p.x)**2+(a[1]-p.z)**2-(b[0]-p.x)**2-(b[1]-p.z)**2)[0];
-  p.x=q[0];p.z=q[1];
-  collide(p,UPPER_OBSTACLES,.55,false);
-  if(!upperWalkable(p.x,p.z) && previous){p.x=previous.x;p.z=previous.z;}
-  p.y=UPPER_Y;
+export function clampFloor(level,p,previous) {
+  const q=safeAreas[level].map(pts=>project(p,pts)).sort((a,b)=>(a[0]-p.x)**2+(a[1]-p.z)**2-(b[0]-p.x)**2-(b[1]-p.z)**2)[0];
+  p.x=q[0];p.z=q[1];collide(p,FLOOR_OBSTACLES[level],.55,false);
+  if(!floorWalkable(level,p.x,p.z)) {
+    const fallback=previous&&floorWalkable(level,previous.x,previous.z)?[previous.x,previous.z]:LIFTS.find(d=>d.level===level).p;
+    p.x=fallback[0];p.z=fallback[1];
+  }
+  p.y=floorY(level);
 }
+export const roomAt=(level,x,z)=>ROOMS.find(r=>r.level===level&&inside([x,z],r.area));
 
 function buildUpper(scene) {
-  const cream=new THREE.MeshLambertMaterial({color:'#e6dfcf'}), metal=new THREE.MeshLambertMaterial({color:'#657780'});
-  const glass=new THREE.MeshLambertMaterial({color:'#a9d1dc',transparent:true,opacity:.28,side:THREE.DoubleSide});
-  const wood=new THREE.MeshLambertMaterial({color:'#a3764e'}), glow=new THREE.MeshBasicMaterial({color:'#ffe5a5'});
-  function box(w,h,d,x,y,z,mat,angle=0) {const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);m.position.set(x,y,z);m.rotation.y=angle;m.receiveShadow=true;m.userData.building=true;scene.add(m);return m;}
-  const edgeBatches=new Map();
-  function edge(a,b,y,h,mat,width=.09) {
-    const dx=b[0]-a[0],dz=b[1]-a[1],matrix=new THREE.Matrix4();
-    matrix.compose(new THREE.Vector3((a[0]+b[0])/2,y,(a[1]+b[1])/2),new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),-Math.atan2(dz,dx)),new THREE.Vector3(Math.hypot(dx,dz),h,width));
-    if(!edgeBatches.has(mat))edgeBatches.set(mat,[]);edgeBatches.get(mat).push(matrix);
+  const books=canvasTex(128,128,(g)=>{g.fillStyle='#694d37';g.fillRect(0,0,128,128);for(let y=0;y<128;y+=32)for(let x=4;x<124;x+=10){g.fillStyle=['#a85d48','#5c8184','#bda95b'][x%3];g.fillRect(x,y+3,7,25);}});
+  const mats=Object.fromEntries(Object.entries({cream:'#e6dfcf',metal:'#657780',wood:'#a3764e',green:'#53804b',cushion:'#9da9aa',screen:'#345b70'}).map(([k,color])=>[k,new THREE.MeshLambertMaterial({color})]));
+  mats.glass=new THREE.MeshLambertMaterial({color:'#a9d1dc',transparent:true,opacity:.28,side:THREE.DoubleSide,depthWrite:false});
+  mats.glow=new THREE.MeshBasicMaterial({color:'#ffe5a5'});
+  mats.books=new THREE.MeshLambertMaterial({map:books});
+  const batches=new Map();
+  function box(w,h,d,x,y,z,kind,angle=0) {
+    if(!batches.has(kind))batches.set(kind,[]);
+    batches.get(kind).push(new THREE.Matrix4().compose(new THREE.Vector3(x,y,z),new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),angle),new THREE.Vector3(w,h,d)));
   }
-  // Draw only exposed union edges, leaving all junctions and the Library entrance open.
-  for(const pts of UPPER_AREAS) {
-    const deck=extrude(pts,.3,cream,UPPER_Y-.3);scene.add(deck);
-    const roof=extrude(pts,.15,cream,UPPER_Y+3.4);roof.userData.building=true;scene.add(roof);
+  function edge(a,b,y,h,kind,width=.09){box(Math.hypot(b[0]-a[0],b[1]-a[1]),h,width,(a[0]+b[0])/2,y,(a[1]+b[1])/2,kind,-Math.atan2(b[1]-a[1],b[0]-a[0]));}
+  for(const l of FLOORS.filter(l=>l>2)) for(const pts of FLOOR_AREAS[l]) {
+    const y=floorY(l);
+    // Every corridor/room is a rectangle. The two irregular Library plates share geometry across floors.
+    if(pts===LIBRARY){/* Shared Library deck is instanced below. */}
+    else {const [a,b,c]=pts;box(Math.hypot(b[0]-a[0],b[1]-a[1]),.25,Math.hypot(c[0]-b[0],c[1]-b[1]),(a[0]+c[0])/2,y-.125,(a[1]+c[1])/2,'cream',-Math.atan2(b[1]-a[1],b[0]-a[0]));}
     pts.forEach((a,i)=>{const b=pts[(i+1)%pts.length],steps=Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/.4);
       for(let k=0;k<steps;k++) {
         const at=t=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t],mid=at((k+.5)/steps);
-        if(UPPER_AREAS.some(other=>other!==pts&&inside(mid,other)))continue;
-        const aa=at(k/steps),bb=at((k+1)/steps);
-        edge(aa,bb,UPPER_Y+1.35,2.7,glass);edge(aa,bb,UPPER_Y+1.1,.06,metal);
+        if(FLOOR_AREAS[l].some(other=>other!==pts&&inside(mid,other)))continue;
+        edge(at(k/steps),at((k+1)/steps),y+.55,1.1,'glass');edge(at(k/steps),at((k+1)/steps),y+1.1,.06,'metal');
       }
     });
   }
-  for(const [mat,transforms] of edgeBatches){const mesh=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),mat,transforms.length);transforms.forEach((matrix,i)=>mesh.setMatrixAt(i,matrix));mesh.userData.building=true;scene.add(mesh);}
-  const books=canvasTex(256,256,(g,w,h)=>{g.fillStyle='#694d37';g.fillRect(0,0,w,h);for(let row=0;row<4;row++){for(let x=6;x<w-6;x+=12){g.fillStyle=['#a85d48','#5c8184','#bda95b','#576884'][(x/12+row|0)%4];g.fillRect(x,row*64+7,9,48);}g.fillStyle='#dab58a';g.fillRect(0,row*64+57,w,7);}});
-  const shelfMesh=new THREE.InstancedMesh(new THREE.BoxGeometry(1,2.2,4),new THREE.MeshLambertMaterial({map:books}),shelves.length);
-  const matrix=new THREE.Matrix4();shelves.forEach(([x,z],i)=>shelfMesh.setMatrixAt(i,matrix.makeTranslation(x,UPPER_Y+1.1,z)));shelfMesh.userData.building=true;scene.add(shelfMesh);
-  for(const [x,z] of tables){box(1.8,.12,2.5,x,UPPER_Y+.78,z,wood);box(.25,.75,1.8,x,UPPER_Y+.375,z,metal);for(const dx of [-1,1]){box(.6,.08,.65,x+dx,UPPER_Y+.45,z,wood);box(.08,.7,.65,x+dx*1.3,UPPER_Y+.7,z,wood);}}
-  // Benches occupy the outer deck margin; the central 3.6 m corridor stays free.
-  const [a,b]=bridgePaths[0].slice(1),dx=b[0]-a[0],dz=b[1]-a[1],len=Math.hypot(dx,dz),angle=-Math.atan2(dz,dx);
-  for(const t of [.25,.5,.75]) {const x=a[0]+dx*t-dz/len*1.45,z=a[1]+dz*t+dx/len*1.45;
-    box(2,.15,.5,x,UPPER_Y+.5,z,wood,angle);
-    UPPER_OBSTACLES.push(rect(x,z,2.2,.65));
-  }
-  for(const path of [...bridgePaths, ...indoorPaths]) for(let i=0;i<path.length-1;i++){const a=path[i],b=path[i+1];for(let t=.2;t<1;t+=.3)box(.7,.08,.35,a[0]+(b[0]-a[0])*t,UPPER_Y+3.2,a[1]+(b[1]-a[1])*t,glow);}
-  for(const [px,py] of [[1330,220],[1375,260],[1365,310]]){const [x,z]=P([px,py]);box(1.4,.1,.8,x,UPPER_Y+3.2,z,glow);const light=new THREE.PointLight('#ffdba0',9,13,2);light.position.set(x,UPPER_Y+2.8,z);scene.add(light);}
+  const libraryDeck=extrude(LIBRARY,.25,mats.cream);
+  const libraryFloors=new THREE.InstancedMesh(libraryDeck.geometry,mats.cream,2);
+  [4,5].forEach((l,i)=>libraryFloors.setMatrixAt(i,new THREE.Matrix4().makeTranslation(0,floorY(l)-.25,0)));
+  libraryFloors.receiveShadow=true;libraryFloors.userData.building=true;scene.add(libraryFloors);
+  for(const p of fixtures)box(p.w,p.h,p.d,p.x,floorY(p.l)+p.bottom+p.h/2,p.z,p.kind);
   for(const lift of LIFTS) {
-    const y=lift.level==='upper'?UPPER_Y:0,[x,z]=lift.p,fx=Math.sin(lift.angle),fz=Math.cos(lift.angle);
-    // The landing sits in front of the visible door, safely inside its walkable area.
-    const doorX=x-fx*.9,doorZ=z-fz*.9;
-    if(lift.level==='ground'){
-      const facadeX=P([lift.group==='A'?945:1255,0])[0];
-      box(facadeX-doorX,2.55,1.6,(facadeX+doorX)/2,y+1.275,doorZ,metal);
-    }
-    if(lift.level==='upper')UPPER_OBSTACLES.push(rect(doorX,doorZ,Math.abs(fx)>.5?.3:1.6,Math.abs(fx)>.5?1.6:.3));
-    box(1.6,2.55,.22,doorX,y+1.275,doorZ,metal,lift.angle);
-    box(1.3,2.25,.25,doorX+fx*.04,y+1.15,doorZ+fz*.04,cream,lift.angle);
-    box(.04,2.25,.28,doorX+fx*.06,y+1.15,doorZ+fz*.06,metal,lift.angle);
-    box(1.6,.3,.3,doorX,y+2.7,doorZ,glow,lift.angle);
+    const y=floorY(lift.level),[x,z]=lift.p,fx=Math.sin(lift.angle),fz=Math.cos(lift.angle),offset=lift.level===2?.9:1.5,doorX=x-fx*offset,doorZ=z-fz*offset;
+    if(lift.level===2){const facadeX=P([lift.group==='A'?945:1255,0])[0];box(facadeX-doorX,2.55,1.6,(facadeX+doorX)/2,y+1.275,doorZ,'metal');}
+    box(1.6,2.55,.22,doorX,y+1.275,doorZ,'metal',lift.angle);
+    box(1.3,2.25,.25,doorX+fx*.04,y+1.15,doorZ+fz*.04,'cream',lift.angle);
+    box(.04,2.25,.28,doorX+fx*.06,y+1.15,doorZ+fz*.06,'metal',lift.angle);
+    box(1.6,.3,.3,doorX,y+2.7,doorZ,'glow',lift.angle);
   }
+  for(const [kind,transforms] of batches){const mesh=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),mats[kind],transforms.length);transforms.forEach((m,i)=>mesh.setMatrixAt(i,m));mesh.receiveShadow=true;mesh.userData.building=kind!=='glass'&&kind!=='glow';scene.add(mesh);}
 }
