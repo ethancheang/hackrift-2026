@@ -386,11 +386,11 @@ function frame(now) {
   const dt=Math.min(.05,(now-last)/1000);last=now;
   if(playing && !paused) {
     clock+=dt;
-    const f=Number(keys.has('w')||keys.has('arrowup'))-Number(keys.has('s')||keys.has('arrowdown'));
-    const r=Number(keys.has('d')||keys.has('arrowright'))-Number(keys.has('a')||keys.has('arrowleft'));
+    const f=Number(keys.has('w')||keys.has('arrowup'))-Number(keys.has('s')||keys.has('arrowdown'))+stick.f;
+    const r=Number(keys.has('d')||keys.has('arrowright'))-Number(keys.has('a')||keys.has('arrowleft'))+stick.r;
     if((f||r) && talker?.state!=='talk' && !liftPanel.open && !liftTrip) {
       delta.set(-Math.sin(yaw)*f+Math.cos(yaw)*r,0,-Math.cos(yaw)*f-Math.sin(yaw)*r).normalize();
-      const speed=keys.has('shift')?11:6.5;
+      const speed=keys.has('shift')||stick.mag>.9?11:6.5;
       const previous=player.position.clone();player.position.addScaledVector(delta,speed*dt);if(level>2)clampFloor(level,player.position,previous);else collide(player.position,colliders,radius);
       player.rotation.y=Math.atan2(delta.x,delta.z);animate(playerActor,speed>8?'sprint':'walk');
     } else animate(playerActor,'idle');
@@ -474,4 +474,19 @@ function updateRoomToast(){
   roomLight.visible=playing&&!!room;
   if(room)roomLight.position.set(room.x,floorY(level)+2.6,room.z);
   roomToast.hidden=!playing||!room||clock>=roomToastUntil;
+}
+
+// Touch: a virtual joystick on phones and tablets, since drag already orbits the camera.
+const stick={f:0,r:0,mag:0};
+if(matchMedia('(pointer:coarse)').matches){
+  const pad=document.createElement('div'),knob=document.createElement('div');pad.id='stick';pad.append(knob);document.body.append(pad);
+  const st=document.createElement('style');st.textContent='#stick{position:fixed;left:22px;bottom:26px;width:116px;height:116px;border-radius:50%;background:#ffffffb0;box-shadow:0 4px 16px #17202a30;z-index:4;touch-action:none}#stick div{position:absolute;left:38px;top:38px;width:40px;height:40px;border-radius:50%;background:#7a1f17}#lift-prompt{cursor:pointer}';document.head.append(st);
+  let id=null;const R=46;
+  const move=e=>{const b=pad.getBoundingClientRect();let x=e.clientX-b.left-58,y=e.clientY-b.top-58;const d=Math.hypot(x,y);if(d>R){x*=R/d;y*=R/d;}knob.style.transform=`translate(${x}px,${y}px)`;stick.r=x/R;stick.f=-y/R;stick.mag=Math.min(1,d/R);};
+  const end=()=>{id=null;knob.style.transform='';stick.f=stick.r=stick.mag=0;};
+  pad.addEventListener('pointerdown',e=>{if(!playing||paused)return;id=e.pointerId;pad.setPointerCapture(id);move(e);});
+  pad.addEventListener('pointermove',e=>{if(e.pointerId===id)move(e);});
+  pad.addEventListener('pointerup',end);pad.addEventListener('pointercancel',end);
+  liftPrompt.textContent='Tap for lift';liftPrompt.addEventListener('click',openLift);
+  $('#help').textContent='Joystick: walk (push far to run) · Drag: look · Tap: dismiss';
 }

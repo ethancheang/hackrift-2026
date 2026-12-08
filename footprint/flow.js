@@ -111,7 +111,7 @@ export function showDebrief({ findings, answers = {}, prepared = false, locked =
     const fact = cell('Finding', finding.fact);
     // Only explicit answers establish encounter progress; queued does not mean spoken.
     const spoken = queueIds.has(finding.id) && ['yes', 'unsure'].includes(answers[finding.id]);
-    fact.append(element('small', isLocked ? 'Locked down ? excluded from score' : excluded ? 'Not you · excluded from score' : spoken ? 'Said out loud' : 'Not recorded as spoken', 'finding-status'));
+    fact.append(element('small', isLocked ? 'Locked down · excluded from score' : excluded ? 'Not you · excluded from score' : spoken ? 'Said out loud' : 'Not recorded as spoken', 'finding-status'));
     const source = cell('Source & evidence');
     const link = element('a', finding.source);
     try {
