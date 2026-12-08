@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Footprint · How much do strangers know?</title>
+<script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js","three/addons/":"https://unpkg.com/three@0.160.0/examples/jsm/"}}</script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.45 system-ui, sans-serif; color: #17202a; background: #cfe3ea; overflow: hidden; }
+  #world canvas { display: block; }
+  .screen { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(15,22,30,.72); z-index: 10; padding: 16px; }
+  .card { background: #fff; border-radius: 14px; padding: 28px; width: min(520px, 100%); max-height: 92vh; overflow: auto; }
+  .card.wide { width: min(860px, 100%); }
+  h1 { margin: 0 0 6px; font-size: 28px; } h2 { margin: 0 0 12px; }
+  .muted { color: #5b6770; font-size: 14px; }
+  label { display: block; font-weight: 600; margin: 14px 0 4px; }
+  input[type=text], input[type=url] { width: 100%; padding: 10px; border: 1px solid #b9c3ca; border-radius: 8px; font: inherit; }
+  .consent { display: flex; gap: 10px; align-items: flex-start; font-weight: 400; background: #f3f6f8; padding: 12px; border-radius: 8px; }
+  button { font: inherit; font-weight: 600; border: 0; border-radius: 8px; padding: 11px 18px; background: #c2410c; color: #fff; cursor: pointer; }
+  button:disabled { background: #b9c3ca; cursor: not-allowed; }
+  button.ghost { background: #fff; color: #17202a; border: 1px solid #b9c3ca; }
+  #hud { position: fixed; top: 14px; left: 14px; right: 14px; display: flex; justify-content: space-between; align-items: center; pointer-events: none; }
+  #hud > * { pointer-events: auto; background: rgba(255,255,255,.92); border-radius: 10px; padding: 8px 14px; }
+  #help { position: fixed; bottom: 14px; left: 14px; background: rgba(255,255,255,.85); border-radius: 8px; padding: 6px 12px; font-size: 13px; }
+  #bubble { position: fixed; transform: translate(-50%, -100%); background: #fff; border-radius: 12px; padding: 10px 14px; max-width: 300px; font-size: 15px; box-shadow: 0 6px 20px rgba(0,0,0,.2); display: none; }
+  #bubble::after { content: ''; position: absolute; left: 50%; bottom: -8px; border: 8px solid transparent; border-bottom: 0; border-top-color: #fff; transform: translateX(-50%); }
+  #bubble b { display: block; font-size: 12px; color: #c2410c; text-transform: uppercase; letter-spacing: .04em; }
+  #score { font-size: 56px; font-weight: 800; line-height: 1; }
+  table { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 14px; }
+  th, td { text-align: left; padding: 8px; border-bottom: 1px solid #e3e8ec; vertical-align: top; }
+  .risk { font-weight: 700; } .r1 { color: #4d7c0f; } .r2 { color: #b45309; } .r3 { color: #b91c1c; }
+  button { background: #7a1f17; min-height: 44px; }
+  button:hover { filter: brightness(.93); }
+  a { color: #7a1f17; text-underline-offset: 3px; overflow-wrap: anywhere; }
+  :focus-visible { outline: 3px solid #7a1f17; outline-offset: 3px; }
+  ::selection { background: #efd9d5; color: #39130f; }
+  input { accent-color: #7a1f17; caret-color: #7a1f17; }
+  #bubble b { color: #7a1f17; }
+  #choices { position: fixed; z-index: 12; bottom: max(72px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); display: flex; gap: 10px; padding: 14px; width: min(640px, calc(100% - 24px)); background: white; border-radius: 14px; box-shadow: 0 8px 28px #0003; }
+  #choices button { flex: 1; min-height: 54px; }
+  #result { background: #f2f0ed; }
+  #result .wide { width: min(1400px, 100%); max-height: calc(100dvh - 32px); border-radius: 0; }
+  #score { color: #7a1f17; font-variant-numeric: tabular-nums; }
+  .score-scale { font-size: 18px; color: #5b6770; }
+  #prepared-label, #hud-prepared { display: block; font-size: 13px; color: #5b6770; }
+  blockquote { margin: 10px 0 0; overflow-wrap: anywhere; }
+  .finding-status { display: block; margin-top: 2px; font-size: 12px; font-weight: 600; color: #5b6770; }
+  #result .wide { width: min(720px, 100%); border-radius: 14px; }
+  .score-line { margin: 4px 0 0; } #score { font-size: 64px; font-weight: 800; line-height: 1; }
+  #band { font-size: 17px; margin: 6px 0 4px; } #replay-summary { font-size: 17px; font-weight: 700; color: #7a1f17; margin: 4px 0; }
+  .finding-list { list-style: none; padding: 0; margin: 14px 0; display: grid; gap: 10px; }
+  .finding { border: 1px solid #d9d5d2; border-radius: 12px; padding: 14px 16px; background: #fff; }
+  .finding .rank { font-size: 12px; color: #5b6770; font-weight: 600; }
+  .finding h3 { margin: 2px 0 0; font-size: 17px; }
+  .harm-bar { height: 6px; border-radius: 3px; background: #ebe7e3; margin: 8px 0; overflow: hidden; } .harm-bar i { display: block; height: 100%; background: #7a1f17; }
+  .finding .fix { margin: 0; } .finding details { margin-top: 6px; font-size: 14px; } .finding summary { cursor: pointer; color: #7a1f17; font-weight: 600; }
+  .finding details p { margin: 6px 0 0; color: #3b444e; }
+  .not-you { background: #f0f1f2; color: #586069; } .not-you .harm-bar i { background: #9aa1a8; }
+  .row-choices { display: flex; gap: 8px; margin-top: 10px; } .row-choices button { flex: 1; font-size: 14px; }
+  .row-choices [aria-pressed=true] { background: #7a1f17; border-color: #7a1f17; color: white; }
+  #choice-summary { font-weight: 600; } #more { width: 100%; }
+  @media (max-width: 540px) {
+    .card { padding: 20px; }
+    #hud { gap: 8px; align-items: flex-start; font-size: 12px; }
+    #hud > * { padding: 8px; }
+    #hud button { font-size: 12px; }
+    #choices { flex-direction: column; gap: 8px; bottom: max(16px, env(safe-area-inset-bottom)); }
+    #choices button { min-height: 48px; }
+    #help { max-width: calc(100% - 28px); }
+  }
+  .game-menu { border: 0; color: #17202a; max-height: calc(100dvh - 32px); width: min(520px, calc(100% - 32px)); }
+  .game-menu::backdrop { background: rgba(15,22,30,.72); }
+  .play-rules { padding-left: 22px; margin: 20px 0; }
+  .play-rules li + li { margin-top: 10px; }
+  .menu-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+  #pause { flex-shrink: 0; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div id="world"></div>
+
+<div id="intro" class="screen"><form class="card" id="form">
+  <h1>Footprint</h1>
+  <p class="muted">Walk around campus. Strangers will come up to you. Find out how much they already know.</p>
+  <label for="name">Your name</label><input id="name" type="text" value="Alex Tan" required>
+  <label for="li">LinkedIn URL</label><input id="li" type="url" value="https://www.linkedin.com/in/sample-profile">
+  <label class="consent"><input id="ok" type="checkbox"> <span>I'm searching for myself only. I agree to a search of my own public footprint. Nothing is stored after this session.</span></label>
+  <p class="muted">Prototype: this demo uses a fictional sample profile. No real search runs yet.</p>
+  <button id="start" disabled>Start walking</button>
+</form></div>
+
+<dialog id="ready-screen" class="card game-menu" aria-labelledby="ready-title">
+  <h1 id="ready-title">Footprint</h1>
+  <p>Three strangers on campus know something about you. Walk around and find out what.</p>
+  <ul class="play-rules">
+    <li>WASD / arrows to walk. Hold Shift to sprint.</li>
+    <li>Press E near a lift to choose a floor.</li>
+    <li>A stranger will come to you. Answer honestly.</li>
+    <li>At the end, see where each fact came from and choose what to keep public.</li>
+  </ul>
+  <button id="begin" autofocus>Start</button>
+  <p class="muted">Enter / Space to start. P / Esc to pause.</p>
+</dialog>
+<dialog id="pause-screen" class="card game-menu" aria-labelledby="pause-title">
+  <h1 id="pause-title">Paused</h1>
+  <p class="muted">Take your time. The campus will wait.</p>
+  <h2>How to play</h2>
+  <ul class="play-rules">
+    <li>WASD / arrows to walk. Hold Shift to sprint.</li>
+    <li>Press E near a lift to choose a floor.</li>
+    <li>A stranger will come to you. Answer honestly.</li>
+    <li>At the end, see where each fact came from and choose what to keep public.</li>
+  </ul>
+  <div class="menu-actions"><button id="resume" autofocus>Resume</button><button id="pause-end" class="ghost">End and see results</button></div>
+  <p class="muted">P / Esc to resume.</p>
+</dialog>
+
+<div id="hud" hidden><div><b>Footprint</b> · <span id="count">0</span>/<span id="total">0</span> things strangers knew<span id="hud-prepared">Prepared run · sample profile</span></div><button id="pause" class="ghost" aria-label="Pause game">Pause</button><button id="end" class="ghost">End and see my score</button></div>
+<div id="help" hidden>WASD or arrow keys to walk · drag to look around · Space to reply</div>
+<canvas id="minimap" width="220" height="190" hidden></canvas>
+<div id="bubble"><b>Stranger</b><span id="line"></span></div>
+
+<div id="choices" hidden></div><div id="result" class="screen" hidden><div class="card wide">
+  <h2 id="debrief-title" tabindex="-1">Your digital footprint</h2>
+  <p class="score-line"><span id="score">0</span><span class="score-scale"> / 100</span></p>
+  <p id="band"></p><p id="prepared-label" hidden></p>
+  <p class="muted">Ranked by how much harm a stranger could do with it. Keeping something public is a valid choice.</p>
+  <ol id="rows" class="finding-list" aria-label="Findings ranked by potential harm"></ol>
+  <button id="more" class="ghost" type="button" hidden></button>
+  <p id="choice-summary" role="status" aria-live="polite"></p>
+  <div class="menu-actions"><button id="again" class="ghost">Play again</button></div>
+</div></div>
+
+<script type="module" src="game.js"></script>
+</body></html>

@@ -13,3 +13,7 @@ git config --local core.hooksPath .githooks
 ```
 
 See the [contributing guide](CONTRIBUTING.md) for the branch workflow, coding conventions, and checks to run before review.
+
+## Footprint game prototype
+
+The game lives in [`footprint/`](footprint/). To run it: `cd footprint`, copy `.env.example` to `.env` and add the ElevenLabs key, then `node server.js` and open http://localhost:8765. Node 18+, no install step.
