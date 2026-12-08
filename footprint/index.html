@@ -44,25 +44,21 @@
   .score-scale { font-size: 18px; color: #5b6770; }
   #prepared-label, #hud-prepared { display: block; font-size: 13px; color: #5b6770; }
   blockquote { margin: 10px 0 0; overflow-wrap: anywhere; }
-  .finding-status { display: block; margin-top: 8px; font-size: 12px; font-weight: 600; }
-  .not-you { background: #f0f1f2; color: #586069; }
-  .not-you a { color: #586069; }
-  meter { display: block; width: 64px; height: 12px; accent-color: #7a1f17; margin-top: 6px; }
-  .row-choices { display: flex; flex-direction: column; gap: 8px; min-width: 145px; }
-  .row-choices button { font-size: 14px; }
+  .finding-status { display: block; margin-top: 2px; font-size: 12px; font-weight: 600; color: #5b6770; }
+  #result .wide { width: min(720px, 100%); border-radius: 14px; }
+  .score-line { margin: 4px 0 0; } #score { font-size: 64px; font-weight: 800; line-height: 1; }
+  #band { font-size: 17px; margin: 6px 0 4px; } #replay-summary { font-size: 17px; font-weight: 700; color: #7a1f17; margin: 4px 0; }
+  .finding-list { list-style: none; padding: 0; margin: 14px 0; display: grid; gap: 10px; }
+  .finding { border: 1px solid #d9d5d2; border-radius: 12px; padding: 14px 16px; background: #fff; }
+  .finding .rank { font-size: 12px; color: #5b6770; font-weight: 600; }
+  .finding h3 { margin: 2px 0 0; font-size: 17px; }
+  .harm-bar { height: 6px; border-radius: 3px; background: #ebe7e3; margin: 8px 0; overflow: hidden; } .harm-bar i { display: block; height: 100%; background: #7a1f17; }
+  .finding .fix { margin: 0; } .finding details { margin-top: 6px; font-size: 14px; } .finding summary { cursor: pointer; color: #7a1f17; font-weight: 600; }
+  .finding details p { margin: 6px 0 0; color: #3b444e; }
+  .not-you { background: #f0f1f2; color: #586069; } .not-you .harm-bar i { background: #9aa1a8; }
+  .row-choices { display: flex; gap: 8px; margin-top: 10px; } .row-choices button { flex: 1; font-size: 14px; }
   .row-choices [aria-pressed=true] { background: #7a1f17; border-color: #7a1f17; color: white; }
-  #choice-summary { font-weight: 600; }
-  th { font-size: 12px; color: #5b6770; }
-  td { overflow-wrap: anywhere; }
-  @media (max-width: 1000px) {
-    #result table, #result tbody, #result tr, #result td { display: block; }
-    #result thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-    #result tr { border: 1px solid #d9d5d2; border-radius: 14px; padding: 16px; margin-bottom: 16px; }
-    #result td { border: 0; padding: 6px 0; }
-    #result td::before { content: attr(data-label); display: block; font-size: 12px; font-weight: 700; color: #5b6770; margin-bottom: 3px; }
-    .row-choices { flex-direction: row; flex-wrap: wrap; }
-    .row-choices button { flex: 1; }
-  }
+  #choice-summary { font-weight: 600; } #more { width: 100%; }
   @media (max-width: 540px) {
     .card { padding: 20px; }
     #hud { gap: 8px; align-items: flex-start; font-size: 12px; }
@@ -127,13 +123,13 @@
 
 <div id="choices" hidden></div><div id="result" class="screen" hidden><div class="card wide">
   <h2 id="debrief-title" tabindex="-1">Your digital footprint</h2>
-  <p><span id="score">0</span><span class="score-scale"> / 100</span></p>
+  <p class="score-line"><span id="score">0</span><span class="score-scale"> / 100</span></p>
   <p id="band"></p><p id="prepared-label" hidden></p>
-  <p class="muted">Ranked by potential harm if a stranger knows it. The score describes these findings, not the likelihood of something happening. Findings marked “Not you” do not count.</p>
-  <p>Choose what you want to keep public and what you want to change. Both are valid. These choices are for reflection; they do not change your account settings or the score.</p>
-  <table role="table" aria-label="Findings ranked by potential harm"><thead><tr><th scope="col">Rank</th><th scope="col">Finding</th><th scope="col">Source &amp; evidence</th><th scope="col">Why it ranks here</th><th scope="col">Harm</th><th scope="col">What you can do</th><th scope="col">Your choice</th></tr></thead><tbody id="rows"></tbody></table>
+  <p class="muted">Ranked by how much harm a stranger could do with it. Keeping something public is a valid choice.</p>
+  <ol id="rows" class="finding-list" aria-label="Findings ranked by potential harm"></ol>
+  <button id="more" class="ghost" type="button" hidden></button>
   <p id="choice-summary" role="status" aria-live="polite"></p>
-  <button id="again">Play again</button>
+  <div class="menu-actions"><button id="again" class="ghost">Play again</button></div>
 </div></div>
 
 <script type="module" src="game.js"></script>

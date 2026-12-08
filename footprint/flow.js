@@ -69,8 +69,6 @@ export function showDebrief({ findings, answers = {}, prepared = false, locked =
   hideClarify();
   const result = document.getElementById('result');
   const lockedIds = new Set(locked);
-  const reflection = result.querySelector('table')?.previousElementSibling;
-  if (reflection?.tagName === 'P') reflection.textContent = 'Choose what you want to keep public and what you want to change. Both are valid. Your changes apply to the next simulated run; they do not change your real account settings.';
   const score = footprintScore(findings, answers, lockedIds);
   document.getElementById('score').textContent = String(score);
   document.getElementById('band').textContent = score >= 60
@@ -100,34 +98,28 @@ export function showDebrief({ findings, answers = {}, prepared = false, locked =
     summary.textContent = `You chose to change ${change} and keep ${keep} public.${pending ? ` ${pending} still to choose.` : ''}`;
   };
   const queueIds = new Set(revealQueue(findings, lockedIds).map(f => f.id));
-  ranked(findings).forEach((finding, index) => {
+  const more = document.getElementById('more');
+  const cards = ranked(findings).map((finding, index) => {
     const isLocked = lockedIds.has(finding.id);
     const excluded = answers[finding.id] === 'no';
-    const row = element('tr', undefined, excluded || isLocked ? 'not-you' : '');
-    const cell = (title, text) => {
-      const td = element('td', text); td.dataset.label = title; row.append(td); return td;
-    };
-    cell('Rank', String(index + 1));
-    const fact = cell('Finding', finding.fact);
+    const card = element('li', undefined, excluded || isLocked ? 'finding not-you' : 'finding');
     // Only explicit answers establish encounter progress; queued does not mean spoken.
     const spoken = queueIds.has(finding.id) && ['yes', 'unsure'].includes(answers[finding.id]);
-    fact.append(element('small', isLocked ? 'Locked down · excluded from score' : excluded ? 'Not you · excluded from score' : spoken ? 'Said out loud' : 'Not recorded as spoken', 'finding-status'));
-    const source = cell('Source & evidence');
-    const link = element('a', finding.source);
+    card.append(element('span', `#${index + 1} · harm ${finding.harm}/10`, 'rank'), element('h3', finding.fact),
+      element('small', isLocked ? 'Locked down · not counted' : excluded ? 'Not you · not counted' : spoken ? 'A stranger said this out loud' : 'Found, not said out loud', 'finding-status'));
+    const bar = element('div', undefined, 'harm-bar'); bar.setAttribute('role', 'img'); bar.setAttribute('aria-label', `Potential harm: ${finding.harm} out of 10`);
+    const fill = element('i'); fill.style.width = `${finding.harm * 10}%`; bar.append(fill);
+    card.append(bar, element('p', `What you can do: ${finding.fix}`, 'fix'));
+    const details = element('details'); details.append(element('summary', 'Why? Where was this found?'));
+    const source = element('p'); const link = element('a', finding.source);
     try {
       const url = new URL(finding.url);
       if (['http:', 'https:'].includes(url.protocol)) { link.href = url.href; link.target = '_blank'; link.rel = 'noopener noreferrer'; }
     } catch { /* Invalid source links remain readable text. */ }
-    source.append(link, element('blockquote', `“${finding.evidence}”`));
-    cell('Why it ranks here', finding.why);
-    const harm = cell('Harm', `${finding.harm} / 10`);
-    const meter = element('meter'); meter.min = 0; meter.max = 10; meter.value = finding.harm;
-    meter.setAttribute('aria-label', `Potential harm: ${finding.harm} out of 10`); harm.append(meter);
-    cell('What you can do', finding.fix);
-    const choice = cell('Your choice');
-    if (isLocked) choice.append(element('span', 'Locked down'));
-    else if (excluded) choice.append(element('span', 'Not you'));
-    else {
+    source.append('Source: ', link);
+    details.append(source, element('blockquote', `“${finding.evidence}”`), element('p', finding.why));
+    card.append(details);
+    if (!isLocked && !excluded) {
       const group = element('div', undefined, 'row-choices');
       group.setAttribute('role', 'group'); group.setAttribute('aria-label', `Your choice: ${finding.fact}`);
       [['Keep it public', 'keep'], ["I'll change this", 'change']].forEach(([label, value]) => {
@@ -139,11 +131,18 @@ export function showDebrief({ findings, answers = {}, prepared = false, locked =
         });
         group.append(button);
       });
-      choice.append(group);
+      card.append(group);
     }
-    rows.append(row);
+    rows.append(card);
+    return card;
   });
-  if (!findings.length) { const row = element('tr'); const cell = element('td', 'No findings in this run.'); cell.colSpan = 7; row.append(cell); rows.append(row); }
+  // Show the top three first so the debrief opens on what matters most.
+  const extra = cards.slice(3);
+  extra.forEach(card => { card.hidden = true; });
+  more.hidden = !extra.length;
+  more.textContent = `Show ${extra.length} more ${extra.length === 1 ? 'finding' : 'findings'}`;
+  more.onclick = () => { extra.forEach(card => { card.hidden = false; }); more.hidden = true; };
+  if (!findings.length) rows.append(element('li', 'No findings in this run.'));
   let replayButton = document.getElementById('replay-changes');
   if (!replayButton) {
     replayButton = element('button', 'Play again with my changes');

@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { buildWorld, collide, SPAWN, MAP_BOUNDS, FOOTPRINTS, GREEN_PTS, FLOORS, floorY, levelAtY, FLOOR_AREAS, LIFTS, ROOMS, floorWalkable, clampFloor, roomAt } from './world.js';
 import { FINDINGS } from './persona.js';
-import { PREPARED_LABEL, revealQueue, needsClarify, askClarify, hideClarify, showDebrief } from './flow.js';
+import { PREPARED_LABEL, revealQueue, needsClarify, askClarify, hideClarify, showDebrief, footprintScore } from './flow.js';
 
 const $ = s => document.querySelector(s);
 const scene = new THREE.Scene();
@@ -35,7 +35,7 @@ scene.traverse(o => { if (o.userData.building) buildings.push(o); });
 scene.updateMatrixWorld(true);
 
 const style = document.createElement('style');
-style.textContent = `#minimap{position:fixed;right:14px;bottom:14px;width:min(220px,32vw);height:auto;border-radius:10px;box-shadow:0 4px 16px #17202a30;pointer-events:none}#prepared-tag{display:block;font-size:11px;font-weight:400;margin-top:2px}#bubble{z-index:3;cursor:pointer}#help{max-width:58vw}#choices{position:fixed;z-index:5;bottom:90px;left:50%;transform:translateX(-50%);display:flex;gap:8px}#hud{gap:8px;font-size:14px}@media(max-width:550px){#hud{align-items:flex-start}#hud>button{max-width:145px;font-size:12px}#help{font-size:11px}}`;
+style.textContent = `#minimap{position:fixed;right:14px;bottom:14px;width:min(220px,32vw);height:auto;border-radius:10px;box-shadow:0 4px 16px #17202a30;pointer-events:none}#prepared-tag{display:block;font-size:11px;font-weight:400;margin-top:2px}#bubble{z-index:3;cursor:pointer}#help{max-width:58vw}#choices{position:fixed;z-index:5;bottom:90px;left:50%;transform:translateX(-50%);display:flex;gap:8px}#hud{gap:8px;font-size:14px}#exposure{min-width:120px;font-size:13px}#exposure b{color:#7a1f17;font-variant-numeric:tabular-nums}#exposure>i{display:block;height:6px;margin-top:4px;border-radius:3px;background:#e6e2dd;overflow:hidden}#exposure>i>i{display:block;height:100%;width:0;background:#7a1f17;transition:width .8s ease}#bubble{border:3px solid #c9c5c0}#bubble[data-tier=mid]{border-color:#c7861a}#bubble[data-tier=high]{border-color:#7a1f17}#bubble .tier{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:9px;background:#c9c5c0;color:#17202a;letter-spacing:0;text-transform:none;font-size:11px}#bubble[data-tier=mid] .tier{background:#c7861a;color:#fff}#bubble[data-tier=high] .tier{background:#7a1f17;color:#fff}@media(max-width:550px){#hud{align-items:flex-start}#hud>button{max-width:145px;font-size:12px}#help{font-size:11px}}`;
 document.head.append(style);
 const hudText = $('#count').parentElement;
 hudText.replaceChildren();
@@ -171,7 +171,7 @@ let paused=false, awaitingStart=false;
 const resumeWaiters=[];
 const waitForResume=()=>paused ? new Promise(resolve=>resumeWaiters.push(resolve)) : Promise.resolve();
 let playing=false, playerName='Alex', clock=0, nextEncounter=0, talker=null, encounter=0, completed=0;
-let locked=[], replay=false;
+let locked=[], replay=false, talkFinding=null;
 try {
   const saved=sessionStorage.getItem('fp-changed');
   const ids=JSON.parse(saved ?? '[]');
@@ -184,6 +184,20 @@ const queue=revealQueue(FINDINGS,locked), answers={};
 const blockedTop=revealQueue(FINDINGS).filter(f=>locked.includes(f.id));
 // Keep the encounter total accurate when fewer than three public facts remain.
 count.nextSibling.textContent=`/${queue.length} strangers`;
+// Live exposure: findings not yet revealed by a stranger count as zero until they are, so the meter ends on the debrief score.
+const exposure=document.createElement('div');exposure.id='exposure';exposure.innerHTML='<span>Exposure <b>0</b></span><i><i></i></i>';
+$('#pause').before(exposure);
+function updateExposure(){
+  const pending=Object.fromEntries(queue.slice(completed).map(f=>[f.id,'no']));
+  const value=footprintScore(FINDINGS,{...answers,...pending},locked);
+  exposure.querySelector('b').textContent=value;exposure.querySelector('i i').style.width=`${value}%`;
+}
+updateExposure();
+const tierOf=f=>f.harm>=8?'high':f.harm>=5?'mid':'low';
+function setSpeaker(name,f){
+  const b=$('#bubble b');b.textContent=name;$('#bubble').dataset.tier=f?tierOf(f):'';
+  if(f){const tag=document.createElement('span');tag.className='tier';tag.textContent=`harm ${f.harm}`;b.append(tag);}
+}
 let resolveLine=null, pendingAudio=null;
 try {
   const saved=JSON.parse(sessionStorage.getItem('footprint-player') || 'null');
@@ -263,7 +277,7 @@ async function speak(text,clip) {
   audio.play().catch(()=>browserSpeech(text,turn));
 }
 function showLine(text,clip) {
-  $('#bubble b').textContent=talker.name; $('#line').textContent=text; $('#bubble').style.display='block';
+  setSpeaker(talker.name,talkFinding); $('#line').textContent=text; $('#bubble').style.display='block';
   speak(text,clip); return new Promise(resolve=>resolveLine=resolve);
 }
 function dismiss() {
@@ -287,15 +301,15 @@ function startApproach() {
 }
 async function startTalk(n) {
   n.state='talk'; animate(n,'interact-right'); n.mesh.lookAt(player.position);
-  const turn=encounter, f=queue[completed];
+  const turn=encounter, f=queue[completed]; talkFinding=null;
   if(completed===0 && blockedTop.length) {
     const text='Eh weird ah, I tried to find out more about you but some things cannot find already leh.';
     await showLine(text,fetchVoice(text,n.voice));
     if(!playing || turn!==encounter) return;
   }
-  answers[f.id]='yes';
+  answers[f.id]='yes'; talkFinding=f;
   if(needsClarify(f)) {
-    $('#bubble b').textContent=n.name; $('#line').textContent=f.clarify(playerName); $('#bubble').style.display='block';
+    setSpeaker(n.name,f); $('#line').textContent=f.clarify(playerName); $('#bubble').style.display='block';
     speak(f.clarify(playerName),pendingAudio);
     const answer=await askClarify();
     await waitForResume();
@@ -306,7 +320,7 @@ async function startTalk(n) {
   } else await showLine(f.line(playerName),pendingAudio);
   await waitForResume();
   if(!playing || turn!==encounter) return;
-  completed++; count.textContent=completed;
+  completed++; count.textContent=completed; updateExposure();
   n.state='wander'; n.path=route(n.mesh.position,randomSpot(n)); talker=null; releaseClips();
   if(completed>=queue.length) finish(); else nextEncounter=clock+10;
 }
