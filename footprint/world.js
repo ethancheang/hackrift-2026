@@ -6,6 +6,12 @@ import * as THREE from 'three';
 const M = 0.16, OX = 1110, OY = 760;
 const P = ([px, py]) => [(px - OX) * M, (py - OY) * M];
 export const STOREY = 3.6;
+const SHELLS = new THREE.Group(), LEVEL_GROUPS = {};
+// Outside (level 2) the shells hide every interior. Indoors, shells and all floors above the player are removed: a cutaway.
+export function setViewLevel(level) {
+  SHELLS.visible = level === 2;
+  for (const [l, g] of Object.entries(LEVEL_GROUPS)) g.visible = level === 2 || Number(l) <= level;
+}
 export const UPPER_Y = 4 * STOREY;
 
 function octagon(cx, cy, r) {
@@ -49,8 +55,8 @@ export const BRIDGES = [
 ];
 // Playable area: the campus heart (Campus Green and the plaza under the W4 bridge).
 // The rest of the campus stays visible as scenery.
-export const MAP_BOUNDS = { x1: P([700, 0])[0], x2: P([1245, 0])[0], z1: P([0, 560])[1], z2: P([0, 1090])[1] };
-export const SPAWN = P([780, 1000]);
+export const MAP_BOUNDS = { x1: P([820, 0])[0], x2: P([1245, 0])[0], z1: P([0, 560])[1], z2: P([0, 1090])[1] };
+export const SPAWN = P([900, 1010]);
 export const FOOTPRINTS = BLOCKS.map(b => ({ name: b.name, kind: b.kind, pts: b.pts.map(P) }));
 export const GREEN_PTS = GREEN.map(P);
 
@@ -109,6 +115,121 @@ function inside([x, z], pts) {
   return hit;
 }
 
+// A disk clearance test protects the entire plant, including overhanging foliage.
+function vegetationClear(x, z, radius) {
+  if (Math.abs(x) < 6 + radius && z > P([0, 550])[1] - radius && z < P([0, 980])[1] + radius) return false;
+  if (Math.hypot(x - SPAWN[0], z - SPAWN[1]) < 5 + radius) return false;
+  if (LIFTS.some(d => d.level === 2 && Math.hypot(x - d.p[0], z - d.p[1]) < 6 + radius)) return false;
+  return !FOOTPRINTS.some(b => inside([x, z], b.pts) || b.pts.some((a, i) => {
+    const c = b.pts[(i + 1) % b.pts.length], dx = c[0] - a[0], dz = c[1] - a[1];
+    const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz)));
+    return Math.hypot(x - a[0] - t * dx, z - a[1] - t * dz) < radius;
+  }));
+}
+
+function buildCourtyardVegetation(scene) {
+  let seed = 0x51a7c0de;
+  const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+  const batches = { wood: [], leaves: [], fronds: [], shrubs: [], flowers: [], planters: [] };
+  const tint = (h, l) => new THREE.Color().setHSL(h + (random() - .5) * .035, .35 + random() * .18, l + random() * .08);
+  const add = (kind, x, y, z, sx, sy, sz, rotation, color) => batches[kind].push({ x, y, z, sx, sy, sz, rotation, color });
+  const trees = [];
+  function tree(x, z, species) {
+    const s = .8 + random() * .45, rotation = random() * Math.PI * 2;
+    const radius = [4.5, 2.5, 3.6, 2.3][species] * s;
+    if (!vegetationClear(x, z, radius) || trees.some(t => Math.hypot(x - t.x, z - t.z) < radius + t.radius - 1)) return;
+    trees.push({ x, z, radius, species });
+    const h = [6.6, 8.3, 7.5, 3.1][species] * s;
+    add('wood', x, h / 2, z, .22 * s, h, .22 * s, rotation, tint(.075, .23));
+    const crown = (dx, y, dz, rx, ry, rz, hue, light) => {
+      const a = dx * Math.cos(rotation) - dz * Math.sin(rotation), b = dx * Math.sin(rotation) + dz * Math.cos(rotation);
+      add('leaves', x + a * s, y * s, z + b * s, rx * s, ry * s, rz * s, rotation + random(), tint(hue, light));
+    };
+    if (species === 0) { // Rain tree: broad, staggered umbrella tiers.
+      crown(0, 7.4, 0, 3.2, 1.05, 2.7, .28, .28);
+      for (let i = 0; i < 4; i++) {
+        const a = i * Math.PI / 2;
+        crown(Math.cos(a) * 1.9, 6.3 + random() * .5, Math.sin(a) * 1.9, 2.4, .85, 2.2, .29, .25);
+      }
+    } else if (species === 1) { // Slender tropical: separated small crowns and visible sky gaps.
+      crown(0, 8.7, 0, 1.3, 1.5, 1.1, .24, .39);
+      for (let i = 0; i < 4; i++) {
+        const a = rotation + i * 2.4;
+        crown(Math.cos(a) * 1.15, 5.6 + i * .65, Math.sin(a) * 1.15, 1.05, .85, 1.05, .25, .36);
+      }
+    } else if (species === 2) { // Palms use a folded, drooping leaf mesh instead of a solid crown.
+      for (let i = 0; i < 9; i++) add('fronds', x, h, z, s, s * (.8 + random() * .35), s * (.85 + random() * .15), rotation + i * Math.PI * 2 / 9, tint(.25, .31));
+      crown(0, 7.5, 0, .5, .5, .5, .23, .30);
+    } else {
+      crown(0, 3.8, 0, 1.55, 1.35, 1.4, .30, .34);
+      crown(-.85, 3.1, .3, 1.2, .85, 1.1, .29, .31);
+      crown(.85, 3.3, -.3, 1.2, .9, 1.1, .28, .36);
+    }
+  }
+  for (let i = 0; i < 1400 && trees.length < 52; i++) {
+    const x = -20 + random() * 40, z = -31 + random() * 62;
+    if (inside([x, z], GREEN_PTS)) tree(x, z, i % 4);
+  }
+  for (const [i, px] of [[700, 1000], [860, 990], [640, 900], [520, 930], [1470, 620], [1180, 480], [860, 820]].entries()) tree(...P(px), i % 4);
+
+  function shrub(x, z, groundCover = false, planter = false) {
+    const s = .75 + random() * .45, radius = 1.6 * s;
+    if (!vegetationClear(x, z, radius)) return;
+    const angle = random() * Math.PI * 2, height = groundCover ? .22 : .65;
+    if (planter) add('planters', x, .22, z, 2.5 * s, .44, 1.8 * s, angle, tint(.10, .48));
+    for (let i = 0; i < 3; i++) {
+      const a = angle + i * Math.PI * 2 / 3, dx = Math.cos(a) * .55 * s, dz = Math.sin(a) * .55 * s;
+      add('shrubs', x + dx, height * s + (planter ? .4 : .05), z + dz, .95 * s, height * s, .85 * s, a, tint(groundCover ? .22 : .29, groundCover ? .35 : .27));
+    }
+    if (!groundCover && random() < .32) {
+      const color = new THREE.Color(['#d77c99', '#ce6355', '#edc65b'][Math.floor(random() * 3)]);
+      for (let i = 0; i < 5; i++) {
+        const a = random() * Math.PI * 2, r = random() * .8 * s;
+        add('flowers', x + Math.cos(a) * r, 1.18 * s + (planter ? .4 : .05), z + Math.sin(a) * r, .15, .12, .15, a, color);
+      }
+    }
+  }
+  // Loose understory drifts, leaving enough bare lawn to read each tree silhouette.
+  for (let i = 0; i < 190; i++) {
+    const x = -20 + random() * 40, z = -31 + random() * 62;
+    if (inside([x, z], GREEN_PTS)) shrub(x, z, i % 3 === 0);
+  }
+  // Low planted ribbons follow the building edges, with entrance clearances applied above.
+  for (const b of FOOTPRINTS.filter(b => b.kind !== 'atrium')) {
+    for (let i = 0; i < b.pts.length; i++) {
+      const a = b.pts[i], c = b.pts[(i + 1) % b.pts.length], dx = c[0] - a[0], dz = c[1] - a[1], len = Math.hypot(dx, dz);
+      for (let d = 3; d < len - 2; d += 3.3) {
+        for (const side of [-1, 1]) {
+          const x = a[0] + dx * d / len + side * dz / len * 2.4, z = a[1] + dz * d / len - side * dx / len * 2.4;
+          shrub(x, z, false, true);
+        }
+      }
+    }
+  }
+  const frond = new THREE.BufferGeometry();
+  frond.setAttribute('position', new THREE.Float32BufferAttribute([
+    0,0,0, -.48,.25,1.3, 0,.55,1.5,
+    0,0,0, 0,.55,1.5, .48,.25,1.3,
+    -.48,.25,1.3, 0,-.8,3.4, 0,.55,1.5,
+    0,.55,1.5, 0,-.8,3.4, .48,.25,1.3
+  ], 3));
+  frond.computeVertexNormals();
+  const geometries = { wood: new THREE.CylinderGeometry(.7, 1, 1, 6), leaves: new THREE.IcosahedronGeometry(1, 1), fronds: frond, shrubs: new THREE.IcosahedronGeometry(1, 1), flowers: new THREE.IcosahedronGeometry(1, 0), planters: new THREE.BoxGeometry(1, 1, 1) };
+  const group = new THREE.Group(); group.name = 'Courtyard vegetation';
+  group.userData.trees = trees;
+  const dummy = new THREE.Object3D();
+  for (const [kind, instances] of Object.entries(batches)) {
+    const mesh = new THREE.InstancedMesh(geometries[kind], new THREE.MeshLambertMaterial({ color: 0xffffff, side: kind === 'fronds' ? THREE.DoubleSide : THREE.FrontSide }), instances.length);
+    mesh.name = 'Vegetation ' + kind;
+    instances.forEach((p, i) => {
+      dummy.position.set(p.x, p.y, p.z); dummy.scale.set(p.sx, p.sy, p.sz); dummy.rotation.set(0, p.rotation, 0); dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix); mesh.setColorAt(i, p.color);
+    });
+    mesh.castShadow = kind !== 'flowers'; mesh.receiveShadow = true; group.add(mesh);
+  }
+  scene.add(group);
+}
+
 export function buildWorld(scene) {
   // Ground: paving, roads, campus green
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), new THREE.MeshLambertMaterial({ map: photoTex('assets/textures/rectangular_paving.jpg', 900 / 4) }));
@@ -130,6 +251,11 @@ export function buildWorld(scene) {
     // Atriums are open voids: draw only a glass skylight on top so level 5 corridors stay visible.
     const building = b.kind === 'atrium' ? extrude(b.pts, 0.2, MATS.atrium, def.h * STOREY) : extrude(b.pts, (b.kind === 'tower' || b.kind === 'hub' || b.kind === 'core') ? floorY(3)-.4 : def.h * STOREY, MATS[b.kind]);
     building.userData.building = b.kind !== 'atrium'; scene.add(building);
+    // Solid upper shell: hides the floors inside from outside. setViewLevel removes it when the player is indoors.
+    if (b.kind === 'tower' || b.kind === 'hub' || b.kind === 'core') {
+      const shell = extrude(b.pts, def.h * STOREY - (floorY(3) - .4), MATS[b.kind], floorY(3) - .4);
+      shell.userData.building = true; SHELLS.add(shell);
+    }
     if (b.kind === 'core' && b.name !== 'W3' && b.name !== 'W5') { // green wall strips on the corner cores, as on the real towers
       const [x, z] = b.pts.reduce((a, p) => [a[0] + p[0] / 8, a[1] + p[1] / 8], [0, 0]);
       for (const a of [0.4, 2.0, 3.6, 5.2]) {
@@ -139,28 +265,12 @@ export function buildWorld(scene) {
     }
   }
 
+  const library = extrude(LIBRARY, floorY(6) - 7.2, MATS.hub, 7.2); library.userData.building = true; SHELLS.add(library);
+  scene.add(SHELLS);
   buildUpper(scene);
 
-  // Forest courtyard: instanced trees across Campus Green, plus a few along the edges
-  const spots = [];
-  const [gx1, gz1] = P([985, 560]), [gx2, gz2] = P([1240, 965]);
-  for (let tries = 0; spots.length < 170 && tries < 4000; tries++) {
-    const p = [gx1 + Math.random() * (gx2 - gx1), gz1 + Math.random() * (gz2 - gz1)];
-    const [cx] = P([1110, 0]);
-    if (inside(p, GREEN_PTS) && Math.abs(p[0] - cx) > 6) spots.push(p); // keep a path open through the middle
-  }
-  for (const px of [[700, 1000], [860, 990], [640, 900], [520, 930], [1470, 620], [1180, 480], [860, 820]]) spots.push(P(px));
-  const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.25, 0.35, 4, 6), new THREE.MeshLambertMaterial({ color: '#6b5440' }), spots.length);
-  const crown = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(2.8, 1), new THREE.MeshLambertMaterial({ color: '#3f7a3a' }), spots.length);
-  crown.castShadow = true;
-  const mtx = new THREE.Matrix4(), color = new THREE.Color();
-  spots.forEach(([x, z], i) => {
-    const s = 0.8 + Math.random() * 0.9;
-    mtx.makeScale(1, s, 1).setPosition(x, 2 * s, z); trunk.setMatrixAt(i, mtx);
-    mtx.makeScale(s, s * 0.9, s).setPosition(x, 4 * s + 1.6, z); crown.setMatrixAt(i, mtx);
-    crown.setColorAt(i, color.setHSL(0.28 + Math.random() * 0.05, 0.4, 0.27 + Math.random() * 0.1));
-  });
-  scene.add(trunk, crown);
+  // Forest courtyard: seeded, shared geometry keeps the layered planting inexpensive.
+  buildCourtyardVegetation(scene);
 
 
   // Low hedges mark the edge of the playable area, skipping stretches inside buildings.
@@ -178,7 +288,7 @@ export function buildWorld(scene) {
   hedge.count = hn; hedge.castShadow = true; scene.add(hedge);
 
   const colliders = FOOTPRINTS.filter(b => b.kind !== 'podium' || b.name === 'Food Court' || b.name === 'W6').map(b => b.pts);
-  colliders.push(...GROUND_LOBBIES);
+  colliders.push(...GROUND_LOBBIES, ...plazaFurniture(scene));
   return { colliders, inside };
 }
 
@@ -352,24 +462,100 @@ export function clampFloor(level,p,previous) {
 }
 export const roomAt=(level,x,z)=>ROOMS.find(r=>r.level===level&&inside([x,z],r.area));
 
+// Split convex bridge plates at every footprint edge, including the atrium voids.
+// This changes render geometry only; the original walking polygons remain intact.
+function bridgePlateParts(pts) {
+  let outside=[pts], indoor=[];
+  for(const footprint of FOOTPRINTS) {
+    const poly=footprint.pts, sign=Math.sign(poly.reduce((sum,a,i)=>{const b=poly[(i+1)%poly.length];return sum+a[0]*b[1]-b[0]*a[1];},0));
+    const next=[];
+    for(const plate of outside) {
+      let remaining=plate;
+      for(let i=0;i<poly.length&&remaining.length>=3;i++) {
+        const a=poly[i],b=poly[(i+1)%poly.length],keep=[],cut=[];
+        const distance=p=>sign*((b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0]));
+        for(let j=0;j<remaining.length;j++) {
+          const p=remaining[j],q=remaining[(j+1)%remaining.length],dp=distance(p),dq=distance(q);
+          (dp>=0?keep:cut).push(p);
+          if((dp>=0)!==(dq>=0)){const t=dp/(dp-dq),r=[p[0]+(q[0]-p[0])*t,p[1]+(q[1]-p[1])*t];keep.push(r);cut.push(r);}
+        }
+        if(cut.length>=3)next.push(cut);
+        remaining=keep;
+      }
+      if(remaining.length>=3)indoor.push(remaining);
+    }
+    outside=next;
+  }
+  return {outside,indoor};
+}
+
+// Exact edge intersections avoid red members crossing into building corridors.
+function bridgeEdgeParts(a,b,polygons) {
+  const dx=b[0]-a[0],dz=b[1]-a[1],cuts=[0,1];
+  for(const pts of polygons)pts.forEach((p,i)=>{
+    const q=pts[(i+1)%pts.length],ex=q[0]-p[0],ez=q[1]-p[1],cross=dx*ez-dz*ex;
+    if(Math.abs(cross)<1e-9)return;
+    const px=p[0]-a[0],pz=p[1]-a[1],t=(px*ez-pz*ex)/cross,u=(px*dz-pz*dx)/cross;
+    if(t>0&&t<1&&u>=0&&u<=1)cuts.push(t);
+  });
+  cuts.sort((a,b)=>a-b);
+  const point=t=>[a[0]+dx*t,a[1]+dz*t];
+  return cuts.slice(1).flatMap((t,i)=>t-cuts[i]>1e-7?[[point(cuts[i]),point(t),point((cuts[i]+t)/2)]]:[]);
+}
+
 function buildUpper(scene) {
   const books=canvasTex(128,128,(g)=>{g.fillStyle='#694d37';g.fillRect(0,0,128,128);for(let y=0;y<128;y+=32)for(let x=4;x<124;x+=10){g.fillStyle=['#a85d48','#5c8184','#bda95b'][x%3];g.fillRect(x,y+3,7,25);}});
   const mats=Object.fromEntries(Object.entries({cream:'#e6dfcf',metal:'#657780',wood:'#a3764e',green:'#53804b',cushion:'#9da9aa',screen:'#345b70'}).map(([k,color])=>[k,new THREE.MeshLambertMaterial({color})]));
   mats.glass=new THREE.MeshLambertMaterial({color:'#a9d1dc',transparent:true,opacity:.28,side:THREE.DoubleSide,depthWrite:false});
   mats.glow=new THREE.MeshBasicMaterial({color:'#ffe5a5'});
+  // Lift doors share materials but never block the camera: the player steps out with the doors right behind them.
+  mats.liftmetal=mats.metal;mats.liftcream=mats.cream;
   mats.books=new THREE.MeshLambertMaterial({map:books});
   const batches=new Map();
+  const bridgePlates=new Set(FLOOR_AREAS[5].slice(indoorPaths.reduce((n,p)=>n+p.length-1,0),indoorPaths.reduce((n,p)=>n+p.length-1,0)+bridgePaths.reduce((n,p)=>n+p.length-1,0)));
+  const bridgeDecks=[];
+  mats.bridge=new THREE.MeshLambertMaterial({color:'#b3261e'});
+  mats.canopy=mats.bridge;
+  mats.deck=new THREE.MeshLambertMaterial({color:'#c9cdcf'});
+  const columns=[], columnSites=[];
+  let at=3;
   function box(w,h,d,x,y,z,kind,angle=0) {
-    if(!batches.has(kind))batches.set(kind,[]);
-    batches.get(kind).push(new THREE.Matrix4().compose(new THREE.Vector3(x,y,z),new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),angle),new THREE.Vector3(w,h,d)));
+    const key=`${at}|${kind}`;if(!batches.has(key))batches.set(key,[]);
+    batches.get(key).push(new THREE.Matrix4().compose(new THREE.Vector3(x,y,z),new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),angle),new THREE.Vector3(w,h,d)));
   }
   function edge(a,b,y,h,kind,width=.09){box(Math.hypot(b[0]-a[0],b[1]-a[1]),h,width,(a[0]+b[0])/2,y,(a[1]+b[1])/2,kind,-Math.atan2(b[1]-a[1],b[0]-a[0]));}
+  function member(a,b,kind,width=.14) {
+    const start=new THREE.Vector3(...a),end=new THREE.Vector3(...b),delta=end.clone().sub(start);
+    const key=`5|${kind}`;if(!batches.has(key))batches.set(key,[]);
+    batches.get(key).push(new THREE.Matrix4().compose(start.add(end).multiplyScalar(.5),new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),delta.clone().normalize()),new THREE.Vector3(width,delta.length(),width)));
+  }
+  function truss(a,b,y) {
+    const length=Math.hypot(b[0]-a[0],b[1]-a[1]),steps=Math.ceil(length/3);
+    const point=(t,h)=>[a[0]+(b[0]-a[0])*t,y+h,a[1]+(b[1]-a[1])*t];
+    for(const h of [.12,1.25])member(point(0,h),point(1,h),'bridge');
+    member(point(0,3.1),point(1,3.1),'canopy',.18);
+    for(let i=0;i<steps;i++) {
+      member(point(i/steps,.12),point(i/steps,3.1),'canopy');
+      member(point(i/steps,i%2?.12:1.25),point((i+1)/steps,i%2?1.25:.12),'bridge');
+    }
+    member(point(1,.12),point(1,3.1),'canopy');
+  }
   for(const l of FLOORS.filter(l=>l>2)) for(const pts of FLOOR_AREAS[l]) {
-    const y=floorY(l);
+    const y=floorY(l); at=l;
     // Every corridor/room is a rectangle. The two irregular Library plates share geometry across floors.
-    if(pts===LIBRARY){/* Shared Library deck is instanced below. */}
+    if(l===5&&bridgePlates.has(pts)){const parts=bridgePlateParts(pts);for(const [kind,polys] of [['deck',parts.outside],['cream',parts.indoor]])for(const poly of polys)bridgeDecks.push({poly,kind});}
+    else if(pts===LIBRARY){/* Shared Library deck is instanced below. */}
     else {const [a,b,c]=pts;box(Math.hypot(b[0]-a[0],b[1]-a[1]),.25,Math.hypot(c[0]-b[0],c[1]-b[1]),(a[0]+c[0])/2,y-.125,(a[1]+c[1])/2,'cream',-Math.atan2(b[1]-a[1],b[0]-a[0]));}
-    pts.forEach((a,i)=>{const b=pts[(i+1)%pts.length],steps=Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/.4);
+    pts.forEach((a,i)=>{const b=pts[(i+1)%pts.length];
+      if(l===5&&bridgePlates.has(pts)){
+        for(const [p,q,mid] of bridgeEdgeParts(a,b,[...FOOTPRINTS.map(f=>f.pts),...FLOOR_AREAS[5].filter(other=>other!==pts)])){
+          if(FLOOR_AREAS[5].some(other=>other!==pts&&inside(mid,other)))continue;
+          if(FOOTPRINTS.some(f=>inside(mid,f.pts))){edge(p,q,y+.55,1.1,'glass');edge(p,q,y+1.1,.06,'metal');}
+          else truss(p,q,y);
+        }
+        return;
+      }
+      const steps=Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/.4);
       for(let k=0;k<steps;k++) {
         const at=t=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t],mid=at((k+.5)/steps);
         if(FLOOR_AREAS[l].some(other=>other!==pts&&inside(mid,other)))continue;
@@ -378,17 +564,88 @@ function buildUpper(scene) {
     });
   }
   const libraryDeck=extrude(LIBRARY,.25,mats.cream);
-  const libraryFloors=new THREE.InstancedMesh(libraryDeck.geometry,mats.cream,2);
-  [4,5].forEach((l,i)=>libraryFloors.setMatrixAt(i,new THREE.Matrix4().makeTranslation(0,floorY(l)-.25,0)));
-  libraryFloors.receiveShadow=true;libraryFloors.userData.building=true;scene.add(libraryFloors);
-  for(const p of fixtures)box(p.w,p.h,p.d,p.x,floorY(p.l)+p.bottom+p.h/2,p.z,p.kind);
+  for(const l of FLOORS)LEVEL_GROUPS[l]=new THREE.Group();
+  for(const {poly,kind} of bridgeDecks) {
+    const deck=extrude(poly,.25,mats[kind],floorY(5)-.25);deck.userData.building=true;LEVEL_GROUPS[5].add(deck);
+    if(kind==='deck'){const roof=extrude(poly,.09,mats.canopy,floorY(5)+3.15);roof.userData.building=false;LEVEL_GROUPS[5].add(roof);}
+  }
+  for(const path of bridgePaths)for(let i=1;i<path.length;i++) {
+    const a=path[i-1],b=path[i],dx=b[0]-a[0],dz=b[1]-a[1],len=Math.hypot(dx,dz),nx=-dz/len*1.72,nz=dx/len*1.72;
+    const bays=Math.ceil(len/3);
+    for(let j=0;j<=bays;j++) {
+      const x=a[0]+dx*j/bays,z=a[1]+dz*j/bays;
+      for(const [p,q,mid] of bridgeEdgeParts([x+nx,z+nz],[x-nx,z-nz],FOOTPRINTS.map(f=>f.pts)))if(!FOOTPRINTS.some(f=>inside(mid,f.pts)))member([p[0],floorY(5)+3.08,p[1]],[q[0],floorY(5)+3.08,q[1]],'canopy',.18);
+    }
+    const supports=Math.ceil(len/10);
+    for(let j=0;j<=supports;j++)for(const side of [-1,1]) {
+      const x=a[0]+dx*j/supports+nx*side,z=a[1]+dz*j/supports+nz*side;
+      if(FOOTPRINTS.some(f=>inside([x,z],f.pts))||columnSites.some(p=>Math.hypot(p[0]-x,p[1]-z)<1))continue;
+      columnSites.push([x,z]);columns.push(new THREE.Matrix4().makeScale(.24,floorY(5)-.25,.24).setPosition(x,(floorY(5)-.25)/2,z));
+    }
+  }
+  const supports=new THREE.InstancedMesh(new THREE.CylinderGeometry(1,1,1,10),mats.bridge,columns.length);
+  columns.forEach((m,i)=>supports.setMatrixAt(i,m));supports.castShadow=supports.receiveShadow=true;supports.userData.building=false;LEVEL_GROUPS[2].add(supports);
+  for(const l of [4,5]){const deck=new THREE.Mesh(libraryDeck.geometry,mats.cream);deck.position.y=floorY(l)-.25;deck.receiveShadow=true;deck.userData.building=true;LEVEL_GROUPS[l].add(deck);}
+  for(const p of fixtures){at=p.l;box(p.w,p.h,p.d,p.x,floorY(p.l)+p.bottom+p.h/2,p.z,p.kind);}
   for(const lift of LIFTS) {
+    at=lift.level;
     const y=floorY(lift.level),[x,z]=lift.p,fx=Math.sin(lift.angle),fz=Math.cos(lift.angle),offset=lift.level===2?.9:1.5,doorX=x-fx*offset,doorZ=z-fz*offset;
     if(lift.level===2){const facadeX=P([lift.group==='A'?945:1255,0])[0];box(facadeX-doorX,2.55,1.6,(facadeX+doorX)/2,y+1.275,doorZ,'metal');}
-    box(1.6,2.55,.22,doorX,y+1.275,doorZ,'metal',lift.angle);
-    box(1.3,2.25,.25,doorX+fx*.04,y+1.15,doorZ+fz*.04,'cream',lift.angle);
-    box(.04,2.25,.28,doorX+fx*.06,y+1.15,doorZ+fz*.06,'metal',lift.angle);
+    box(1.6,2.55,.22,doorX,y+1.275,doorZ,'liftmetal',lift.angle);
+    box(1.3,2.25,.25,doorX+fx*.04,y+1.15,doorZ+fz*.04,'liftcream',lift.angle);
+    box(.04,2.25,.28,doorX+fx*.06,y+1.15,doorZ+fz*.06,'liftmetal',lift.angle);
     box(1.6,.3,.3,doorX,y+2.7,doorZ,'glow',lift.angle);
   }
-  for(const [kind,transforms] of batches){const mesh=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),mats[kind],transforms.length);transforms.forEach((m,i)=>mesh.setMatrixAt(i,m));mesh.receiveShadow=true;mesh.userData.building=kind!=='glass'&&kind!=='glow';scene.add(mesh);}
+  for(const [key,transforms] of batches){const [lvl,kind]=key.split('|');const mesh=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),mats[kind],transforms.length);transforms.forEach((m,i)=>mesh.setMatrixAt(i,m));mesh.receiveShadow=true;mesh.userData.building=kind!=='glass'&&kind!=='glow'&&kind!=='canopy'&&!kind.startsWith('lift');LEVEL_GROUPS[lvl].add(mesh);}
+  for(const g of Object.values(LEVEL_GROUPS))scene.add(g);
+}
+
+// University plaza life: benches, cafe tables with umbrellas, bike racks, lamp posts and an SIT sign,
+// so the open paving reads at human scale. Returns small collider rectangles for the larger pieces.
+function plazaFurniture(scene) {
+  const mats = { wood: '#a3764e', metal: '#4d5a61', red: '#7a1f17', white: '#f3efe8', lamp: '#fff3c4' };
+  const parts = Object.fromEntries(Object.keys(mats).map(k => [k, []]));
+  const add = (kind, w, h, d, x, y, z, a = 0) => parts[kind].push(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), a), new THREE.Vector3(w, h, d)));
+  const colliders = [], rectAt = (x, z, w, d) => [[x - w / 2, z - d / 2], [x + w / 2, z - d / 2], [x + w / 2, z + d / 2], [x - w / 2, z + d / 2]];
+  const blocked = (x, z, m) => FOOTPRINTS.some(b => inside([x, z], b.pts) || [[m, 0], [-m, 0], [0, m], [0, -m]].some(([dx, dz]) => inside([x + dx, z + dz], b.pts)))
+    || inside([x, z], GREEN_PTS) || Math.hypot(x - SPAWN[0], z - SPAWN[1]) < 5
+    || LIFTS.some(d => d.level === 2 && Math.hypot(x - d.p[0], z - d.p[1]) < 6)
+    || x < MAP_BOUNDS.x1 + 3 || x > MAP_BOUNDS.x2 - 3 || z < MAP_BOUNDS.z1 + 3 || z > MAP_BOUNDS.z2 - 3;
+  let n = 0;
+  for (let x = MAP_BOUNDS.x1 + 6; x < MAP_BOUNDS.x2 - 4; x += 8.5) for (let z = MAP_BOUNDS.z1 + 6; z < MAP_BOUNDS.z2 - 4; z += 8.5) {
+    const jx = x + Math.sin(n * 12.9) * 1.5, jz = z + Math.cos(n * 7.3) * 1.5; n++;
+    if (blocked(jx, jz, 3)) continue;
+    const type = n % 4;
+    if (type === 0) { // cafe table, four stools, umbrella
+      add('white', 1.1, .06, 1.1, jx, .75, jz); add('metal', .08, .75, .08, jx, .37, jz);
+      for (const [dx, dz] of [[.9, 0], [-.9, 0], [0, .9], [0, -.9]]) add('wood', .4, .45, .4, jx + dx, .22, jz + dz);
+      add('metal', .06, 2.4, .06, jx, 1.2, jz); add('red', 2.6, .12, 2.6, jx, 2.4, jz, Math.PI / 4);
+      colliders.push(rectAt(jx, jz, 2.2, 2.2));
+    } else if (type === 1) { // pair of benches
+      for (const dz of [-.7, .7]) { add('wood', 1.8, .08, .45, jx, .45, jz + dz); add('metal', .08, .45, .4, jx - .8, .22, jz + dz); add('metal', .08, .45, .4, jx + .8, .22, jz + dz); }
+      colliders.push(rectAt(jx, jz, 2, 1.9));
+    } else if (type === 2) { // lamp post
+      add('metal', .12, 4.2, .12, jx, 2.1, jz); add('lamp', .45, .25, .45, jx, 4.25, jz);
+    } else { // bike rack with a few bikes
+      add('metal', 3, .06, .06, jx, .6, jz);
+      for (let k = 0; k < 3; k++) { add('metal', .05, .7, 1.4, jx - 1 + k, .45, jz); add(['red', 'metal', 'white'][k], .06, .06, 1.2, jx - 1 + k, .8, jz); }
+      colliders.push(rectAt(jx, jz, 3.2, 1.6));
+    }
+  }
+  // SIT sign beside the spawn point, so the first view says where you are.
+  const [sx, sz] = [SPAWN[0] + 4, SPAWN[1] - 3];
+  add('red', 3.2, 1.6, .3, sx, 1.4, sz); add('metal', .15, .6, .15, sx - 1.2, .3, sz); add('metal', .15, .6, .15, sx + 1.2, .3, sz);
+  colliders.push(rectAt(sx, sz, 3.4, .6));
+  const label = new THREE.Mesh(new THREE.PlaneGeometry(2.9, 1.3), new THREE.MeshBasicMaterial({ map: canvasTex(512, 230, g => {
+    g.fillStyle = '#7a1f17'; g.fillRect(0, 0, 512, 230); g.fillStyle = '#fff'; g.font = 'bold 120px system-ui,sans-serif'; g.textAlign = 'center'; g.fillText('SIT', 256, 125);
+    g.font = '34px system-ui,sans-serif'; g.fillText('Punggol Campus', 256, 190); }) }));
+  label.position.set(sx, 1.4, sz - .16); label.rotation.y = Math.PI; scene.add(label);
+  const back = label.clone(); back.position.z = sz + .16; back.rotation.y = 0; scene.add(back);
+  for (const [kind, list] of Object.entries(parts)) {
+    if (!list.length) continue;
+    const material = kind === 'lamp' ? new THREE.MeshBasicMaterial({ color: mats[kind] }) : new THREE.MeshLambertMaterial({ color: mats[kind] });
+    const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), material, list.length);
+    list.forEach((m, i) => mesh.setMatrixAt(i, m)); mesh.castShadow = mesh.receiveShadow = true; scene.add(mesh);
+  }
+  return colliders;
 }

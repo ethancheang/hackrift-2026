@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
-import { buildWorld, collide, SPAWN, MAP_BOUNDS, FOOTPRINTS, GREEN_PTS, FLOORS, floorY, levelAtY, FLOOR_AREAS, LIFTS, ROOMS, floorWalkable, clampFloor, roomAt } from './world.js';
+import { buildWorld, collide, SPAWN, MAP_BOUNDS, FOOTPRINTS, GREEN_PTS, FLOORS, floorY, levelAtY, FLOOR_AREAS, LIFTS, ROOMS, floorWalkable, clampFloor, roomAt, setViewLevel } from './world.js';
 import { FINDINGS } from './persona.js';
 import { PREPARED_LABEL, revealQueue, needsClarify, askClarify, hideClarify, showDebrief, footprintScore } from './flow.js';
 
@@ -31,7 +31,15 @@ sun.shadow.normalBias = .035;
 scene.add(sun, sun.target);
 const { colliders, inside } = buildWorld(scene);
 const buildings = [];
-scene.traverse(o => { if (o.userData.building) buildings.push(o); });
+// Only what is drawn can block the camera, so hidden floors above an indoor player never pull it into their head.
+function applyView(l) {
+  setViewLevel(l);
+  buildings.length = 0; scene.traverseVisible(o => { if (o.userData.building) buildings.push(o); });
+  const indoor = l > 2;
+  scene.background.set(indoor ? '#e9e2d6' : '#cbdfe7'); scene.fog.color.copy(scene.background);
+  scene.fog.near = indoor ? 40 : 160; scene.fog.far = indoor ? 140 : 480;
+}
+applyView(2);
 scene.updateMatrixWorld(true);
 
 const style = document.createElement('style');
@@ -132,7 +140,7 @@ let playerActor, ready = false;
 function character(gltf, mesh = new THREE.Group()) {
   const model = clone(gltf.scene);
   const bounds = new THREE.Box3().setFromObject(model), height = bounds.max.y-bounds.min.y;
-  model.scale.multiplyScalar(1.7/height);
+  model.scale.multiplyScalar(1.9/height);
   model.position.y -= bounds.min.y*1.7/height;
   model.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
   mesh.add(model); scene.add(mesh);
@@ -332,7 +340,7 @@ function finish() {
   showDebrief({findings:FINDINGS,answers,prepared:true,locked,replay});
 }
 
-const keys=new Set(); let yaw=Math.PI, pitch=.35, zoom=14, dragging=false, dragDistance=0;
+const keys=new Set(); let yaw=Math.PI, pitch=.42, zoom=10, dragging=false, dragDistance=0;
 addEventListener('keydown',e=>{
   if(awaitingStart && ['Enter','Space'].includes(e.code)) {
     e.preventDefault(); if(!e.repeat)begin(); return;
@@ -371,6 +379,7 @@ function step(n,dt,speed) {
 const ray=new THREE.Raycaster(), focus=new THREE.Vector3(), desired=new THREE.Vector3(), direction=new THREE.Vector3();
 camera.position.copy(spawn).add(new THREE.Vector3(0,7,-14));
 function updateCamera(dt) {
+  for(const n of npcs) n.mesh.visible = level===2 || n.level<=level;
   focus.copy(player.position);focus.y+=1.4;
   desired.set(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch)).multiplyScalar(zoom).add(focus);
   camera.position.lerp(desired,1-Math.exp(-8*dt));
@@ -468,8 +477,12 @@ function updateLift(dt){
   liftTrip.elapsed+=dt;
   if(liftTrip.elapsed>=.6&&!liftTrip.moved){
     const d=liftTrip.destination;level=d.level;player.position.set(d.p[0],floorY(level),d.p[1]);
-    player.rotation.y=d.angle;yaw=d.angle+Math.PI;
-    camera.position.copy(player.position).add(new THREE.Vector3(Math.sin(yaw)*6,2,Math.cos(yaw)*6));
+    // Camera sits off to one side so the lift doors behind the player never hide them.
+    player.rotation.y=d.angle;yaw=d.angle+Math.PI+.9;
+    applyView(level);
+    // Indoors: closer and higher, looking down into the cutaway. Outdoors: back to the wide view.
+    zoom=level>2?8:10; pitch=level>2?.62:.42;
+    camera.position.copy(player.position).add(new THREE.Vector3(Math.sin(yaw)*Math.cos(pitch)*zoom,Math.sin(pitch)*zoom+1.4,Math.cos(yaw)*Math.cos(pitch)*zoom));
     liftTrip.moved=true;liftFade.style.opacity='0';nextEncounter=clock+3;
   }
   if(liftTrip.elapsed>=.95)liftTrip=null;
