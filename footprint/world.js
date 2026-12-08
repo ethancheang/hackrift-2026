@@ -1,4 +1,71 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+const modelCache = new Map();
+const modelLoader = new GLTFLoader();
+function loadModel(kit, name) {
+  const url = `assets/${kit}/${name}.glb`;
+  if (!modelCache.has(url)) modelCache.set(url, modelLoader.loadAsync(url).then(({ scene }) => {
+    scene.updateMatrixWorld(true);
+    const bounds = new THREE.Box3().setFromObject(scene), size = bounds.getSize(new THREE.Vector3());
+    const center = bounds.getCenter(new THREE.Vector3());
+    const origin = new THREE.Matrix4().makeTranslation(-center.x, -bounds.min.y, -center.z);
+    const materials = new Map();
+    scene.traverse(node => {
+      if (!node.isMesh) return;
+      // GLTFLoader emits one mesh per primitive/material for these self-contained kits.
+      const geometry = node.geometry.clone().applyMatrix4(node.matrixWorld).applyMatrix4(origin);
+      const pieces = materials.get(node.material) || [];
+      pieces.push(geometry); materials.set(node.material, pieces);
+    });
+    // glTF defaults metalness to 1; with no environment map that renders black, so make every part matte.
+    for (const material of materials.keys()) if (material.isMeshStandardMaterial) { material.metalness = 0; material.roughness = Math.max(material.roughness, .8); }
+    // Kenney's leaves are mint teal; Punggol's planting is a deeper tropical green.
+    const GREENS = { leafsGreen: '#4a8a3c', grass: '#6aa34a' };
+    for (const material of materials.keys()) if (GREENS[material.name]) material.color.set(GREENS[material.name]);
+    const parts = [...materials].map(([material, pieces]) => {
+      const geometry = mergeGeometries(pieces, false);
+      pieces.forEach(piece => piece.dispose());
+      if (!geometry) throw new Error(`Cannot merge ${url}`);
+      return { geometry, material };
+    });
+    return { size, parts };
+  }));
+  return modelCache.get(url);
+}
+
+// Placements are synchronous; each group owns its instances, including floor visibility.
+function instanceModels(parent, placements) {
+  const batches = new Map();
+  for (const p of placements) {
+    const key = `${p.kit || 'furniture'}/${p.model}`;
+    if (!batches.has(key)) batches.set(key, []);
+    batches.get(key).push(p);
+  }
+  parent.userData.modelsReady = Promise.all([...batches].map(async ([key, list]) => {
+    const [kit, name] = key.split('/');
+    const { size, parts } = await loadModel(kit, name);
+    const dummy = new THREE.Object3D();
+    const matrices = list.map(p => {
+      const scale = p.h / size.y;
+      let sx = p.w ? p.w / size.x : scale, sz = p.d ? p.d / size.z : scale;
+      // Keep the entire rotated crown inside the existing clearance disk.
+      if (p.radius) { const fit = Math.min(1, p.radius / Math.hypot(size.x * sx / 2, size.z * sz / 2)); sx *= fit; sz *= fit; }
+      dummy.position.set(p.x, p.y || 0, p.z); dummy.rotation.set(0, p.rotation || 0, 0);
+      dummy.scale.set(sx, scale, sz); dummy.updateMatrix(); return dummy.matrix.clone();
+    });
+    for (const { geometry, material } of parts) {
+      const mesh = new THREE.InstancedMesh(geometry, material, list.length);
+      mesh.name = `Kenney ${key}`;
+      matrices.forEach((matrix, i) => mesh.setMatrixAt(i, matrix));
+      mesh.instanceMatrix.needsUpdate = true; mesh.castShadow = mesh.receiveShadow = true;
+      parent.add(mesh);
+    }
+  }));
+  parent.userData.modelsReady.catch(error => console.error('Kenney model loading failed', error));
+}
+
 
 // SIT Punggol Campus Heart, simplified. Shapes were traced by hand from the level 2 and
 // level 5 plans (pixel coordinates at 0.26 m per pixel), so sizes and positions are close
@@ -138,7 +205,7 @@ function vegetationClear(x, z, radius) {
 function buildCourtyardVegetation(scene) {
   let seed = 0x51a7c0de;
   const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
-  const batches = { wood: [], leaves: [], fronds: [], shrubs: [], flowers: [], planters: [] };
+  const batches = { shrubs: [], flowers: [], planters: [] }, models = [];
   const tint = (h, l) => new THREE.Color().setHSL(h + (random() - .5) * .035, .35 + random() * .18, l + random() * .08);
   const add = (kind, x, y, z, sx, sy, sz, rotation, color) => batches[kind].push({ x, y, z, sx, sy, sz, rotation, color });
   const trees = [];
@@ -147,32 +214,16 @@ function buildCourtyardVegetation(scene) {
     const radius = [4.5, 2.5, 3.6, 2.3][species] * s;
     if (!vegetationClear(x, z, radius) || trees.some(t => Math.hypot(x - t.x, z - t.z) < radius + t.radius - 1)) return;
     trees.push({ x, z, radius, species });
-    const h = [6.6, 8.3, 7.5, 3.1][species] * s;
-    add('wood', x, h / 2, z, .22 * s, h, .22 * s, rotation, tint(.075, .23));
-    const crown = (dx, y, dz, rx, ry, rz, hue, light) => {
-      const a = dx * Math.cos(rotation) - dz * Math.sin(rotation), b = dx * Math.sin(rotation) + dz * Math.cos(rotation);
-      add('leaves', x + a * s, y * s, z + b * s, rx * s, ry * s, rz * s, rotation + random(), tint(hue, light));
-    };
-    if (species === 0) { // Rain tree: broad, staggered umbrella tiers.
-      crown(0, 7.4, 0, 3.2, 1.05, 2.7, .28, .28);
-      for (let i = 0; i < 4; i++) {
-        const a = i * Math.PI / 2;
-        crown(Math.cos(a) * 1.9, 6.3 + random() * .5, Math.sin(a) * 1.9, 2.4, .85, 2.2, .29, .25);
-      }
-    } else if (species === 1) { // Slender tropical: separated small crowns and visible sky gaps.
-      crown(0, 8.7, 0, 1.3, 1.5, 1.1, .24, .39);
-      for (let i = 0; i < 4; i++) {
-        const a = rotation + i * 2.4;
-        crown(Math.cos(a) * 1.15, 5.6 + i * .65, Math.sin(a) * 1.15, 1.05, .85, 1.05, .25, .36);
-      }
-    } else if (species === 2) { // Palms use a folded, drooping leaf mesh instead of a solid crown.
-      for (let i = 0; i < 9; i++) add('fronds', x, h, z, s, s * (.8 + random() * .35), s * (.85 + random() * .15), rotation + i * Math.PI * 2 / 9, tint(.25, .31));
-      crown(0, 7.5, 0, .5, .5, .5, .23, .30);
-    } else {
-      crown(0, 3.8, 0, 1.55, 1.35, 1.4, .30, .34);
-      crown(-.85, 3.1, .3, 1.2, .85, 1.1, .29, .31);
-      crown(.85, 3.3, -.3, 1.2, .9, 1.1, .28, .36);
-    }
+    const variants = [
+      ['tree_plateau', 'tree_fat', 'tree_oak'],
+      ['tree_tall', 'tree_thin', 'tree_simple', 'tree_detailed', 'tree_default'],
+      ['tree_palmTall', 'tree_palmDetailedTall', 'tree_palmBend'], ['tree_small']
+    ][species];
+    const variance = (s - .8) / .45;
+    const h = [9, 7, 8, 3][species] + variance * [3, 3, 4, 1][species];
+    models.push({ kit: 'nature', model: variants[Math.floor(rotation / (Math.PI * 2) * variants.length)], x, z, h, rotation, radius });
+    // Preserve the old generator's random stream so every later placement stays identical.
+    for (let i = 0; i < [27, 23, 52, 15][species]; i++) random();
   }
   for (let i = 0; i < 1400 && trees.length < 52; i++) {
     const x = -20 + random() * 40, z = -31 + random() * 62;
@@ -184,11 +235,13 @@ function buildCourtyardVegetation(scene) {
     const s = .75 + random() * .45, radius = 1.6 * s;
     if (!vegetationClear(x, z, radius)) return;
     const angle = random() * Math.PI * 2, height = groundCover ? .22 : .65;
+    const firstShrub = batches.shrubs.length;
     if (planter) add('planters', x, .22, z, 2.5 * s, .44, 1.8 * s, angle, tint(.10, .48));
     for (let i = 0; i < 3; i++) {
       const a = angle + i * Math.PI * 2 / 3, dx = Math.cos(a) * .55 * s, dz = Math.sin(a) * .55 * s;
       add('shrubs', x + dx, height * s + (planter ? .4 : .05), z + dz, .95 * s, height * s, .85 * s, a, tint(groundCover ? .22 : .29, groundCover ? .35 : .27));
     }
+    for (const p of batches.shrubs.slice(firstShrub)) { p.groundCover = groundCover; p.planter = planter; }
     if (!groundCover && random() < .32) {
       const color = new THREE.Color(['#d77c99', '#ce6355', '#edc65b'][Math.floor(random() * 3)]);
       for (let i = 0; i < 5; i++) {
@@ -214,27 +267,17 @@ function buildCourtyardVegetation(scene) {
       }
     }
   }
-  const frond = new THREE.BufferGeometry();
-  frond.setAttribute('position', new THREE.Float32BufferAttribute([
-    0,0,0, -.48,.25,1.3, 0,.55,1.5,
-    0,0,0, 0,.55,1.5, .48,.25,1.3,
-    -.48,.25,1.3, 0,-.8,3.4, 0,.55,1.5,
-    0,.55,1.5, 0,-.8,3.4, .48,.25,1.3
-  ], 3));
-  frond.computeVertexNormals();
-  const geometries = { wood: new THREE.CylinderGeometry(.7, 1, 1, 6), leaves: new THREE.IcosahedronGeometry(1, 1), fronds: frond, shrubs: new THREE.IcosahedronGeometry(1, 1), flowers: new THREE.IcosahedronGeometry(1, 0), planters: new THREE.BoxGeometry(1, 1, 1) };
+  const shrubs = ['plant_bush', 'plant_bushDetailed', 'plant_bushLarge', 'plant_bushSmall', 'plant_flatShort', 'plant_flatTall'];
+  for (const [kind, list] of Object.entries(batches)) list.forEach((p, i) => {
+    const model = kind === 'planters' ? 'pot_large' : kind === 'flowers' ? ['flower_purpleA', 'flower_redA', 'flower_yellowA'][i % 3]
+      : p.groundCover ? ['grass_large', 'grass_leafsLarge'][i % 2] : shrubs[i % shrubs.length];
+    const h = kind === 'planters' ? .44 : kind === 'flowers' ? .35 : p.groundCover ? p.sy * 2 : .6 + (p.sx / .95 - .75) / .45 * .8;
+    models.push({kit:'nature', model, x:p.x, z:p.z, y:kind === 'flowers' ? p.y - .3 : p.planter ? .4 : .05,
+      h, rotation:p.rotation, ...(kind === 'planters' ? {y:0, w:p.sx, d:p.sz} : {radius:Math.max(p.sx,p.sz)})});
+  });
   const group = new THREE.Group(); group.name = 'Courtyard vegetation';
   group.userData.trees = trees;
-  const dummy = new THREE.Object3D();
-  for (const [kind, instances] of Object.entries(batches)) {
-    const mesh = new THREE.InstancedMesh(geometries[kind], new THREE.MeshLambertMaterial({ color: 0xffffff, side: kind === 'fronds' ? THREE.DoubleSide : THREE.FrontSide }), instances.length);
-    mesh.name = 'Vegetation ' + kind;
-    instances.forEach((p, i) => {
-      dummy.position.set(p.x, p.y, p.z); dummy.scale.set(p.sx, p.sy, p.sz); dummy.rotation.set(0, p.rotation, 0); dummy.updateMatrix();
-      mesh.setMatrixAt(i, dummy.matrix); mesh.setColorAt(i, p.color);
-    });
-    mesh.castShadow = kind !== 'flowers'; mesh.receiveShadow = true; group.add(mesh);
-  }
+  instanceModels(group, models);
   scene.add(group);
 }
 
@@ -357,7 +400,8 @@ export const FLOOR_OBSTACLES = Object.fromEntries(FLOORS.map(l=>[l,[]]));
 export const ROOMS = [];
 const fixtures=[];
 function prop(l,x,z,w,h,d,kind='wood',bottom=0) {
-  fixtures.push({l,x,z,w,h,d,kind,bottom});
+  const model = kind === 'books' ? (l === 4 ? 'bookcaseClosedWide' : 'bookcaseOpen') : kind === 'wood' && h < 1 && w > .7 && d > .7 ? 'desk' : null;
+  fixtures.push({l,x,z,w,h,d,kind,bottom,model});
   if(bottom<1.8) FLOOR_OBSTACLES[l].push(rect(x,z,w,d));
 }
 const names={
@@ -370,6 +414,7 @@ const names={
 };
 function furnish(room) {
   const {level:l,x,z,name}=room;
+  const start = fixtures.length;
   if(/ICU|Therapy|Anatomy Lab/.test(name)) {
     for(const dx of [-2,2]) {prop(l,x+dx,z-1,1.4,.65,2.5,'cream');prop(l,x+dx,z-1.8,1.2,.15,.6,'cushion',.65);}
   } else if(/HDB/.test(name)) {
@@ -385,7 +430,22 @@ function furnish(room) {
     }
   }
   // A chair is visual only; the seated actor's feet remain on the navigable floor.
-  fixtures.push({l,x,z:z+2,w:.7,h:.45,d:.7,kind:'wood',bottom:0});
+  // Retain the obstacle rectangles generated above, replacing only their visuals.
+  fixtures.splice(start);
+  const model = (model, dx, dz, w, h, d, bottom = 0) => fixtures.push({l, x:x+dx, z:z+dz, w,h,d,bottom,model});
+  if (/HDB|Lounge/.test(name)) {
+    model('loungeSofa', -2, 0, 1.3, .9, 3);
+    model('loungeChair', 2, -2, 1, 1, 1);
+    model('pottedPlant', 3, -2, .7, 1.5, .7);
+  } else {
+    for (const dx of [-2,2]) {
+      model('desk', dx, -1, 1.6, .8, 2.4);
+      model('chairDesk', dx, .6, .65, 1, .65);
+      model('computerScreen', dx, -1.5, .75, .55, .22, .8);
+      model('computerKeyboard', dx, -.9, .55, .05, .2, .8);
+    }
+  }
+  model('chairDesk', 0, 2, .7, 1, .7);
 }
 for(const l of FLOORS.filter(l=>l>2)) for(const [tower,ti,px,pz] of [['W5',0,440,1097],['W3',1,1040,1092]]) {
   const list=names[l][ti];
@@ -405,8 +465,12 @@ for(const [l,name,px,py] of [[6,'L6 Sky Terrace',1275,1090],[8,'L8 Garden Courty
   const [x,z]=P([px,py]),area=rect(x,z,12,10);
   FLOOR_AREAS[l].push(area);ROOMS.push({level:l,name,x,z,area});
   for(const dx of [-4,4]) {
+    const start = fixtures.length;
     prop(l,x+dx,z-3,1.5,.7,1.5,'wood');if(l===8){prop(l,x+dx,z-3,.35,1.8,.35,'wood',.7);prop(l,x+dx,z-3,2.2,1.8,2.2,'green',2);}else prop(l,x+dx,z-3,1.4,.8,1.4,'green',.7);
     prop(l,x+dx,z+2,1.2,.5,2,'wood');
+    fixtures.splice(start);
+    fixtures.push({l,x:x+dx,z:z-3,w:1.4,h:l===8?3.8:1.5,d:1.4,bottom:0,model:'pottedPlant'},
+      {l,x:x+dx,z:z+2,w:1.2,h:.9,d:2,bottom:0,model:dx<0?'loungeSofa':'loungeChair'});
   }
 }
 for(const l of [4,5]) {
@@ -594,7 +658,8 @@ function buildUpper(scene) {
   const supports=new THREE.InstancedMesh(new THREE.CylinderGeometry(1,1,1,10),mats.bridge,columns.length);
   columns.forEach((m,i)=>supports.setMatrixAt(i,m));supports.castShadow=supports.receiveShadow=true;supports.userData.building=false;LEVEL_GROUPS[2].add(supports);
   for(const l of [4,5]){const deck=new THREE.Mesh(libraryDeck.geometry,mats.cream);deck.position.y=floorY(l)-.25;deck.receiveShadow=true;deck.userData.building=true;LEVEL_GROUPS[l].add(deck);}
-  for(const p of fixtures){at=p.l;box(p.w,p.h,p.d,p.x,floorY(p.l)+p.bottom+p.h/2,p.z,p.kind);}
+  for(const p of fixtures){if(p.model)continue;at=p.l;box(p.w,p.h,p.d,p.x,floorY(p.l)+p.bottom+p.h/2,p.z,p.kind);}
+  for(const l of FLOORS) instanceModels(LEVEL_GROUPS[l], fixtures.filter(p=>p.l===l&&p.model).map(p=>({...p,y:floorY(l)+p.bottom})));
   for(const lift of LIFTS) {
     at=lift.level;
     const y=floorY(lift.level),[x,z]=lift.p,fx=Math.sin(lift.angle),fz=Math.cos(lift.angle),offset=lift.level===2?.9:1.5,doorX=x-fx*offset,doorZ=z-fz*offset;
@@ -614,6 +679,7 @@ function plazaFurniture(scene) {
   const mats = { wood: '#a3764e', metal: '#4d5a61', red: '#7a1f17', white: '#f3efe8', lamp: '#fff3c4' };
   const parts = Object.fromEntries(Object.keys(mats).map(k => [k, []]));
   const add = (kind, w, h, d, x, y, z, a = 0) => parts[kind].push(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), a), new THREE.Vector3(w, h, d)));
+  const models = [];
   const colliders = [], rectAt = (x, z, w, d) => [[x - w / 2, z - d / 2], [x + w / 2, z - d / 2], [x + w / 2, z + d / 2], [x - w / 2, z + d / 2]];
   const blocked = (x, z, m) => FOOTPRINTS.some(b => inside([x, z], b.pts) || [[m, 0], [-m, 0], [0, m], [0, -m]].some(([dx, dz]) => inside([x + dx, z + dz], b.pts)))
     || inside([x, z], GREEN_PTS) || Math.hypot(x - SPAWN[0], z - SPAWN[1]) < 5
@@ -625,15 +691,16 @@ function plazaFurniture(scene) {
     if (blocked(jx, jz, 3)) continue;
     const type = n % 4;
     if (type === 0) { // cafe table, four stools, umbrella
-      add('white', 1.1, .06, 1.1, jx, .75, jz); add('metal', .08, .75, .08, jx, .37, jz);
-      for (const [dx, dz] of [[.9, 0], [-.9, 0], [0, .9], [0, -.9]]) add('wood', .4, .45, .4, jx + dx, .22, jz + dz);
+      models.push({model:'tableRound',x:jx,z:jz,h:.78,w:1.1,d:1.1});
+      for (const [dx, dz] of [[.9, 0], [-.9, 0], [0, .9], [0, -.9]]) models.push({model:'chair',x:jx+dx,z:jz+dz,h:.85,w:.4,d:.4,rotation:Math.atan2(-dx,-dz)});
       add('metal', .06, 2.4, .06, jx, 1.2, jz); add('red', 2.6, .12, 2.6, jx, 2.4, jz, Math.PI / 4);
       colliders.push(rectAt(jx, jz, 2.2, 2.2));
     } else if (type === 1) { // pair of benches
-      for (const dz of [-.7, .7]) { add('wood', 1.8, .08, .45, jx, .45, jz + dz); add('metal', .08, .45, .4, jx - .8, .22, jz + dz); add('metal', .08, .45, .4, jx + .8, .22, jz + dz); }
+      for (const dz of [-.7,.7]) models.push({model:dz<0?'bench':'benchCushion',x:jx,z:jz+dz,h:.85,w:1.8,d:.45,rotation:dz<0?Math.PI:0});
       colliders.push(rectAt(jx, jz, 2, 1.9));
     } else if (type === 2) { // lamp post
-      add('metal', .12, 4.2, .12, jx, 2.1, jz); add('lamp', .45, .25, .45, jx, 4.25, jz);
+      models.push({model:'lampRoundFloor',x:jx,z:jz,h:4,w:.55,d:.55});
+      if(models.filter(p=>p.model==='trashcan').length<4)models.push({model:'trashcan',x:jx+.7,z:jz,h:.8,w:.45,d:.45});
     } else { // bike rack with a few bikes
       add('metal', 3, .06, .06, jx, .6, jz);
       for (let k = 0; k < 3; k++) { add('metal', .05, .7, 1.4, jx - 1 + k, .45, jz); add(['red', 'metal', 'white'][k], .06, .06, 1.2, jx - 1 + k, .8, jz); }
@@ -655,5 +722,6 @@ function plazaFurniture(scene) {
     const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), material, list.length);
     list.forEach((m, i) => mesh.setMatrixAt(i, m)); mesh.castShadow = mesh.receiveShadow = true; scene.add(mesh);
   }
+  instanceModels(scene, models);
   return colliders;
 }

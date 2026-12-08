@@ -139,8 +139,35 @@ const player = new THREE.Group(); player.position.copy(spawn); scene.add(player)
 const npcs = [];
 let level=2;
 let playerActor, ready = false;
-function character(gltf, mesh = new THREE.Group()) {
-  const model = clone(gltf.scene);
+// SIT outfits: the Kenney palette has an unused black band at the top. Paint SIT colours there and point only
+// each character's shirt vertices at them, so trousers that share the shirt's swatch keep their colour.
+const OUTFITS = { red: '#b3261e', navy: '#26324a', white: '#f2eee8' };
+let outfitTexture = null;
+function outfitMap(original) {
+  if (outfitTexture) return outfitTexture;
+  const c = document.createElement('canvas'); c.width = c.height = 512; const g = c.getContext('2d');
+  g.drawImage(original.image, 0, 0, 512, 512);
+  Object.values(OUTFITS).forEach((hex, i) => { const grad = g.createLinearGradient(0, 0, 0, 128); grad.addColorStop(0, hex); grad.addColorStop(1, new THREE.Color(hex).multiplyScalar(.78).getStyle()); g.fillStyle = grad; g.fillRect(i * 64, 0, 64, 128); });
+  outfitTexture = original.clone(); outfitTexture.image = c; outfitTexture.needsUpdate = true; return outfitTexture;
+}
+const SKIN = new Set(['10,3','11,3','12,3','13,3','14,3','15,3','0,2','1,2']);
+function dress(model, outfit) {
+  const index = Object.keys(OUTFITS).indexOf(outfit); if (index < 0) return;
+  model.traverse(o => {
+    if (!o.isMesh || o.name.indexOf('body') < 0 || !o.material.map) return;
+    // The rig's torso bone owns the shirt; arm bones own the sleeves. Mesh space is not upright, so use bones, not height.
+    const geo = o.geometry.clone(), uv = geo.attributes.uv, si = geo.attributes.skinIndex, sw = geo.attributes.skinWeight;
+    const bone = i => { let best = 0, w = 0; for (let k = 0; k < 4; k++) if (sw.getComponent(i, k) > w) { w = sw.getComponent(i, k); best = si.getComponent(i, k); } return o.skeleton.bones[best].name; };
+    const cell = i => `${Math.floor((uv.getX(i) % 1) * 16)},${Math.floor((uv.getY(i) % 1) * 4)}`;
+    const counts = new Map();
+    for (let i = 0; i < uv.count; i++) if (bone(i) === 'torso' && !SKIN.has(cell(i))) counts.set(cell(i), (counts.get(cell(i)) || 0) + 1);
+    const shirt = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0]; if (!shirt) return;
+    for (let i = 0; i < uv.count; i++) if (cell(i) === shirt && /^(torso|arm-)/.test(bone(i))) uv.setXY(i, (index * 64 + 32) / 512, 64 / 512);
+    o.geometry = geo; o.material = o.material.clone(); o.material.map = outfitMap(o.material.map);
+  });
+}
+function character(gltf, mesh = new THREE.Group(), outfit = null) {
+  const model = clone(gltf.scene); dress(model, outfit);
   const bounds = new THREE.Box3().setFromObject(model), height = bounds.max.y-bounds.min.y;
   model.scale.multiplyScalar(1.9/height);
   model.position.y -= bounds.min.y*1.7/height;
@@ -161,9 +188,11 @@ function animate(actor,name) {
 const startButton = $('#start'); startButton.textContent = 'Loading campus…'; startButton.disabled = true;
 const loader = new GLTFLoader();
 Promise.all(['male-a',...roles.map(r=>r[0])].map(id => loader.loadAsync(`./assets/characters/character-${id}.glb`))).then(models => {
-  playerActor = character(models[0],player);
+  playerActor = character(models[0],player,'red');
   for (let i=0;i<30;i++) {
-    const k=i%roles.length, [,name,voice]=roles[k], actor=character(models[k+1]);
+    const k=i%roles.length, [,name,voice]=roles[k];
+    // Students mostly wear SIT red or navy; aunties, uncles and the runner keep their own clothes.
+    const student=/Student|Girl|Guy/.test(name), actor=character(models[k+1],undefined,student?(i%3===0?'red':i%3===1?'navy':null):(i%5===0?'white':null));
     actor.mesh.position.copy(i<8 ? reachable.slice().sort((a,b)=>a.p.distanceToSquared(spawn)-b.p.distanceToSquared(spawn))[12+i*3].p : randomSpot());
     const npcLevel=i<20?2:3+(i-20)%6, seated=i>=26;
     if(npcLevel>2){
