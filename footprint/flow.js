@@ -1,5 +1,26 @@
-﻿export const PREPARED_LABEL = 'Prepared run · sample profile';
+﻿import { rank } from './logic/rank.js';
+
+export const PREPARED_LABEL = 'Prepared run · sample profile';
 const ranked = findings => [...findings].sort((a, b) => b.harm - a.harm);
+const BAND_TEXT = {
+  high: 'Higher exposure: these findings include more details that can identify or locate you.',
+  medium: 'Moderate exposure: several personal details are publicly connected.',
+  low: 'Lower exposure: these findings contain fewer details that can identify or locate you.',
+};
+function toFinding(f) {
+  return {
+    id: f.id,
+    category: f.category,
+    claim: f.claim ?? f.fact,
+    sourceUrl: f.sourceUrl ?? f.url,
+    sourceType: f.sourceType ?? f.source,
+    confidence: f.confidence,
+  };
+}
+function countedFindings(findings, answers = {}, locked = []) {
+  const ids = new Set(locked);
+  return findings.filter(f => answers[f.id] !== 'no' && !ids.has(f.id)).map(toFinding);
+}
 export function revealQueue(findings, locked = []) {
   const ids = new Set(locked);
   return ranked(findings.filter(f => !ids.has(f.id))).slice(0, 3).reverse();
@@ -8,10 +29,9 @@ export function needsClarify(finding) {
   return finding.confidence < 0.7 && typeof finding.clarify === 'function';
 }
 export function footprintScore(findings, answers = {}, locked = []) {
-  const ids = new Set(locked);
-  // Keep the original scale so removing exposure always lowers the score.
-  if (!findings.length) return 0;
-  return Math.round(findings.reduce((sum, f) => sum + (answers[f.id] === 'no' || ids.has(f.id) ? 0 : f.harm), 0) / (findings.length * 10) * 100);
+  // Rank the findings that still count. A "no" or a locked finding is left out,
+  // and leaving one out never raises the score.
+  return rank(countedFindings(findings, answers, locked)).score;
 }
 let cancelClarify;
 export function hideClarify() {
@@ -69,12 +89,10 @@ export function showDebrief({ findings, answers = {}, prepared = false, locked =
   hideClarify();
   const result = document.getElementById('result');
   const lockedIds = new Set(locked);
-  const score = footprintScore(findings, answers, lockedIds);
+  const assessment = rank(countedFindings(findings, answers, lockedIds));
+  const score = assessment.score;
   document.getElementById('score').textContent = String(score);
-  document.getElementById('band').textContent = score >= 60
-    ? 'Higher exposure: these findings include more details that can identify or locate you.'
-    : score >= 30 ? 'Moderate exposure: several personal details are publicly connected.'
-    : 'Lower exposure: these findings contain fewer details that can identify or locate you.';
+  document.getElementById('band').textContent = BAND_TEXT[assessment.band];
   const label = document.getElementById('prepared-label');
   label.hidden = !prepared;
   label.textContent = prepared ? PREPARED_LABEL : '';

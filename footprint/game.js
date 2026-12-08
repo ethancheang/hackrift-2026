@@ -223,12 +223,11 @@ const queue=revealQueue(FINDINGS,locked), answers={};
 const blockedTop=revealQueue(FINDINGS).filter(f=>locked.includes(f.id));
 // Keep the encounter total accurate when fewer than three public facts remain.
 count.nextSibling.textContent=`/${queue.length} strangers`;
-// Live exposure: findings not yet revealed by a stranger count as zero until they are, so the meter ends on the debrief score.
+// Only findings a stranger has already delivered move the meter, so it starts at 0.
 const exposure=document.createElement('div');exposure.id='exposure';exposure.innerHTML='<span>Exposure <b>0</b></span><i><i></i></i>';
 $('#pause').before(exposure);
 function updateExposure(){
-  const pending=Object.fromEntries(queue.slice(completed).map(f=>[f.id,'no']));
-  const value=footprintScore(FINDINGS,{...answers,...pending},locked);
+  const value=footprintScore(queue.slice(0, completed),answers,locked);
   exposure.querySelector('b').textContent=value;exposure.querySelector('i i').style.width=`${value}%`;
 }
 updateExposure();
