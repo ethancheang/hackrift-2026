@@ -6,11 +6,19 @@ import * as THREE from 'three';
 const M = 0.16, OX = 1110, OY = 760;
 const P = ([px, py]) => [(px - OX) * M, (py - OY) * M];
 export const STOREY = 3.6;
-const SHELLS = new THREE.Group(), LEVEL_GROUPS = {};
+const SHELLS = new THREE.Group(), LEVEL_GROUPS = {}, BRIDGE_ROOFS = [];
 // Outside (level 2) the shells hide every interior. Indoors, shells and all floors above the player are removed: a cutaway.
-export function setViewLevel(level) {
-  SHELLS.visible = level === 2;
-  for (const [l, g] of Object.entries(LEVEL_GROUPS)) g.visible = level === 2 || Number(l) <= level;
+// Only the building the player is inside opens up; every other building, and the player on a bridge, sees solid walls.
+export function setViewLevel(level, building = null) {
+  const indoor = level > 2 && building;
+  for (const shell of SHELLS.children) shell.visible = !(indoor && shell.userData.name === building);
+  for (const [l, g] of Object.entries(LEVEL_GROUPS)) g.visible = !indoor || Number(l) <= level;
+  // On a bridge the solid red roof would hide the player, so drop the roof plate and keep the frame.
+  for (const roof of BRIDGE_ROOFS) roof.visible = !(level === 5 && !building);
+}
+export function buildingAt(x, z) {
+  if (inside([x, z], LIBRARY)) return 'W1';
+  return FOOTPRINTS.find(f => f.kind !== 'podium' && inside([x, z], f.pts))?.name ?? null;
 }
 export const UPPER_Y = 4 * STOREY;
 
@@ -254,7 +262,7 @@ export function buildWorld(scene) {
     // Solid upper shell: hides the floors inside from outside. setViewLevel removes it when the player is indoors.
     if (b.kind === 'tower' || b.kind === 'hub' || b.kind === 'core') {
       const shell = extrude(b.pts, def.h * STOREY - (floorY(3) - .4), MATS[b.kind], floorY(3) - .4);
-      shell.userData.building = true; SHELLS.add(shell);
+      shell.userData.building = true; shell.userData.name = b.name; SHELLS.add(shell);
     }
     if (b.kind === 'core' && b.name !== 'W3' && b.name !== 'W5') { // green wall strips on the corner cores, as on the real towers
       const [x, z] = b.pts.reduce((a, p) => [a[0] + p[0] / 8, a[1] + p[1] / 8], [0, 0]);
@@ -265,7 +273,7 @@ export function buildWorld(scene) {
     }
   }
 
-  const library = extrude(LIBRARY, floorY(6) - 7.2, MATS.hub, 7.2); library.userData.building = true; SHELLS.add(library);
+  const library = extrude(LIBRARY, floorY(6) - 7.2, MATS.hub, 7.2); library.userData.building = true; library.userData.name = 'W1'; SHELLS.add(library);
   scene.add(SHELLS);
   buildUpper(scene);
 
@@ -567,7 +575,7 @@ function buildUpper(scene) {
   for(const l of FLOORS)LEVEL_GROUPS[l]=new THREE.Group();
   for(const {poly,kind} of bridgeDecks) {
     const deck=extrude(poly,.25,mats[kind],floorY(5)-.25);deck.userData.building=true;LEVEL_GROUPS[5].add(deck);
-    if(kind==='deck'){const roof=extrude(poly,.09,mats.canopy,floorY(5)+3.15);roof.userData.building=false;LEVEL_GROUPS[5].add(roof);}
+    if(kind==='deck'){const roof=extrude(poly,.09,mats.canopy,floorY(5)+3.15);roof.userData.building=false;BRIDGE_ROOFS.push(roof);LEVEL_GROUPS[5].add(roof);}
   }
   for(const path of bridgePaths)for(let i=1;i<path.length;i++) {
     const a=path[i-1],b=path[i],dx=b[0]-a[0],dz=b[1]-a[1],len=Math.hypot(dx,dz),nx=-dz/len*1.72,nz=dx/len*1.72;
@@ -576,11 +584,11 @@ function buildUpper(scene) {
       const x=a[0]+dx*j/bays,z=a[1]+dz*j/bays;
       for(const [p,q,mid] of bridgeEdgeParts([x+nx,z+nz],[x-nx,z-nz],FOOTPRINTS.map(f=>f.pts)))if(!FOOTPRINTS.some(f=>inside(mid,f.pts)))member([p[0],floorY(5)+3.08,p[1]],[q[0],floorY(5)+3.08,q[1]],'canopy',.18);
     }
-    const supports=Math.ceil(len/10);
-    for(let j=0;j<=supports;j++)for(const side of [-1,1]) {
+    const supports=Math.max(1,Math.round(len/35));
+    for(let j=0;j<=supports;j++)for(const side of [0]) {
       const x=a[0]+dx*j/supports+nx*side,z=a[1]+dz*j/supports+nz*side;
       if(FOOTPRINTS.some(f=>inside([x,z],f.pts))||columnSites.some(p=>Math.hypot(p[0]-x,p[1]-z)<1))continue;
-      columnSites.push([x,z]);columns.push(new THREE.Matrix4().makeScale(.24,floorY(5)-.25,.24).setPosition(x,(floorY(5)-.25)/2,z));
+      columnSites.push([x,z]);columns.push(new THREE.Matrix4().makeScale(.4,floorY(5)-.25,.4).setPosition(x,(floorY(5)-.25)/2,z));
     }
   }
   const supports=new THREE.InstancedMesh(new THREE.CylinderGeometry(1,1,1,10),mats.bridge,columns.length);
