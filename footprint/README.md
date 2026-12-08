@@ -9,4 +9,6 @@ Prototype: uses a fictional sample profile (`persona.js`). No real search yet.
 2. Copy `.env.example` to `.env` and put the ElevenLabs key in it (ask the team; never commit it). Without it, the game falls back to the browser's voice.
 3. `node server.js`, then open http://localhost:8765.
 
-Controls: WASD or arrow keys to walk, drag to look around, Space to reply.
+The default view is the original Campus Heart block. Open http://localhost:8765/?map=floorplan for the floor-plan campus covering Campus Court and Campus Heart.
+
+Controls: WASD or arrow keys to walk, drag to look around, Space to reply. Press E at a red lift to change floor.
