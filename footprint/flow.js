@@ -1,12 +1,17 @@
 ﻿export const PREPARED_LABEL = 'Prepared run · sample profile';
 const ranked = findings => [...findings].sort((a, b) => b.harm - a.harm);
-export function revealQueue(findings) { return ranked(findings).slice(0, 3).reverse(); }
+export function revealQueue(findings, locked = []) {
+  const ids = new Set(locked);
+  return ranked(findings.filter(f => !ids.has(f.id))).slice(0, 3).reverse();
+}
 export function needsClarify(finding) {
   return finding.confidence < 0.7 && typeof finding.clarify === 'function';
 }
-export function footprintScore(findings, answers = {}) {
+export function footprintScore(findings, answers = {}, locked = []) {
+  const ids = new Set(locked);
+  // Keep the original scale so removing exposure always lowers the score.
   if (!findings.length) return 0;
-  return Math.round(findings.reduce((sum, f) => sum + (answers[f.id] === 'no' ? 0 : f.harm), 0) / (findings.length * 10) * 100);
+  return Math.round(findings.reduce((sum, f) => sum + (answers[f.id] === 'no' || ids.has(f.id) ? 0 : f.harm), 0) / (findings.length * 10) * 100);
 }
 let cancelClarify;
 export function hideClarify() {
@@ -59,11 +64,14 @@ const element = (tag, text, className) => {
   if (className) node.className = className;
   return node;
 };
-export function showDebrief({ findings, answers = {}, prepared = false }) {
+export function showDebrief({ findings, answers = {}, prepared = false, locked = [], replay = false }) {
   if (typeof document === 'undefined') return;
   hideClarify();
   const result = document.getElementById('result');
-  const score = footprintScore(findings, answers);
+  const lockedIds = new Set(locked);
+  const reflection = result.querySelector('table')?.previousElementSibling;
+  if (reflection?.tagName === 'P') reflection.textContent = 'Choose what you want to keep public and what you want to change. Both are valid. Your changes apply to the next simulated run; they do not change your real account settings.';
+  const score = footprintScore(findings, answers, lockedIds);
   document.getElementById('score').textContent = String(score);
   document.getElementById('band').textContent = score >= 60
     ? 'Higher exposure: these findings include more details that can identify or locate you.'
@@ -72,6 +80,15 @@ export function showDebrief({ findings, answers = {}, prepared = false }) {
   const label = document.getElementById('prepared-label');
   label.hidden = !prepared;
   label.textContent = prepared ? PREPARED_LABEL : '';
+  let replaySummary = document.getElementById('replay-summary');
+  if (!replaySummary) {
+    replaySummary = element('p', undefined); replaySummary.id = 'replay-summary';
+    document.getElementById('debrief-title').after(replaySummary);
+  }
+  replaySummary.hidden = !replay;
+  const lockedCount = findings.filter(f => lockedIds.has(f.id)).length;
+  const before = footprintScore(findings, answers);
+  replaySummary.textContent = `You locked down ${lockedCount} ${lockedCount === 1 ? "thing" : "things"}. Your score went from ${before} to ${score}.`;
   const rows = document.getElementById('rows');
   rows.replaceChildren();
   const decisions = new Map();
@@ -79,13 +96,14 @@ export function showDebrief({ findings, answers = {}, prepared = false }) {
   const update = () => {
     const change = [...decisions.values()].filter(value => value === 'change').length;
     const keep = [...decisions.values()].filter(value => value === 'keep').length;
-    const pending = findings.filter(f => answers[f.id] !== 'no').length - decisions.size;
+    const pending = findings.filter(f => answers[f.id] !== 'no' && !lockedIds.has(f.id)).length - decisions.size;
     summary.textContent = `You chose to change ${change} and keep ${keep} public.${pending ? ` ${pending} still to choose.` : ''}`;
   };
-  const queueIds = new Set(revealQueue(findings).map(f => f.id));
+  const queueIds = new Set(revealQueue(findings, lockedIds).map(f => f.id));
   ranked(findings).forEach((finding, index) => {
+    const isLocked = lockedIds.has(finding.id);
     const excluded = answers[finding.id] === 'no';
-    const row = element('tr', undefined, excluded ? 'not-you' : '');
+    const row = element('tr', undefined, excluded || isLocked ? 'not-you' : '');
     const cell = (title, text) => {
       const td = element('td', text); td.dataset.label = title; row.append(td); return td;
     };
@@ -93,7 +111,7 @@ export function showDebrief({ findings, answers = {}, prepared = false }) {
     const fact = cell('Finding', finding.fact);
     // Only explicit answers establish encounter progress; queued does not mean spoken.
     const spoken = queueIds.has(finding.id) && ['yes', 'unsure'].includes(answers[finding.id]);
-    fact.append(element('small', excluded ? 'Not you · excluded from score' : spoken ? 'Said out loud' : 'Not recorded as spoken', 'finding-status'));
+    fact.append(element('small', isLocked ? 'Locked down ? excluded from score' : excluded ? 'Not you · excluded from score' : spoken ? 'Said out loud' : 'Not recorded as spoken', 'finding-status'));
     const source = cell('Source & evidence');
     const link = element('a', finding.source);
     try {
@@ -107,7 +125,8 @@ export function showDebrief({ findings, answers = {}, prepared = false }) {
     meter.setAttribute('aria-label', `Potential harm: ${finding.harm} out of 10`); harm.append(meter);
     cell('What you can do', finding.fix);
     const choice = cell('Your choice');
-    if (excluded) choice.append(element('span', 'Not you'));
+    if (isLocked) choice.append(element('span', 'Locked down'));
+    else if (excluded) choice.append(element('span', 'Not you'));
     else {
       const group = element('div', undefined, 'row-choices');
       group.setAttribute('role', 'group'); group.setAttribute('aria-label', `Your choice: ${finding.fact}`);
@@ -125,6 +144,19 @@ export function showDebrief({ findings, answers = {}, prepared = false }) {
     rows.append(row);
   });
   if (!findings.length) { const row = element('tr'); const cell = element('td', 'No findings in this run.'); cell.colSpan = 7; row.append(cell); rows.append(row); }
+  let replayButton = document.getElementById('replay-changes');
+  if (!replayButton) {
+    replayButton = element('button', 'Play again with my changes');
+    replayButton.id = 'replay-changes'; replayButton.type = 'button';
+    document.getElementById('again').before(replayButton);
+  }
+  replayButton.onclick = () => {
+    const changed = new Set(lockedIds);
+    for (const [id, decision] of decisions) if (decision === 'change') changed.add(id);
+    sessionStorage.setItem('fp-changed', JSON.stringify([...changed]));
+    location.reload();
+  };
+  document.getElementById('again').textContent = 'Start fresh';
   update();
   result.hidden = false;
   document.getElementById('debrief-title').focus();

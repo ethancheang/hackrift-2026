@@ -148,7 +148,7 @@ function animate(actor,name) {
   next.reset().play(); if (previous) next.crossFadeFrom(previous,.22,true);
   actor.animation = name;
 }
-const startButton = $('#start'); startButton.textContent = 'Loading campusâ€¦'; startButton.disabled = true;
+const startButton = $('#start'); startButton.textContent = 'Loading campus…'; startButton.disabled = true;
 const loader = new GLTFLoader();
 Promise.all(['male-a',...roles.map(r=>r[0])].map(id => loader.loadAsync(`./assets/characters/character-${id}.glb`))).then(models => {
   playerActor = character(models[0],player);
@@ -164,21 +164,76 @@ Promise.all(['male-a',...roles.map(r=>r[0])].map(id => loader.loadAsync(`./asset
     }
     npcs.push({...actor,level:npcLevel,seated,name,voice:VOICES[voice],state:'idle',pause:Math.random()*3,path:[],speed:2.4+Math.random()*1.2});
   }
-  ready=true; startButton.textContent='Start walking'; startButton.disabled=!$('#ok').checked;
+  ready=true; startButton.textContent='Start'; startButton.disabled=!$('#ok').checked;
 }).catch(error => { console.error('Character loading failed',error); startButton.textContent='Could not load characters. Reload to retry.'; });
 
+let paused=false, awaitingStart=false;
+const resumeWaiters=[];
+const waitForResume=()=>paused ? new Promise(resolve=>resumeWaiters.push(resolve)) : Promise.resolve();
 let playing=false, playerName='Alex', clock=0, nextEncounter=0, talker=null, encounter=0, completed=0;
-const queue=revealQueue(FINDINGS), answers={};
+let locked=[], replay=false;
+try {
+  const saved=sessionStorage.getItem('fp-changed');
+  const ids=JSON.parse(saved ?? '[]');
+  if(Array.isArray(ids)) {
+    locked=FINDINGS.filter(f=>ids.includes(f.id)).map(f=>f.id);
+    replay=saved!==null;
+  }
+} catch { /* An unreadable replay starts with the original findings. */ }
+const queue=revealQueue(FINDINGS,locked), answers={};
+const blockedTop=revealQueue(FINDINGS).filter(f=>locked.includes(f.id));
+// Keep the encounter total accurate when fewer than three public facts remain.
+count.nextSibling.textContent=`/${queue.length} strangers`;
 let resolveLine=null, pendingAudio=null;
+try {
+  const saved=JSON.parse(sessionStorage.getItem('footprint-player') || 'null');
+  if(typeof saved?.name==='string') $('#name').value=saved.name;
+  if(typeof saved?.linkedin==='string') $('#li').value=saved.linkedin;
+} catch { /* Storage may be disabled; the form still works. */ }
 $('#ok').addEventListener('change',()=>startButton.disabled=!ready || !$('#ok').checked);
 $('#form').addEventListener('submit',e=>{
-  e.preventDefault(); if(!ready || !$('#ok').checked) return;
+  e.preventDefault(); if(!ready || !$('#ok').checked || awaitingStart || playing) return;
+  try { sessionStorage.setItem('footprint-player',JSON.stringify({name:$('#name').value,linkedin:$('#li').value})); } catch {}
   playerName=$('#name').value.trim().split(/\s+/)[0] || 'there';
-  $('#intro').hidden=true; $('#hud').hidden=false; $('#help').hidden=false; $('#minimap').hidden=false;
-  playing=true; nextEncounter=clock+10; if(!queue.length) finish();
+  $('#intro').hidden=true; awaitingStart=true; keys.clear();
+  $('#ready-screen').showModal();
 });
-$('#end').addEventListener('click',finish);
-$('#again').addEventListener('click',()=>location.reload());
+function begin() {
+  if(!awaitingStart)return;
+  awaitingStart=false; $('#ready-screen').close(); keys.clear();
+  $('#hud').hidden=false; $('#help').hidden=false; $('#minimap').hidden=false;
+  playing=true; nextEncounter=clock+10; if(!queue.length) finish();
+  document.activeElement?.blur();
+}
+function setPaused(value) {
+  if(!playing || paused===value)return;
+  paused=value; keys.clear(); dragging=false;
+  if(paused) {
+    closeLift(); audio?.pause(); window.speechSynthesis?.pause();
+    chimeContext?.suspend().catch(()=>{});
+    $('#pause-screen').showModal();
+  } else {
+    $('#pause-screen').close();
+    if(audio && !audio.ended) audio.play().catch(()=>{});
+    window.speechSynthesis?.resume(); chimeContext?.resume().catch(()=>{});
+    resumeWaiters.splice(0).forEach(resolve=>resolve());
+    document.activeElement?.blur();
+  }
+}
+function endRun() {
+  // End before releasing queued speech so a late response cannot restart audio.
+  $('#pause-screen').close(); finish(); paused=false;
+  window.speechSynthesis?.resume();
+  resumeWaiters.splice(0).forEach(resolve=>resolve());
+}
+$('#begin').addEventListener('click',begin);
+$('#ready-screen').addEventListener('cancel',e=>e.preventDefault());
+$('#pause-screen').addEventListener('cancel',e=>{e.preventDefault();setPaused(false);});
+$('#pause').addEventListener('click',()=>setPaused(true));
+$('#resume').addEventListener('click',()=>setPaused(false));
+$('#pause-end').addEventListener('click',endRun);
+$('#end').addEventListener('click',endRun);
+$('#again').addEventListener('click',()=>{sessionStorage.removeItem('fp-changed');location.reload();});
 
 // Prefetch through the existing server and guard every asynchronous playback turn.
 let audio=null, voiceTurn=0;
@@ -194,12 +249,14 @@ function fetchVoice(text,voice) {
     }).catch(()=>null);
 }
 function stopVoice() { voiceTurn++; audio?.pause(); audio=null; window.speechSynthesis?.cancel(); }
-function browserSpeech(text,turn) {
+async function browserSpeech(text,turn) {
+  await waitForResume();
   if(turn!==voiceTurn || !playing || !window.speechSynthesis) return;
   const u=new SpeechSynthesisUtterance(text); u.lang='en-SG'; window.speechSynthesis.speak(u);
 }
 async function speak(text,clip) {
   stopVoice(); const turn=voiceTurn, url=await clip;
+  await waitForResume();
   if(turn!==voiceTurn || !playing) return;
   if(!url) { browserSpeech(text,turn); return; }
   audio=new Audio(url); audio.addEventListener('error',()=>browserSpeech(text,turn),{once:true});
@@ -210,7 +267,7 @@ function showLine(text,clip) {
   speak(text,clip); return new Promise(resolve=>resolveLine=resolve);
 }
 function dismiss() {
-  if(!resolveLine) return;
+  if((paused && playing) || !resolveLine) return;
   stopVoice(); $('#bubble').style.display='none'; const resolve=resolveLine; resolveLine=null; resolve();
 }
 function releaseClips() { for(const url of urls) URL.revokeObjectURL(url); urls.clear(); }
@@ -231,16 +288,23 @@ function startApproach() {
 async function startTalk(n) {
   n.state='talk'; animate(n,'interact-right'); n.mesh.lookAt(player.position);
   const turn=encounter, f=queue[completed];
+  if(completed===0 && blockedTop.length) {
+    const text='Eh weird ah, I tried to find out more about you but some things cannot find already leh.';
+    await showLine(text,fetchVoice(text,n.voice));
+    if(!playing || turn!==encounter) return;
+  }
   answers[f.id]='yes';
   if(needsClarify(f)) {
     $('#bubble b').textContent=n.name; $('#line').textContent=f.clarify(playerName); $('#bubble').style.display='block';
     speak(f.clarify(playerName),pendingAudio);
     const answer=await askClarify();
+    await waitForResume();
     if(!playing || turn!==encounter) return;
     stopVoice(); hideClarify(); answers[f.id]=answer;
     const text=answer==='no'?'Oh sorry ah, wrong person':f.line(playerName);
     await showLine(text,fetchVoice(text,n.voice));
   } else await showLine(f.line(playerName),pendingAudio);
+  await waitForResume();
   if(!playing || turn!==encounter) return;
   completed++; count.textContent=completed;
   n.state='wander'; n.path=route(n.mesh.position,randomSpot(n)); talker=null; releaseClips();
@@ -251,12 +315,20 @@ function finish() {
   playing=false; roomToast.hidden=true; closeLift(); liftTrip=null; liftFade.style.opacity='0'; liftPrompt.hidden=true; encounter++; stopVoice(); dismiss(); hideClarify(); releaseClips(); keys.clear();
   if(talker) { talker.state='idle'; animate(talker,'idle'); } talker=null;
   $('#bubble').style.display='none'; $('#hud').hidden=true; $('#help').hidden=true; $('#minimap').hidden=true;
-  showDebrief({findings:FINDINGS,answers,prepared:true});
+  showDebrief({findings:FINDINGS,answers,prepared:true,locked,replay});
 }
 
 const keys=new Set(); let yaw=Math.PI, pitch=.35, zoom=14, dragging=false, dragDistance=0;
 addEventListener('keydown',e=>{
+  if(awaitingStart && ['Enter','Space'].includes(e.code)) {
+    e.preventDefault(); if(!e.repeat)begin(); return;
+  }
   if(!playing)return;
+  if(e.key==='Escape' && liftPanel.open) { e.preventDefault();closeLift();return; }
+  if(e.code==='KeyP' || e.key==='Escape') {
+    e.preventDefault(); if(!e.repeat)setPaused(!paused); return;
+  }
+  if(paused)return;
   if(liftPanel.open){if(e.key==='Escape'){e.preventDefault();closeLift();}else if(/^[1-9]$/.test(e.key)){e.preventDefault();chooseLift(Number(e.key)-1);}return;}
   if(liftTrip)return;
   if(e.code==='KeyE'&&!e.repeat){e.preventDefault();openLift();return;}
@@ -267,11 +339,11 @@ addEventListener('keydown',e=>{
 });
 addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()));
 addEventListener('blur',()=>{keys.clear();dragging=false;});
-renderer.domElement.addEventListener('pointerdown',e=>{ if(!playing) return; dragging=true;dragDistance=0;renderer.domElement.setPointerCapture(e.pointerId); });
+renderer.domElement.addEventListener('pointerdown',e=>{ if(!playing || paused) return; dragging=true;dragDistance=0;renderer.domElement.setPointerCapture(e.pointerId); });
 renderer.domElement.addEventListener('pointermove',e=>{if(!dragging)return;dragDistance+=Math.abs(e.movementX)+Math.abs(e.movementY);yaw-=e.movementX*.005;pitch=THREE.MathUtils.clamp(pitch+e.movementY*.004,.12,1.2);});
 renderer.domElement.addEventListener('pointerup',()=>{if(dragging && dragDistance<5)dismiss();dragging=false;});
 renderer.domElement.addEventListener('pointercancel',()=>dragging=false);
-renderer.domElement.addEventListener('wheel',e=>{e.preventDefault();zoom=THREE.MathUtils.clamp(zoom+e.deltaY*.015,6,30);},{passive:false});
+renderer.domElement.addEventListener('wheel',e=>{e.preventDefault();if(!playing || paused)return;zoom=THREE.MathUtils.clamp(zoom+e.deltaY*.015,6,30);},{passive:false});
 $('#bubble').addEventListener('click',dismiss);
 
 const delta=new THREE.Vector3();
@@ -311,8 +383,9 @@ function minimap() {
 }
 let last=performance.now();
 function frame(now) {
-  const dt=Math.min(.05,(now-last)/1000);last=now;clock+=dt;
-  if(playing) {
+  const dt=Math.min(.05,(now-last)/1000);last=now;
+  if(playing && !paused) {
+    clock+=dt;
     const f=Number(keys.has('w')||keys.has('arrowup'))-Number(keys.has('s')||keys.has('arrowdown'));
     const r=Number(keys.has('d')||keys.has('arrowright'))-Number(keys.has('a')||keys.has('arrowleft'));
     if((f||r) && talker?.state!=='talk' && !liftPanel.open && !liftTrip) {
@@ -332,9 +405,9 @@ function frame(now) {
     }
     updateLift(dt);updateRoomToast();minimap();
   }
-  playerActor?.mixer.update(dt);for(const n of npcs)n.mixer.update(dt);
+  if(playing && !paused) {playerActor?.mixer.update(dt);for(const n of npcs)n.mixer.update(dt);}
   sun.target.position.copy(player.position);sun.position.copy(player.position).add(new THREE.Vector3(-80,140,65));
-  updateCamera(dt);
+  if(!paused)updateCamera(dt);
   if(talker?.state==='talk') {
     delta.copy(talker.mesh.position);delta.y+=2.2;delta.project(camera);
     $('#bubble').style.left=`${THREE.MathUtils.clamp((delta.x+1)*innerWidth/2,155,Math.max(155,innerWidth-155))}px`;

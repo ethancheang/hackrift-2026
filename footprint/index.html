@@ -72,6 +72,12 @@
     #choices button { min-height: 48px; }
     #help { max-width: calc(100% - 28px); }
   }
+  .game-menu { border: 0; color: #17202a; max-height: calc(100dvh - 32px); width: min(520px, calc(100% - 32px)); }
+  .game-menu::backdrop { background: rgba(15,22,30,.72); }
+  .play-rules { padding-left: 22px; margin: 20px 0; }
+  .play-rules li + li { margin-top: 10px; }
+  .menu-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+  #pause { flex-shrink: 0; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -88,7 +94,33 @@
   <button id="start" disabled>Start walking</button>
 </form></div>
 
-<div id="hud" hidden><div><b>Footprint</b> · <span id="count">0</span>/<span id="total">0</span> things strangers knew<span id="hud-prepared">Prepared run · sample profile</span></div><button id="end" class="ghost">End and see my score</button></div>
+<dialog id="ready-screen" class="card game-menu" aria-labelledby="ready-title">
+  <h1 id="ready-title">Footprint</h1>
+  <p>Three strangers on campus know something about you. Walk around and find out what.</p>
+  <ul class="play-rules">
+    <li>WASD / arrows to walk. Hold Shift to sprint.</li>
+    <li>Press E near a lift to choose a floor.</li>
+    <li>A stranger will come to you. Answer honestly.</li>
+    <li>At the end, see where each fact came from and choose what to keep public.</li>
+  </ul>
+  <button id="begin" autofocus>Start</button>
+  <p class="muted">Enter / Space to start. P / Esc to pause.</p>
+</dialog>
+<dialog id="pause-screen" class="card game-menu" aria-labelledby="pause-title">
+  <h1 id="pause-title">Paused</h1>
+  <p class="muted">Take your time. The campus will wait.</p>
+  <h2>How to play</h2>
+  <ul class="play-rules">
+    <li>WASD / arrows to walk. Hold Shift to sprint.</li>
+    <li>Press E near a lift to choose a floor.</li>
+    <li>A stranger will come to you. Answer honestly.</li>
+    <li>At the end, see where each fact came from and choose what to keep public.</li>
+  </ul>
+  <div class="menu-actions"><button id="resume" autofocus>Resume</button><button id="pause-end" class="ghost">End and see results</button></div>
+  <p class="muted">P / Esc to resume.</p>
+</dialog>
+
+<div id="hud" hidden><div><b>Footprint</b> · <span id="count">0</span>/<span id="total">0</span> things strangers knew<span id="hud-prepared">Prepared run · sample profile</span></div><button id="pause" class="ghost" aria-label="Pause game">Pause</button><button id="end" class="ghost">End and see my score</button></div>
 <div id="help" hidden>WASD or arrow keys to walk · drag to look around · Space to reply</div>
 <canvas id="minimap" width="220" height="190" hidden></canvas>
 <div id="bubble"><b>Stranger</b><span id="line"></span></div>
