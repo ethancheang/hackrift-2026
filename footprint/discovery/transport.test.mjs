@@ -224,3 +224,32 @@ test('Gemma pins its model and prevents tools, storage, and partial output', asy
     await assert.rejects(pending, { name: 'AbortError' });
   }
 });
+
+test('evidence assessment retries one transient model error and preserves permanent failures', async () => {
+  const name = 'Mira Vale';
+  const httpError = (status, retryAfter) => Object.assign(Error('Provider rejected the call.'), { status, retryAfter });
+  for (const [fault, alwaysFails, expectedAttempts, success] of [
+    [httpError(503), false, 2, true], [httpError(429, '0'), false, 2, true],
+    [new DOMException('Request expired.', 'TimeoutError'), true, 2, false],
+    [httpError(403), true, 1, false], [httpError(402), true, 1, false],
+    [httpError(429, '90'), true, 1, false], ['{}', true, 1, false],
+  ]) {
+    let attempts = 0;
+    const run = createGuidedDiscovery({ name, profileUrl: '' }, { identityMode: 'name-only',
+      search: async () => [{ url: 'https://festival.example/lantern', title: name }],
+      read: async () => name + ' presented Lantern Loop at the Harbour Showcase.',
+      ask: async (_instruction, data) => {
+        if (!data.pages) return { supportedIds: data.findings.map(finding => finding.id) };
+        if (++attempts === 1 || alwaysFails) {
+          if (typeof fault === 'string') return fault;
+          throw fault;
+        }
+        return { selections: [{ page: 0, excerpt: 0, category: 'project' }] };
+      },
+    });
+    const result = await run.start();
+    assert.equal(attempts, expectedAttempts);
+    assert.equal(result.status, success ? 'complete' : 'incomplete');
+    assert.equal(result.findings.length, success ? 1 : 0);
+  }
+});

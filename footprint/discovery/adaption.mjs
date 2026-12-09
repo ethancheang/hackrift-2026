@@ -1,4 +1,14 @@
+import { rateLimitDelay } from './retry-delay.mjs';
+
 const endpoint = 'https://api.prod.adaptionlabs.ai/api/v1/responses';
+
+export function assessmentRetryDelay(error) {
+  if (error?.name === 'TimeoutError') return 0;
+  const status = error?.status;
+  if (status !== 429 && !(Number.isInteger(status) && status >= 500 && status <= 599)) return null;
+  const ms = rateLimitDelay(error.retryAfter, Date.now, status === 429 ? 1000 : 0);
+  return ms <= 5000 ? ms : null;
+}
 
 export async function askGemma(instruction, data, { signal, fetchImpl = fetch } = {}) {
   const input = typeof data === 'string' ? data : JSON.stringify(data);
@@ -20,7 +30,12 @@ export async function askGemma(instruction, data, { signal, fetchImpl = fetch } 
     signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
     redirect: 'error',
   });
-  if (!response.ok) throw new Error(`Adaption request failed (HTTP ${response.status}).`);
+  if (!response.ok) {
+    const error = new Error(`Adaption request failed (HTTP ${response.status}).`);
+    error.status = response.status;
+    error.retryAfter = response.headers.get('retry-after');
+    throw error;
+  }
   const reply = await response.json();
   if (reply.status !== 'completed' || reply.error || typeof reply.output_text !== 'string' || !reply.output_text.trim()) {
     throw new Error('Adaption did not return a complete text response.');

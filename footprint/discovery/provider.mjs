@@ -1,4 +1,5 @@
-import { askGemma } from './adaption.mjs';
+import { setTimeout as delay } from 'node:timers/promises';
+import { askGemma, assessmentRetryDelay } from './adaption.mjs';
 import { combinedProjectClaims, conflictingProfile, creditsFor } from './attribution.mjs';
 import { corroboratedCredits, publicClue } from './context-credit.mjs';
 import { publicContactFinding } from './self-disclosure.mjs';
@@ -46,9 +47,17 @@ export function createFixedProvider({ search = searchExa, read = fetchExaPage,
     const identityKey = JSON.stringify([name, profileUrl, clue]);
     const pages = evidence?.get(identityKey) ?? new Map();
     evidence?.set(identityKey, pages);
-    const infer = (instruction, data) => {
+    const infer = async (instruction, data) => {
       signal.throwIfAborted();
-      return ask(instruction, data, { signal });
+      try {
+        return await ask(instruction, data, { signal });
+      } catch (error) {
+        signal.throwIfAborted();
+        const wait = assessmentRetryDelay(error);
+        if (wait === null) throw error;
+        if (wait > 0) await delay(wait, undefined, { signal });
+        return ask(instruction, data, { signal });
+      }
     };
     async function assess(check) {
       try {
