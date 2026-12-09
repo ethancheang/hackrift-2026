@@ -23,9 +23,11 @@ async function dispatch(command) {
   switch (command.action) {
     case 'answer':
       if (typeof command.text !== 'string' || !session.answer(command.promptId, command.text)) {
-        throw Error('Supply the current prompt ID and a reply of up to 120 characters.');
+        throw Error('Supply the current prompt ID and answer yes or no.');
       }
       return { state: await session.waitForInput() };
+    case 'audit':
+      return { audit: session.reviewEvidence() };
     case 'review':
       return { handoff: prepareHandoff(session.snapshot(), command.reviews) };
     case 'end':

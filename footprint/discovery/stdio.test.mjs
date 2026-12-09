@@ -19,10 +19,14 @@ test('the notebook bridge handles stale replies, per-finding review, and ending 
   assert.equal((await send({ action: 'start', mode: 'live', name: 'Mira Vale', consent: false })).ok, false);
   const { state: first } = await send({ action: 'start', mode: 'fictional' });
   assert.equal(first.prompt.number, 1);
-  const { state: second } = await send({ action: 'answer', promptId: first.prompt.id, text: 'Harbour Showcase' });
-  assert.equal(second.prompt.origin, 'fictional');
-  assert.equal((await send({ action: 'answer', promptId: first.prompt.id, text: 'Paper Atlas' })).ok, false);
-  const { state: result } = await send({ action: 'answer', promptId: second.prompt.id, text: 'Lantern Loop' });
+  const unclear = await send({ action: 'answer', promptId: first.prompt.id, text: 'Not sure' });
+  assert.equal(unclear.ok, false);
+  assert.match(unclear.error, /yes or no/u);
+  const { state: result } = await send({ action: 'answer', promptId: first.prompt.id, text: 'yes' });
+  assert.equal((await send({ action: 'answer', promptId: first.prompt.id, text: 'no' })).ok, false);
+  const { audit } = await send({ action: 'audit' });
+  assert.equal(audit.questions[0].answer, 'yes');
+  assert.equal(audit.filteredOut.length, 1);
   assert.equal(result.sessionId, first.sessionId);
   assert.equal(result.findings.length, 3);
   const reviews = { [result.findings[0].id]: 'mine' };

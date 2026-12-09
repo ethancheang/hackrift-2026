@@ -26,22 +26,21 @@ export function fictionalSource(slug) {
 // Rehearse with two fictional namesakes and an offline copy of each programme.
 // The search session asks, ranks, and cites these just as it does live results.
 export function createExampleDiscovery(_identity, { onQuestion, shouldClarify = () => Object.keys(programmes).length > 1 } = {}) {
-  const identification = createIdentification(exampleName, onQuestion);
+  const identification = createIdentification(exampleName, onQuestion, 'fictional');
   const controller = new AbortController();
   const findings = Object.entries(programmes).flatMap(([slug, { credits }]) => credits.map(claim => ({
     category: 'project', claim, sources: [{ url: 'fixture:' + slug, passage: claim }],
   })));
   let status = 'pending';
   function snapshot() {
-    return { pendingClarification: identification.prompt, identityQuestion: identification.summary,
+    return { pendingClarification: identification.prompt, decisions: identification.decisions,
       status, findings, matchesForReview: [] };
   }
   return {
     snapshot,
     async start() {
-      if (shouldClarify(snapshot())) {
-        await identification.askOnce([{ title: 'Public event programme' }],
-          async () => ({ topic: 'event', question: 'Which public event did you attend recently?' }), controller.signal);
+      for (let turn = 0; turn < 2 && shouldClarify(snapshot()); turn++) {
+        if (!await identification.askNext(snapshot(), undefined, controller.signal)) break;
       }
       status = 'complete';
       return snapshot();

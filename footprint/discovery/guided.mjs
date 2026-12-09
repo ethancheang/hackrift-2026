@@ -46,7 +46,7 @@ export function createGuidedDiscovery({ name, profileUrl }, {
     return {
       status, reason, findings, firstVerifiedMs, elapsedMs: elapsed(),
       matchesForReview: status === 'pending' ? [] : matchesForReview(findings),
-      ...(identify?.summary && { identityQuestion: identify.summary }),
+      ...(identify?.decisions.length && { decisions: identify.decisions }),
       pendingClarification: identify ? identify.prompt : state?.pendingClarification ?? null,
       requests: searches.length, queries: searches.map(s => s.query), pageReads, publishersRead: publishersRead.size, inferenceCalls,
       searches: searches.map(({ started, ...s }) => ({ ...s,
@@ -123,11 +123,12 @@ export function createGuidedDiscovery({ name, profileUrl }, {
     if (identify) {
       const baseline = { findings: firstPass.findings, matchesForReview: matchesForReview(firstPass.findings) };
       if (shouldClarify(baseline)) {
-        const topics = [...originalMentions.values()].map(credit => ({ text: credit.passage }));
-        await identify.askOnce(topics, infer, signal);
+        for (let turn = 0; turn < 2; turn++) {
+          if (!await identify.askNext(baseline, infer, signal)) break;
+        }
         if (identify.context) {
           followUpQuery = `"${bound.name}" "${identify.context}" original publication or event`;
-          followUpDisplay = { label: 'Public clue follow-up', displayQuery: `"${bound.name}" [your public clue] original publication or event` };
+          followUpDisplay = { label: 'Confirmed public credit', displayQuery: `"${bound.name}" [confirmed public credit]` };
           await runPass();
         }
       }
@@ -184,8 +185,8 @@ export function createGuidedDiscovery({ name, profileUrl }, {
       }
       return snapshot();
     },
-    answer(promptId, answer, text) {
-      return identify ? identify.answer(promptId, answer, text) : session.answer(promptId, answer);
+    answer(promptId, answer) {
+      return identify ? identify.answer(promptId, answer) : session.answer(promptId, answer);
     },
   };
 }

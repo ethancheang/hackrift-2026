@@ -25,86 +25,49 @@ async function reply(session, text) {
 const finding = (passage, url) => ({ category: 'project', claim: passage, sources: [{ url, source: new URL(url).hostname, passage }] });
 const publicUrl = n => 'https://festival.example/credit-' + n;
 
-test('two open encounters disambiguate fictional namesakes and link each reveal to its original', async () => {
+test('a binary encounter disambiguates fictional namesakes and links each reveal to its original', async () => {
   const play = demo();
-  assert.equal((await start(play)).prompt.number, 1);
-  const second = await reply(play, 'I went to Harbour Showcase.');
-  assert.equal(second.prompt.number, 2);
-  assert.doesNotMatch(second.prompt.question, /Lantern|Atlas/u);
-  assert.deepEqual(second.findings, []);
-  const { findings, status, prompt } = await reply(play, 'It was called Lantern Loop.');
-  assert.equal(status, 'complete');
-  assert.equal(prompt, null);
-  assert.equal(new Set(findings.map(r => r.id)).size, 3);
-  for (const reveal of findings) {
+  const { prompt } = await start(play);
+  assert.equal(prompt.number, 1);
+  assert.match(prompt.question, /Mira Vale/u);
+  assert.match(prompt.question, /Lantern Loop/u);
+  assert.ok(prompt.question.endsWith('?'));
+  for (const invalid of ['', 'Not sure', 'yes and no', 'My phone number is 12345678']) {
+    assert.equal(play.answer(prompt.id, invalid), false);
+    assert.deepEqual(play.snapshot().prompt, prompt);
+  }
+  const result = await reply(play, 'YES');
+  assert.equal(result.status, 'complete');
+  assert.equal(result.prompt, null);
+  assert.equal(new Set(result.findings.map(r => r.id)).size, 3);
+  for (const reveal of result.findings) {
     assert.equal(reveal.attribution, 'direct');
     assert.match(reveal.line, /Mira Vale/u);
     assert.match(reveal.claim, /Lantern Loop/u);
-    assert.equal(reveal.sources[0].url, 'fixture:lantern-programme');
     assert.ok(fictionalSource('lantern-programme').passage.includes(reveal.sources[0].passage));
   }
   assert.equal(fictionalSource('__proto__'), null);
+  assert.equal(play.reviewEvidence().filteredOut.length, 1);
+  assert.deepEqual(play.reviewEvidence().questions, [{ question: prompt.question, answer: 'yes' }]);
 });
 
-test('a distinctive first clue needs one encounter and takes the corresponding profile', async () => {
+test('no rejects the credited profile and keeps the remaining namesake provisional', async () => {
   const play = demo();
   await start(play);
-  const state = await reply(play, 'Paper Atlas');
+  const state = await reply(play, 'no');
   assert.equal(state.status, 'complete');
   assert.deepEqual(state.findings.map(r => r.sources[0].url), ['fixture:atlas-programme']);
-  assert.equal(state.findings[0].attribution, 'direct');
+  assert.equal(state.findings[0].attribution, 'provisional');
+  assert.ok(play.reviewEvidence().filteredOut.every(row => row.claim.includes('Lantern Loop')));
 });
 
-test('an uncertain second answer continues with explicitly provisional sources from one profile', async () => {
-  const play = demo();
-  await start(play);
-  await reply(play, event);
-  const state = await reply(play, 'Not sure');
-  assert.equal(state.status, 'complete');
-  assert.equal(state.reason, 'inconclusive-answer');
-  assert.ok(state.findings.length);
-  for (const reveal of state.findings) {
-    assert.equal(reveal.attribution, 'provisional');
-    assert.match(reveal.line, /source that mentions Mira Vale/u);
-    assert.doesNotMatch(reveal.line, /\byou(?:r)?\b/iu);
-  }
-  assert.equal(new Set(state.findings.flatMap(r => r.sources.map(s => s.url))).size, 1);
-});
-
-test('an uncertain, skipped, or unusable first answer immediately returns the leading sourced profile', async () => {
-  for (const text of ['Not sure', '', 'My phone number is 12345678']) {
-    const play = demo();
-    await start(play);
-    const state = await reply(play, text);
-    assert.equal(state.status, 'complete');
-    assert.equal(state.prompt, null);
-    assert.equal(state.reason, 'inconclusive-answer');
-    assert.ok(state.findings.length >= 1 && state.findings.length <= 3);
-    const urls = state.findings.map(row => row.sources[0].url);
-    assert.equal(new Set(urls).size, 1);
-    assert.ok(state.findings.every(row => row.attribution === 'provisional' &&
-      fictionalSource(row.sources[0].url.slice('fixture:'.length)).passage.includes(row.claim)));
-    assert.ok(!JSON.stringify(state).includes('12345678'));
-  }
-});
-
-test('partial provider coverage after an uncertain answer still returns an eligible original', async () => {
-  const done = Promise.withResolvers();
-  const play = createSearchSession({ name, consent: true, createDiscovery: (_identity, { onQuestion }) => ({
-    start() {
-      onQuestion({ kind: 'identity', promptId: 'first' });
-      return done.promise;
-    },
-    answer(_id, choice) {
-      assert.equal(choice, 'skip');
-      done.resolve({ status: 'incomplete', reason: 'original-unavailable', matchesForReview: [
-        { url: publicUrl(1), passage: name + ' performed at the Harbour Showcase.' },
-      ] });
-      return true;
-    },
+test('partial provider coverage without questions still returns eligible originals', async () => {
+  const play = createSearchSession({ name, consent: true, createDiscovery: () => ({
+    start: async () => ({ status: 'incomplete', reason: 'original-unavailable', matchesForReview: [
+      { url: publicUrl(1), passage: name + ' performed at the Harbour Showcase.' },
+    ] }),
   }) });
-  await start(play);
-  const state = await reply(play, 'Not sure');
+  const state = await start(play);
   assert.equal(state.status, 'incomplete');
   assert.equal(state.reason, 'original-unavailable');
   assert.deepEqual(state.findings.map(row => [row.sources[0].url, row.attribution]), [[publicUrl(1), 'provisional']]);
@@ -116,14 +79,14 @@ test('a dismissed candidate stays suppressed and a fresh playthrough has indepen
   const first = await start(play);
   await start(other);
   assert.equal(other.answer(first.prompt.id, project), false);
-  const { findings } = await reply(play, project);
+  const { findings } = await reply(play, 'yes');
   assert.equal(play.dismiss('missing'), false);
   assert.equal(play.dismiss(findings[0].id), true);
   assert.deepEqual(play.snapshot().findings, []);
   assert.equal(play.dismiss(findings[0].id), false);
   play.start();
   assert.equal(play.snapshot().dismissed, true);
-  assert.equal((await reply(other, project)).findings.length, 3);
+  assert.equal((await reply(other, 'yes')).findings.length, 3);
 });
 
 test('an interrupted run cannot publish late results or restart', async () => {
@@ -233,84 +196,41 @@ test('a matching search preview without a named original yields no question or r
     ['complete', null, 'no-supported-findings', []]);
 });
 
-test('Not sure keeps the better-supported live profile, even when its namesake was discovered first', async () => {
-  const credit = (profile, activity) => `[${name}](https://github.com/${profile}) ${activity}.`;
-  const originals = new Map([
-    ['https://gallery.example/atlas', credit('artist-atlas', 'presented Paper Atlas')],
-    ['https://festival.example/lantern', credit('artist-lantern', 'presented Lantern Loop')],
-    ['https://museum.example/lantern', credit('artist-lantern', 'demonstrated Lantern Loop')],
-  ]);
-  const reads = [], queries = [];
+test('a session saves both binary answers and reveals only the surviving profile', async () => {
+  const sources = new Map(['Lantern Loop','Paper Atlas','Reed House'].map((activity, i) =>
+    [publicUrl(i + 1), name + ' presented ' + activity + ' at the Harbour Showcase.']));
+  let searches = 0;
   const play = createSearchSession({ name, consent: true, createDiscovery: (identity, options) =>
     createGuidedDiscovery(identity, { ...options,
-      search: async query => {
-        queries.push(query);
-        return [...originals.keys()].map(url => ({ url, title: name + ' exhibition programme' }));
+      search: async () => {
+        searches++;
+        return [...sources.keys()].map(url => ({ url, title: name + ' exhibition programme' }));
       },
-      read: async url => { reads.push(url); return originals.get(url); },
+      read: async url => sources.get(url),
       ask: async (_instruction, data) => {
-        if (data.publicTopics) return { topic: 'event', question: 'What public event did you attend recently?' };
+        if (data.options) return { option: 0 };
         if (data.pages) return { selections: [{ page: 0, excerpt: 0, category: 'project' }] };
-        if (data.findings) return { supportedIds: data.findings.map(row => row.id) };
-        throw new Error('Unexpected model call.');
+        return { supportedIds: data.findings.map(row => row.id) };
       },
     }),
   });
   play.start();
   const first = await play.waitForInput();
-  assert.equal(first.prompt?.number, 1);
-  assert.deepEqual(new Set(reads), new Set(originals.keys()));
-  const searchCount = queries.length;
-  assert.ok(play.answer(first.prompt.id, 'Not sure'));
-  const state = await play.waitForInput();
-  assert.equal(state.status, 'complete');
-  assert.equal(state.prompt, null);
-  assert.equal(queries.length, searchCount);
-  assert.equal(reads.length, originals.size);
-  assert.equal(state.findings.length, 2);
-  for (const row of state.findings) {
-    assert.equal(row.attribution, 'provisional');
-    assert.match(row.claim, /Lantern Loop/u);
-    assert.ok(row.sources.every(source => originals.get(source.url)?.includes('artist-lantern')));
-  }
-});
-
-test('a second live question uses model wording without disclosing possible answers', async () => {
-  let calls = 0;
-  const ask = async (_instruction, input) => {
-    calls++;
-    assert.equal(input.turn, 2);
-    assert.doesNotMatch(JSON.stringify(input), /Harbour|Lantern|Atlas|Mira/u);
-    return { question: 'Which project did you work on there?' };
-  };
-  const done = Promise.withResolvers();
-  const search = createSearchSession({ name, mode: 'live', consent: true, ask,
-    createDiscovery: (_identity, { onQuestion }) => ({
-      start() {
-        onQuestion({ kind: 'identity', promptId: 'first', origin: 'model', question: 'Which event did you attend?' }, { topic: 'event' });
-        return done.promise;
-      },
-      answer() {
-        done.resolve({ status: 'complete', findings: [
-          finding(name + ' built Lantern Loop for the Harbour Showcase.', publicUrl(1)),
-          finding(name + ' built Paper Atlas for the Harbour Showcase.', publicUrl(2)),
-        ] });
-        return true;
-      },
-    }),
-  });
-  search.start();
-  const first = await search.waitForInput();
-  assert.equal(search.answer(first.prompt.id, event), true);
-  const second = await search.waitForInput();
-  assert.equal(first.sessionId, second.sessionId);
-  assert.match(second.prompt.question, /Which project did you work on there/u);
-  assert.equal(second.prompt.origin, 'model');
-  assert.equal(search.answer(second.prompt.id, 'Paper Atlas'), true);
-  const final = await search.waitForInput();
-  assert.equal(final.findings.length, 1);
-  assert.equal(final.findings[0].attribution, 'direct');
-  assert.equal(calls, 1);
+  assert.match(first.prompt.question, /Lantern Loop/u);
+  assert.ok(play.answer(first.prompt.id, 'no'));
+  const second = await play.waitForInput();
+  assert.equal(searches, 4);
+  assert.equal(second.prompt.number, 2);
+  assert.match(second.prompt.question, /Paper Atlas/u);
+  assert.ok(play.answer(second.prompt.id, 'yes'));
+  const result = await play.waitForInput();
+  assert.equal(result.status, 'complete');
+  assert.equal(searches, 5);
+  assert.match(result.findings[0].line, /Paper Atlas/u);
+  const audit = play.reviewEvidence();
+  assert.deepEqual(audit.questions.map(q => q.answer), ['no','yes']);
+  assert.equal(audit.filteredOut.length, 2);
+  assert.equal(audit.findings.length, 1);
 });
 
 test('a live self-search requires explicit consent and a valid exact-phrase name', () => {

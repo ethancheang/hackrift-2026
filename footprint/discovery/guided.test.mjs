@@ -337,9 +337,9 @@ function namedTrial({ name = identity.name, pages = [], search, read, ask, ...op
       return read ? read(url) : pages.find(page => page.url === url).original;
     },
     ask: async (instruction, data) => {
-      if (data.publicTopics) questions.push(data);
+      if (data.options) questions.push(data);
       if (ask) return ask(instruction, data);
-      if (data.publicTopics) return { topic: 'project' };
+      if (data.options) return { option: 0 };
       if (data.pages) return { selections: data.pages[0].excerpts.slice(0, 2).map((_, excerpt) => ({ page: 0, excerpt, category: 'project' })) };
       return { supportedIds: data.findings.map(f => f.id) };
     },
@@ -362,13 +362,13 @@ test('the initial and clue-led queries quote the complete name, and traces omit 
   assert.ok(prompt);
   assert.equal(queries.length, 4);
   assert.deepEqual(reads, [first, second]);
-  assert.ok(run.answer(prompt.promptId, 'context', 'Paper Boat Club'));
+  assert.ok(run.answer(prompt.promptId, 'yes'));
   const result = await completion;
   assert.equal(result.status, 'complete');
   assert.equal(queries.length, 5);
   assert.ok(queries.every(query => query.startsWith('"Amélie Rose O’Dean-Smith" ')));
-  assert.ok(queries.at(-1).includes('"Paper Boat Club"'));
-  assert.ok(result.queries.every(query => !query.includes('Paper Boat Club')));
+  assert.ok(queries.at(-1).includes('"River Robot"'));
+  assert.ok(result.queries.every(query => !query.includes('River Robot')));
 });
 
 test('an initial outage finishes with partial coverage and no identity question', async () => {
@@ -431,13 +431,13 @@ test('name-only identification uses topic counts from originals and reuses basel
   await new Promise(resolve => setImmediate(resolve));
   const prompt = run.snapshot().pendingClarification;
   assert.equal(prompt.kind, 'identity');
-  assert.equal(prompt.mode, 'tailored');
-  assert.match(prompt.question, /^Which public project,/u);
+  assert.equal(prompt.origin, 'model');
+  assert.match(prompt.question, /River Robot/u);
   assert.deepEqual(reads, [first, second]);
-  assert.deepEqual(questions, [{ publicTopics: { project: 2 }, creditCount: 2 }]);
-  assert.equal(run.answer('expired', 'context', 'River Robot'), false);
-  assert.ok(run.answer(prompt.promptId, 'context', 'I worked on the River Robot project.'));
-  assert.equal(run.answer(prompt.promptId, 'context', 'Mountain Robot'), false);
+  assert.ok(questions[0].options.includes('River Robot'));
+  assert.equal(run.answer('expired', 'yes'), false);
+  assert.ok(run.answer(prompt.promptId, 'yes'));
+  assert.equal(run.answer(prompt.promptId, 'no'), false);
   const result = await completion;
   assert.equal(queries.length, 5);
   assert.deepEqual(reads, [first, second, next]);
@@ -446,25 +446,24 @@ test('name-only identification uses topic counts from originals and reuses basel
   assert.equal(result.status, 'complete');
 });
 
-test('an inconclusive answer or a skipped question retains the named candidates without another search', async () => {
-  for (const [action, reply, outcome] of [
-    ['context', 'Not sure', 'inconclusive'],
-    ['context', 'I was born in 2005', 'inconclusive'],
-    ['skip', '', 'skipped'],
-  ]) {
-    const { run, queries, reads } = namedTrial({ pages: namesakes });
-    const done = run.start();
-    await new Promise(resolve => setImmediate(resolve));
-    assert.ok(run.answer(run.snapshot().pendingClarification.promptId, action, reply));
-    const result = await done;
-    assert.equal(result.status, 'complete');
-    assert.equal(result.identityQuestion.outcome, outcome);
-    assert.equal(run.rankingClue, '');
-    assert.equal(queries.length, 4);
-    assert.deepEqual(reads, [first, second]);
-    assert.deepEqual(result.findings.map(f => f.claim), namesakes.map(page => page.original));
-    assert.doesNotMatch(JSON.stringify(result), /Not sure|2005/iu);
+test('a negative reply rejects a proposition without another search, and invalid replies retain the prompt', async () => {
+  const { run, queries, reads } = namedTrial({ pages: namesakes });
+  const done = run.start();
+  await new Promise(resolve => setImmediate(resolve));
+  const { promptId } = run.snapshot().pendingClarification;
+  for (const text of ['Not sure', '', 'I was born in 2005', 'skip']) {
+    assert.equal(run.answer(promptId, text), false);
+    assert.equal(run.snapshot().pendingClarification.promptId, promptId);
   }
+  assert.ok(run.answer(promptId, 'no'));
+  const result = await done;
+  assert.equal(result.status, 'complete');
+  assert.equal(result.decisions[0].answer, 'no');
+  assert.equal(run.rankingClue, '');
+  assert.equal(queries.length, 4);
+  assert.deepEqual(reads, [first, second]);
+  assert.deepEqual(result.findings.map(f => f.claim), namesakes.map(page => page.original));
+  assert.doesNotMatch(JSON.stringify(result), /Not sure|2005/iu);
 });
 
 test('a failed model still offers an identity question about competing named credits on one original', async () => {
@@ -477,8 +476,8 @@ test('a failed model still offers an identity question about competing named cre
   const done = run.start();
   await new Promise(resolve => setImmediate(resolve));
   const prompt = run.snapshot().pendingClarification;
-  assert.equal(prompt.mode, 'fallback');
-  assert.ok(run.answer(prompt.promptId, 'context', 'Not sure'));
+  assert.equal(prompt.origin, 'fallback');
+  assert.ok(run.answer(prompt.promptId, 'no'));
   const result = await done;
   assert.equal(result.status, 'incomplete');
   assert.deepEqual(reads, [first]);
@@ -498,7 +497,7 @@ test('a member link belongs only to its own credit on a shared programme', async
     const completion = run.start();
     await new Promise(resolve => setImmediate(resolve));
     const prompt = run.snapshot().pendingClarification;
-    assert.ok(run.answer(prompt.promptId, 'context', 'Not sure'));
+    assert.ok(run.answer(prompt.promptId, 'no'));
     const result = await completion;
     assert.deepEqual(result.matchesForReview, [
       { url: first, passage: openCredit },
@@ -536,7 +535,7 @@ test('manual review keeps only unclaimed exact mentions from eligible originals'
   const completion = trial.start();
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(trial.snapshot().matchesForReview, []);
-  assert.ok(trial.answer(trial.snapshot().pendingClarification.promptId, 'context', 'River Robot'));
+  assert.ok(trial.answer(trial.snapshot().pendingClarification.promptId, 'yes'));
   const guided = await completion;
   assert.equal(guided.status, 'incomplete');
   assert.equal(guided.findings.length, 1);
