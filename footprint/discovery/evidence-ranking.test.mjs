@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { collectCandidates, followUpQuestion, rankCandidates, selectFindings, shouldClarifyResult } from './evidence-ranking.mjs';
+import { collectCandidates, rankCandidates, selectFindings, shouldClarifyResult } from './evidence-ranking.mjs';
 import { publicMemberUrl, scopedReviewCredit } from './review-passage.mjs';
 
 const name = 'Mira Vale';
@@ -90,7 +90,7 @@ test('only distinguishable named original credits warrant an opening identity qu
   assert.ok(selectFindings(ranked, name).every(row => row.attribution === 'direct'));
 });
 
-test('a venue alone cannot group lowercase activities, and the shared venue answer leaves a useful question', () => {
+test('a venue alone cannot group lowercase activities or resolve a namesake', () => {
   const matchesForReview = ['performed a jazz concert', 'demonstrated a robotics project'].map(activity => ({
     url: first, passage: name + ' ' + activity + ' at the Harbour Showcase.',
   }));
@@ -98,7 +98,6 @@ test('a venue alone cannot group lowercase activities, and the shared venue answ
   assert.ok(shouldClarifyResult(result, name));
   const groups = collectCandidates(result, name, 'live');
   const tied = rankCandidates(groups, name, ['Harbour Showcase']);
-  assert.ok(followUpQuestion(tied, name, 'Harbour Showcase', 'event'));
   assert.equal(tied.length, 2);
   const ranked = rankCandidates(groups, name, ['Harbour Showcase', 'robotics']);
   assert.deepEqual(selectFindings(ranked, name).map(row => row.claim), [matchesForReview[1].passage]);

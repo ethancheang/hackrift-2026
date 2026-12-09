@@ -1,6 +1,6 @@
 import { clueWords, publicClueTitle } from './context-credit.mjs';
 import { claimId, normaliseClaim } from './discover.mjs';
-import { collectCandidates, rankCandidates } from './evidence-ranking.mjs';
+import { rankIdentityCandidates } from './evidence-ranking.mjs';
 import { urlKey } from './provider.mjs';
 
 export function binaryAnswer(value) {
@@ -8,51 +8,104 @@ export function binaryAnswer(value) {
   return word === 'yes' || word === 'no' ? word : '';
 }
 
-function carries(group, proposition) {
-  const target = ' ' + clueWords(proposition.text) + ' ';
-  return group.rows.some(row => proposition.kind === 'credit'
-    ? normaliseClaim(row.passage) === normaliseClaim(proposition.text)
-    : (' ' + clueWords(row.passage) + ' ').includes(target));
+// A named object must follow an explicit relationship to the subject. Titles,
+// menu items, and other people's names elsewhere on the page cannot supply it.
+const properName = /^[\p{Lu}\p{N}][\p{L}\p{M}\p{N}'’&+-]*(?:\.[\p{Lu}\p{N}]+)*(?: +(?:(?:and|of|the|&) +)?[\p{Lu}\p{N}][\p{L}\p{M}\p{N}'’&+-]*)*/u;
+const roles = /^(?:(?:is|was) (?:listed (?:by [\p{L} ]{2,40} )?as )?|(?:currently |previously )?(?:serves?|served|works?|worked) as )?(?:an? |the )?(?:[\p{L}-]+ ){0,6}(?:director|lead|manager|officer|engineer|founder|president|researcher|lecturer|professor|developer|designer|consultant|executive|coordinator|specialist|scientist|ecologist|CIO|CEO|CTO|COO)\b[^.;!?]{0,85}?\b(?:at|with)\s+(?:the )?/iu;
+const activities = [
+  ['work', /^(?:works?|worked|interned) (?:for|at|with) (?:the )?/iu],
+  ['study', /^(?:studied at|graduated from|attended classes at) (?:the )?/iu],
+  ['event', /^(?:participated in|competed (?:at|in)|attended|took part in|spoke at) (?:the )?/iu],
+  ['present', /^(?:presented|demonstrated|showcased|exhibited) (?:the )?/iu],
+  ['project', /^(?:built|designed|created|developed|launched|worked on) (?:the )?/iu],
+  ['found', /^(?:co-founded|founded) (?:the )?/iu],
+  ['represented', /^(?:represented|spoke for) (?:the )?/iu],
+  ['work', roles],
+];
+const genericLabel = /^(?:the|by|director|manager|founder|engineer|president|officer|singapore|speaker|programme|author|project|public|linkedin|home|news|about)(?:$| of$)/iu;
+const compound = /(?:[;|!?\r\n]|\b(?:whereas|while|although|but|according to|alongside|thanked|interviewed|introduced)\b)/iu;
+
+function namedPropositions(row, name) {
+  const clean = row.passage.replace(/\[([^\]]+)\]\(https?:\/\/[^\s)]+\)/gu, '$1').replace(/\*\*/gu, '').trim();
+  if (clean.slice(0, name.length).toLowerCase() !== name.toLowerCase() ||
+      !/^[\s,]/u.test(clean.slice(name.length))) return [];
+  const rest = clean.slice(name.length).replace(/^[\s,:]+/u, '');
+  const clause = rest.split(compound)[0].split(/\.(?=\s|$)/u)[0].trim();
+  const items = [];
+  for (const [relation, pattern] of activities) {
+    const predicate = pattern.exec(clause);
+    if (!predicate) continue;
+    const target = properName.exec(clause.slice(predicate[0].length))?.[0];
+    if (target && target.length <= 75 && !genericLabel.test(target) && publicClueTitle(target, name)) {
+      items.push({ kind: 'label', relation, text: target });
+    }
+    break;
+  }
+  const project = /^(?:built|created|designed|developed|demonstrated) [\p{Ll}\d -]{2,50} for (?:the )?/u.exec(clause);
+  if (project) {
+    const target = properName.exec(clause.slice(project[0].length))?.[0];
+    if (target && !genericLabel.test(target) && publicClueTitle(target, name)) {
+      items.push({ kind: 'label', relation: 'project', text: target });
+    }
+  }
+  // A brief, attributable verb phrase is still askable for work without a
+  // proper title. Keep the wording and the negation from the original.
+  if (clause.length > 4 && clause.length <= 120 && !compound.test(rest) &&
+      /^(?:built|created|designed|developed|worked|presented|demonstrated|took part|studied|graduated|spoke|competed|organised|co-founded|published|authored|won|served|joined|participated|wrote|attended|contributed|volunteered)\s/iu.test(clause)) {
+    items.push({ kind: 'credit', text: clean, predicate: clause });
+  }
+  return items;
 }
 
-function candidates(result, name, mode, decisions) {
+function carries(group, proposition, name) {
+  return group.rows.some(row => namedPropositions(row, name).some(candidate =>
+    candidate.kind === proposition.kind && candidate.relation === proposition.relation &&
+    normaliseClaim(candidate.text) === normaliseClaim(proposition.text)));
+}
+
+export function supportsProposition(groups, proposition, name) {
+  return groups.some(group => carries(group, proposition, name));
+}
+
+function candidates(result, name, mode, decisions, groups) {
   if (decisions.length > 2 || decisions.some(({ proposition, question, answer }) =>
     !['yes', 'no'].includes(answer) || !['credit', 'label'].includes(proposition?.kind) ||
     typeof proposition.text !== 'string' || !proposition.text.trim() || typeof question !== 'string')) {
     throw new TypeError('Supply up to two saved questions with a yes or no answer for each.');
   }
-  return rankCandidates(collectCandidates(result, name, mode), name, []).map(group => {
-    const mismatch = decisions.find(({ proposition, answer }) => carries(group, proposition) !== (answer === 'yes'));
+  return rankIdentityCandidates(result, name, mode, groups).map(group => {
+    const mismatch = decisions.find(({ proposition, answer }) => carries(group, proposition, name) !== (answer === 'yes'));
     return { group, mismatch };
   });
 }
 
-// Prefer a short label from the actual credit. A complete credit can still
-// distinguish two people whose activities have no named project or event.
 function propositions(groups, name) {
-  const labels = new Map(), credits = new Map();
-  const subject = new RegExp(name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'giu');
+  const options = new Map();
   for (const { rows } of groups) {
-    for (const { passage } of rows) {
-      const body = passage.replace(subject, ' ');
-      for (const [label] of body.matchAll(/(?<![\p{L}\p{N}])\p{Lu}[\p{L}\p{N}'’&-]*(?:\s+(?:(?:of|the|and|&)\s+)?\p{Lu}[\p{L}\p{N}'’&-]*)*/gu)) {
-        if (!publicClueTitle(label, name) || label.length > 80 || /[\r\n]/u.test(label)) continue;
-        labels.set(clueWords(label), { kind: 'label', text: label });
-      }
-      if (passage.length <= 200 && !/[?\r\n]/u.test(passage)) {
-        credits.set(normaliseClaim(passage), { kind: 'credit', text: passage });
+    for (const row of rows) {
+      for (const option of namedPropositions(row, name)) {
+        options.set([option.kind, option.relation, clueWords(option.text)].join(' '), option);
       }
     }
   }
-  return [...labels.values(), ...credits.values()].map(proposition => {
-    const count = groups.filter(group => carries(group, proposition)).length;
+  return [...options.values()].map(proposition => {
+    const count = groups.filter(group => carries(group, proposition, name)).length;
     return { proposition, split: Math.min(count, groups.length - count) };
   }).filter(option => option.split > 0).sort((a, b) => b.split - a.split ||
     Number(a.proposition.kind === 'credit') - Number(b.proposition.kind === 'credit'));
 }
 
-export async function nextIdentityQuestion(result, name, decisions = [], { displayName = name, mode = 'live', ask, signal } = {}) {
-  const groups = candidates(result, name, mode, decisions).filter(row => !row.mismatch).map(row => row.group);
+function spokenQuestion(name, { relation, text, predicate }) {
+  const topics = {
+    work: `worked with ${text}`, project: `worked on ${text}`, study: `studied at ${text}`,
+    event: `took part in ${text}`, present: `presented ${text}`, found: `helped start ${text}`,
+    represented: `represented ${text}`,
+  };
+  return `${name}, you ${topics[relation] ?? predicate} ah?`;
+}
+
+export async function nextIdentityQuestion(result, name, decisions = [], { displayName = name, mode = 'live', ask, signal, groups: suppliedGroups } = {}) {
+  const groups = candidates(result, name, mode, decisions, suppliedGroups).filter(row => !row.mismatch).map(row => row.group);
   if (decisions.length === 2 || groups.length < 2) return null;
   const options = propositions(groups, name);
   if (!options.length) return null;
@@ -69,23 +122,42 @@ export async function nextIdentityQuestion(result, name, decisions = [], { displ
   }
   signal?.throwIfAborted();
   const { proposition } = shortlist[chosen];
-  const question = proposition.kind === 'label'
-    ? `Eh ${displayName}, that write-up mentioning “${proposition.text}”, they mean you ah?`
-    : `Eh ${displayName}, the source says “${proposition.text}” That one you ah?`;
+  const question = spokenQuestion(displayName, proposition);
   return { question, proposition, origin };
 }
 
-export function reviewPublicEvidence(result, name, decisions = [], { displayName = name, mode = 'live' } = {}) {
-  const ranked = candidates(result, name, mode, decisions);
+const secondPerson = new Map(Object.entries({
+  is: 'are', was: 'were', has: 'have', leads: 'lead', works: 'work', lists: 'list',
+  serves: 'serve', teaches: 'teach', writes: 'write', researches: 'research',
+}));
+
+function spokenFinding(row, name, displayName, direct) {
+  // NPC lines paraphrase the credit. Exact original wording stays in sources.
+  const statement = row.passage.replace(/[.!]+$/u, '');
+  if (statement.slice(0, name.length).toLowerCase() === name.toLowerCase()) {
+    const predicate = statement.slice(name.length).trimStart();
+    const first = /^[a-z]+\b/iu.exec(predicate)?.[0];
+    if (first && (secondPerson.has(first) || /(?:ed|en|nt)$/iu.test(first) ||
+      ['built', 'wrote', 'spoke', 'took', 'won', 'gave', 'led', 'ran', 'made', 'co'].includes(first))) {
+      const spoken = (secondPerson.get(first) ?? first) + predicate.slice(first.length);
+      return direct ? `${displayName}, this source says you ${spoken} leh.` :
+        `${displayName}, if this write-up is about you, you ${spoken} leh.`;
+    }
+  }
+  return direct ? `${displayName}, this looks like your public credit leh. ${row.passage}` :
+    `${displayName}, this could be your public credit leh. ${row.passage}`;
+}
+
+export function reviewPublicEvidence(result, name, decisions = [], { displayName = name, mode = 'live', groups } = {}) {
+  const ranked = candidates(result, name, mode, decisions, groups);
   const remaining = ranked.filter(row => !row.mismatch);
   const winner = remaining[0]?.group;
   const findings = [], filteredOut = [];
   for (const { group, mismatch } of ranked) {
     for (const row of group.rows) {
       const direct = group === winner && remaining.length === 1 && row.verified && decisions.some(decision =>
-        decision.answer === 'yes' && carries({ rows: [row] }, decision.proposition));
-      const line = direct ? `Eh ${displayName}, you got this public credit leh. “${row.passage}”` :
-        `Eh ${displayName}, this source mentions someone with your name leh. “${row.passage}”`;
+        decision.answer === 'yes' && carries({ rows: [row] }, decision.proposition, name));
+      const line = spokenFinding(row, name, displayName, direct);
       const page = urlKey(row.sources[0].url) ?? row.sources[0].url;
       const finding = { id: claimId('finding', page + ' ' + row.passage), category: row.category,
         claim: row.passage, sources: row.sources, line, attribution: direct ? 'direct' : 'provisional' };
@@ -94,7 +166,7 @@ export function reviewPublicEvidence(result, name, decisions = [], { displayName
         const number = mismatch && decisions.indexOf(mismatch) + 1;
         const reason = !mismatch ? 'A different candidate ranked higher on the available evidence.' :
           mismatch.answer === 'no' ? `Question ${number}: the reviewer denied this candidate’s credit.` :
-            `Question ${number}: this candidate lacks the confirmed credit.`;
+            `Question ${number}: the sources do not link this candidate to the confirmed credit.`;
         filteredOut.push({ ...finding, reason });
       }
     }

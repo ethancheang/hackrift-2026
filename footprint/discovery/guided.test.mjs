@@ -379,7 +379,7 @@ test('an initial outage finishes with partial coverage and no identity question'
   assert.deepEqual(result.findings, []);
   assert.equal(queries.length, 4);
   assert.equal(questions.length, 0);
-  assert.equal(result.identityQuestion, undefined);
+  assert.equal(result.decisions, undefined);
 });
 
 test('exact-name previews get the first read slots, while originals decide whether a question is needed', async () => {
@@ -404,7 +404,7 @@ test('exact-name previews get the first read slots, while originals decide wheth
   assert.equal(new Set(reads).size, reads.length);
   assert.equal(result.findings.length, 0);
   assert.equal(questions.length, 0);
-  assert.equal(result.identityQuestion, undefined);
+  assert.equal(result.decisions, undefined);
 });
 
 test('a single original returns a named credit without a question or an assertion of volunteer confirmation', async () => {
@@ -412,7 +412,7 @@ test('a single original returns a named credit without a question or an assertio
   const { run, reads, questions, queries } = namedTrial({ pages: [page] });
   const result = await run.start();
   assert.equal(result.status, 'complete');
-  assert.equal(result.identityQuestion, undefined);
+  assert.equal(result.decisions, undefined);
   assert.equal(questions.length, 0);
   assert.equal(queries.length, 4);
   assert.deepEqual(reads, [first]);
@@ -420,7 +420,7 @@ test('a single original returns a named credit without a question or an assertio
   assert.doesNotMatch(result.findings[0].sources[0].attribution, /volunteer confirmed/i);
 });
 
-test('name-only identification uses topic counts from originals and reuses baseline findings during the clue-led search', async () => {
+test('name-only identification selects a distinguishing credit on an original and reuses baseline findings during the clue-led search', async () => {
   const pages = namesakes.map(page => ({ ...page, title: 'Other Namesake at the festival, private@email.example' }));
   const next = 'https://catalogue.example/community';
   const { run, reads, questions, queries } = namedTrial({
@@ -556,7 +556,7 @@ test('manual review retains an eligible original when the model cannot verify it
     },
   });
   const guided = await trial.start();
-  assert.equal(guided.identityQuestion, undefined);
+  assert.equal(guided.decisions, undefined);
   assert.equal(guided.status, 'incomplete');
   assert.deepEqual(guided.findings, []);
   assert.deepEqual(guided.matchesForReview, [{ url: first, passage: original }]);
@@ -573,7 +573,7 @@ test('an unverified original retains the member link attached to the exact credi
     ask: async () => { throw Error('Inference unavailable'); },
   });
   const result = await trial.start();
-  assert.equal(result.identityQuestion, undefined);
+  assert.equal(result.decisions, undefined);
   assert.deepEqual(result.matchesForReview, [{ url: first, passage: 'Demo Speaker built the River Robot project.', profileLinks: [member] }]);
 });
 

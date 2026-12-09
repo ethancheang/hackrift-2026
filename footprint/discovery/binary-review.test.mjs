@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { binaryAnswer, nextIdentityQuestion, reviewPublicEvidence } from './binary-review.mjs';
+import { binaryAnswer, nextIdentityQuestion, reviewPublicEvidence, supportsProposition } from './binary-review.mjs';
 
 const name = 'Mira Vale';
 const programme = (slug, work) => {
@@ -49,4 +49,33 @@ test('a model selects only a grounded, distinguishing proposition and cannot inj
   assert.equal(await nextIdentityQuestion({ findings: [] }, name, [], { ask }), null);
   assert.equal(calls, 1);
   assert.equal(reviewPublicEvidence(clear, name, [], { displayName }).findings[0].attribution, 'provisional');
+});
+
+test('questions use the credited employer, protect unrelated names, and preserve original quotes in the local audit', async () => {
+  const claim = name + ' is listed as Director of Creative Services at Lantern House.';
+  const quote = name + ', Director, Creative Services, Lantern House';
+  const curated = passage => ({ profile: null, reviewedBiography: true, rows: [{
+    passage, verified: true, category: 'project',
+    sources: [{ url: 'https://arts.example/programme', passage: quote }],
+  }] });
+  const groups = [curated(claim), curated(name + ' built Paper Atlas alongside By Blue.')];
+  const options = { groups };
+  const q = await nextIdentityQuestion({}, name, [], options);
+  assert.equal(q.question, 'Mira Vale, you worked with Lantern House ah?');
+  assert.ok(supportsProposition(groups, q.proposition, name));
+  assert.equal(supportsProposition(groups.slice(1), q.proposition, name), false);
+  const report = reviewPublicEvidence({}, name, [{ ...q, answer: 'yes' }], options);
+  assert.equal(report.findings[0].sources[0].passage, quote);
+  assert.equal(report.findings[0].line, 'Mira Vale, this source says you are listed as Director of Creative Services at Lantern House leh.');
+  assert.ok(!report.findings[0].line.includes('“'));
+  assert.equal(report.filteredOut.length, 1);
+  assert.match(report.filteredOut[0].reason, /sources do not link/u);
+});
+
+test('labels in a heading or someone else’s credit cannot become the subject’s identity question', async () => {
+  const groups = ['By Red Finch, ' + name + ' was in the audience.',
+    name + ' introduced Red Finch, who presented Paper Atlas.'].map((passage, index) => ({
+    profile: null, rows: [{ passage, verified: true, category: 'talk', sources: [{ url: 'https://arts.example/p-' + index, passage }] }],
+  }));
+  assert.equal(await nextIdentityQuestion({}, name, [], { groups }), null);
 });

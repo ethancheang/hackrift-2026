@@ -1,11 +1,12 @@
 import { rankSources } from './ranking.mjs';
 import { affiliationCategory, isAffiliationCategory } from './affiliation.mjs';
 import { fictionalSource } from './fictional-discovery.mjs';
-import { clueWords, distinctiveClueWords, publicClue } from './context-credit.mjs';
+import { clueWords, publicClue } from './context-credit.mjs';
 import { claimId, isPublicFindingCategory, normaliseClaim } from './discover.mjs';
 import { findingNamesSubject, visibleText } from './full-name.mjs';
 import { urlKey } from './provider.mjs';
 import { publicSourceUrl } from './public-source.mjs';
+import { mergeRoleCandidates } from './role-candidates.mjs';
 import { publisher } from './retrieval.mjs';
 import { publicMemberUrl, scopedReviewCredit } from './review-passage.mjs';
 
@@ -119,18 +120,16 @@ export function rankCandidates(groups, name, answers) {
   return withoutReprints(ranked);
 }
 
-function distinctiveLabels(group, name, firstClue, forGrouping = false) {
-  const known = new Set([...clueWords(name).split(' '), ...clueWords(firstClue).split(' ')]);
+function distinctiveLabels(passage, name) {
+  const known = new Set(clueWords(name).split(' '));
   const labels = new Set();
-  for (const { passage } of group.rows) {
-    const text = visibleText(passage);
-    for (const match of text.matchAll(/(?<![\p{L}\p{N}])\p{Lu}[\p{L}\p{M}\d'’\-]*(?:\s+\p{Lu}[\p{L}\p{M}\d'’\-]*)*/gu)) {
-      const label = match[0];
-      if (forGrouping && (/\b(?:at|during|in|near)\s+(?:the\s+)?$/iu.test(text.slice(0, match.index)) ||
-        /\b(?:showcase|festival|conference|tournament|campus|stadium|hall|theatre|auditorium|venue)\b/iu.test(label))) continue;
-      const words = clueWords(label).split(' ').filter(word => word.length > 2 && !known.has(word));
-      if (words.length) labels.add(words.join(' '));
-    }
+  const text = visibleText(passage);
+  for (const match of text.matchAll(/(?<![\p{L}\p{N}])\p{Lu}[\p{L}\p{M}\d'’\-]*(?:\s+\p{Lu}[\p{L}\p{M}\d'’\-]*)*/gu)) {
+    const label = match[0];
+    if (/\b(?:at|during|in|near)\s+(?:the\s+)?$/iu.test(text.slice(0, match.index)) ||
+      /\b(?:showcase|festival|conference|tournament|campus|stadium|hall|theatre|auditorium|venue)\b/iu.test(label)) continue;
+    const words = clueWords(label).split(' ').filter(word => word.length > 2 && !known.has(word));
+    if (words.length) labels.add(words.join(' '));
   }
   return labels;
 }
@@ -139,10 +138,10 @@ function distinctiveLabels(group, name, firstClue, forGrouping = false) {
 // together when all remaining named labels match, or a credit explicitly links
 // to the same member. A shared venue alone cannot connect different projects.
 function separateCredits(group, name) {
-  if (group.profile || group.rows.length === 1) return [group];
+  if (group.profile || group.reviewedBiography || group.rows.length === 1) return [group];
   const partitions = [];
   for (const row of group.rows) {
-    const labels = distinctiveLabels({ rows: [row] }, name, '', true);
+    const labels = distinctiveLabels(row.passage, name);
     const same = labels.size && partitions.find(part => part.labels.size === labels.size && labels.isSubsetOf(part.labels));
     if (same) {
       same.rows.push(row);
@@ -153,34 +152,13 @@ function separateCredits(group, name) {
   return partitions.map(({ rows }) => ({ profile: null, rows }));
 }
 
-export function shouldClarifyResult(result, name, mode = 'live') {
-  const groups = rankCandidates(collectCandidates(result, name, mode), name, []);
-  return groups.length > 1;
+export function rankIdentityCandidates(result, name, mode, groups) {
+  const ranked = rankCandidates(groups ?? collectCandidates(result, name, mode), name, []);
+  return mode === 'live' ? mergeRoleCandidates(ranked, name) : ranked;
 }
 
-export function followUpQuestion(ranked, name, firstClue, topic) {
-  const [first, next] = ranked;
-  if (!next || first.exact > next.exact || (first.exact && first.score > next.score)) return null;
-  const firstLabels = distinctiveLabels(first, name, firstClue);
-  const competitors = ranked.slice(1).filter(candidate => candidate.exact === first.exact);
-  const differs = competitors.some(group => {
-    const other = distinctiveLabels(group, name, firstClue);
-    return [...firstLabels].some(label => !other.has(label)) && [...other].some(label => !firstLabels.has(label));
-  });
-  if (!differs) {
-    const known = new Set(clueWords(firstClue).split(' '));
-    const activities = group => new Set(group.rows.flatMap(row =>
-      distinctiveClueWords(clueWords(row.passage), name)).filter(word => !known.has(word)));
-    const leading = activities(first);
-    const differentActivities = competitors.some(group => {
-      const other = activities(group);
-      return !leading.isSubsetOf(other) && !other.isSubsetOf(leading);
-    });
-    return differentActivities ? 'What activity or role were you involved in there?' : null;
-  }
-  return topic === 'event' || topic === 'performance'
-    ? 'What was the name of the project or group you were there with?'
-    : 'What other project, group, or event would I see alongside your name?';
+export function shouldClarifyResult(result, name, mode = 'live') {
+  return rankIdentityCandidates(result, name, mode).length > 1;
 }
 
 export function selectFindings(ranked, name) {
@@ -196,7 +174,7 @@ export function selectFindings(ranked, name) {
     const direct = row.verified && unique && row.exact > 0 && row.exact === row.scores.length;
     const quote = '“' + row.passage + '”';
     const introductions = ['I spotted your name in the credits. ', 'This bit about your work caught my eye. ', 'Oh, and you got a mention here too. '];
-    const line = direct ? introductions[index] + quote :
+    const line = direct ? name + ', ' + introductions[index] + quote :
       'I found a source that mentions ' + name + '. It says, ' + quote;
     const page = urlKey(row.sources[0].url) ?? row.sources[0].url;
     return { id: claimId('finding', page + ' ' + row.passage),

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createGuidedDiscovery } from './guided.mjs';
-import { selectFindings, collectCandidates, followUpQuestion, rankCandidates } from './evidence-ranking.mjs';
+import { selectFindings, collectCandidates, rankCandidates } from './evidence-ranking.mjs';
 import { fictionalSource, createSearchSession } from './workflow.mjs';
 
 const name = 'Mira Vale';
@@ -139,7 +139,6 @@ test('separate namesakes on one programme need a second clue and cannot donate e
   ];
   const groups = collectCandidates({ findings: entries }, name, 'live');
   const before = rankCandidates(groups, name, [event]);
-  assert.ok(followUpQuestion(before, name, event, 'event'));
   assert.equal(selectFindings(before, name)[0].attribution, 'provisional');
   const after = selectFindings(rankCandidates(groups, name, [event, 'Paper Atlas']), name);
   assert.deepEqual(after.map(r => r.claim), [entries[1].claim]);
