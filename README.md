@@ -41,6 +41,13 @@ flowchart LR
     E -- "yes · meter rises" --> F
     E -. "not me · dropped" .-> F
     G -- "change · replay" --> D
+    classDef risk fill:#b3261e,stroke:#7a1f17,color:#fff
+    classDef score fill:#f2a93b,stroke:#9a5b10,color:#17202a
+    classDef safe fill:#2e7d5b,stroke:#1d5a40,color:#fff
+    classDef wip fill:#5b6470,stroke:#c9ced6,stroke-dasharray:5 4,color:#fff
+    class B,E safe
+    class D risk
+    class F,G score
 ```
 
 <table>
@@ -74,6 +81,12 @@ flowchart LR
     F -- "valid and confidence ≥ 0.5" --> B
     F -. "otherwise rejected" .-> X(["Not counted"])
     P --> S
+    classDef risk fill:#b3261e,stroke:#7a1f17,color:#fff
+    classDef score fill:#f2a93b,stroke:#9a5b10,color:#17202a
+    classDef safe fill:#2e7d5b,stroke:#1d5a40,color:#fff
+    classDef wip fill:#5b6470,stroke:#c9ced6,stroke-dasharray:5 4,color:#fff
+    class P risk
+    class S,BAND score
 ```
 
 [`logic/rank.js`](footprint/logic/rank.js) calculates each finding's vulnerability as **category severity × confidence × 10, plus combination bonuses**, rounded and capped at 100. Invalid findings and those below the default confidence floor of 0.5 do not count.
@@ -103,9 +116,19 @@ flowchart LR
     P -- "your name only" --> S1
     S2 -- "findings with sources" --> RK
     SP -- "audio and ranked findings" --> G
+    classDef risk fill:#b3261e,stroke:#7a1f17,color:#fff
+    classDef score fill:#f2a93b,stroke:#9a5b10,color:#17202a
+    classDef safe fill:#2e7d5b,stroke:#1d5a40,color:#fff
+    classDef wip fill:#5b6470,stroke:#c9ced6,stroke-dasharray:5 4,color:#fff
+    class S1,S2 wip
+    class P safe
+    class G risk
+    class RK score
 ```
 
 Only the consenting player is searched, and only public pages. Every finding keeps its source, and nothing is stored on a server. The public-web steps are built on their own branch and not yet wired into the game, so the demo starts at Rank with a fictional sample profile.
+
+<sub>Colours: red marks risk, gold marks scoring, green marks a privacy safeguard, and dashed grey marks steps not yet wired into the game.</sub>
 
 ## Two maps
 
