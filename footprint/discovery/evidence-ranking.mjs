@@ -11,6 +11,8 @@ import { mergeRoleCandidates } from './role-candidates.mjs';
 import { publisher } from './retrieval.mjs';
 import { publicMemberUrl, scopedReviewCredit } from './review-passage.mjs';
 import { publishedWorkCredit, unsuitableWorkSource } from './work-credit.mjs';
+import { playerMemoryFinding } from './player-memory.mjs';
+import { athleteBioCredit, athleticsCredit } from './athletics-credit.mjs';
 
 // A clue elsewhere in a passage can describe someone else.
 const strengths = { 'same-clause': 3, 'nearby-terms': 2 };
@@ -38,14 +40,21 @@ export function collectCandidates(arm, name, mode, nameVariants) {
         !variants.some(known => known.toLowerCase() === form.toLowerCase())) variants.push(form);
   }
   const enhanced = Boolean(nameVariants);
-  function add(source, category, variant) {
+  function add(source, category, variant, originalClaim) {
     if (typeof source?.passage !== 'string' || typeof source.url !== 'string') return;
     const page = sourceKey(source.url, mode);
     if (!page || (mode === 'live' && unsuitableWorkSource(source))) return;
     if (source.matchedName !== undefined && (typeof source.matchedName !== 'string' ||
         normaliseClaim(source.matchedName) !== normaliseClaim(variant))) return;
-    const published = mode === 'live' && publishedWorkCredit(source, variant);
-    const credit = published || scopedReviewCredit(source.passage, { name: variant, profileUrl: '' });
+    const memory = mode === 'live' && category === 'anecdote' && source.selfDisclosure === true &&
+      playerMemoryFinding(source.passage, { name: variant }, source.url);
+    if (source.selfDisclosure && (!memory || memory.claim !== originalClaim)) return;
+    const athlete = mode === 'live' && category === 'community' &&
+      (athleticsCredit(source.passage, variant, source.url) || athleteBioCredit(source.passage, variant, source.url));
+    if (athlete && athlete.claim !== originalClaim) return;
+    const extracted = memory || athlete;
+    const published = mode === 'live' && !extracted && publishedWorkCredit(source, variant);
+    const credit = extracted ? { passage: extracted.claim } : published || scopedReviewCredit(source.passage, { name: variant, profileUrl: '' });
     if (!credit || personalInformation.test(credit.passage)) return;
     category ??= published?.category;
     const verified = Boolean(category);
@@ -61,7 +70,7 @@ export function collectCandidates(arm, name, mode, nameVariants) {
       ? source.profileLinks : []);
     const profiles = [...new Set(links.map(publicMemberUrl).filter(Boolean))];
     if (profiles.length > 1) return;
-    const profile = profiles[0] ?? null;
+    const profile = athlete ? publicMemberUrl(source.url) : profiles[0] ?? null;
     // Different sections of a programme may credit different namesakes.
     const location = mode === 'fictional' ? page : page + new URL(source.url).hash;
     const group = profile ?? (byline ? JSON.stringify([location, byline.toLowerCase()]) : location);
@@ -75,14 +84,14 @@ export function collectCandidates(arm, name, mode, nameVariants) {
     if (verified) row.category = category;
     if (!row.sources.some(existing => sourceKey(existing.url, mode) === page)) {
       const publisher = mode === 'fictional' ? fictionalSource(page.slice('fixture:'.length)).title : new URL(page).hostname;
-      row.sources.push({ url: source.url, source: publisher, passage, ...(byline && { matchedName: byline }) });
+      row.sources.push(extracted ? extracted.sources[0] : { url: source.url, source: publisher, passage, ...(byline && { matchedName: byline }) });
     }
   }
   for (const finding of arm.findings ?? []) {
     if (!isPublicFindingCategory(finding?.category) || !Array.isArray(finding.sources) ||
       !variants.some(form => containsFullName(finding.claim, form)) ||
       !finding.sources.every(source => variants.some(form => containsFullName(source?.passage, form)))) continue;
-    for (const source of finding.sources) for (const form of variants) add(source, finding.category, form);
+    for (const source of finding.sources) for (const form of variants) add(source, finding.category, form, finding.claim);
   }
   for (const source of arm.matchesForReview ?? []) for (const form of variants) add(source, null, form);
   return [...groups.values()].map(({ profile, rows }) => ({ profile, rows: [...rows.values()] }));

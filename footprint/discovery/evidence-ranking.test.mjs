@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { collectCandidates, rankCandidates, selectFindings, shouldClarifyResult } from './evidence-ranking.mjs';
 import { publicMemberUrl, scopedReviewCredit } from './review-passage.mjs';
+import { athleticsCredit } from './athletics-credit.mjs';
 
 const name = 'Mira Vale';
 const identity = { name, profileUrl: '' };
@@ -151,4 +152,18 @@ test('without a useful answer a corroborated member ranks ahead of copies and su
   }
   const answered = rankCandidates(groups, name, ['played drums']);
   assert.equal(answered[0].profile, 'https://github.com/mira-beta');
+});
+test('a named athletics record joins an explicit link to the same athlete and keeps the original discipline table', () => {
+  const name = 'Mira Vale', url = 'https://worldathletics.org/athletes/example/mira-vale-12345678';
+  const passage = 'Mira VALE\n\n400m 200m 100m';
+  const finding = athleticsCredit(passage + '\nSome unrelated biographical detail', name, url);
+  const mentions = [
+    { url: 'https://club.example/programme', passage: 'Mira Vale presented the club programme.', profileLinks: [url] },
+    { url: 'https://namesake.example/programme', passage: 'Mira Vale presented another athletics programme.' },
+  ];
+  const groups = collectCandidates({ findings: [finding], matchesForReview: mentions }, name, 'live');
+  assert.equal(groups.length, 2);
+  const athlete = groups.find(group => group.profile === url);
+  assert.equal(athlete.rows.length, 2);
+  assert.equal(athlete.rows.find(row => row.category === 'community').sources[0].passage, passage);
 });
