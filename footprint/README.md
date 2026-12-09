@@ -12,3 +12,7 @@ Prototype: uses a fictional sample profile (`persona.js`). No real search yet.
 The default view is the original Campus Heart block. Open http://localhost:8765/?map=floorplan for the floor-plan campus covering Campus Court and Campus Heart.
 
 Controls: WASD or arrow keys to walk, drag to look around, Space to reply. Press E at a red lift to change floor.
+
+## Test
+
+From this directory, `npm test` runs the ranking checks with Node's built-in test runner. No install step.
