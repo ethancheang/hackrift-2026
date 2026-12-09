@@ -1,0 +1,140 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { collectPublicWork, markIssued, updateReview } from './roster-review.mjs';
+import { originalCreditsEmployer } from './role-candidates.mjs';
+
+const person = { name: 'Mira Vale' };
+const first = 'https://festival.example/projects/one';
+const second = 'https://studio.example/projects/two';
+const credit = (url, title) => {
+  const claim = person.name + ' presented ' + title + ' at Harbour Arts.';
+  return { reviewedOriginal: true, category: 'project', claim, sources: [{ url, passage: claim }] };
+};
+
+test('roster searches fetch public work with the exact supplied name and report a failed reference', async () => {
+  const queries = [];
+  const evidence = await collectPublicWork({ ...person, hint: 'Harbour Arts', profileUrl: first }, {
+    async search(query) { queries.push(query); return []; },
+    async read(url) { assert.equal(url, first); throw new Error('unavailable'); },
+    async ask() { assert.fail('An empty search has no credits to check'); },
+  });
+  assert.equal(queries.length, 4);
+  assert.ok(queries.every(q => q.startsWith('"Mira Vale" ')));
+  assert.ok(queries.some(q => q.includes('Harbour Arts')));
+  assert.equal(evidence.status, 'incomplete');
+  assert.equal(evidence.seedStatus, 'original unavailable');
+  assert.equal(evidence.pageReads, 1);
+});
+
+test('the local review resumes an issued question after new evidence and reports both sides of the answer', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'roster-review-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const checkpoint = join(folder, 'subject-1.json');
+  const supplement = join(folder, 'supplement-1.json');
+  const evidence = { status: 'complete', requests: 4, pageReads: 1, findings: [credit(first, 'Lantern Loop')], matchesForReview: [] };
+  await writeFile(checkpoint, JSON.stringify({ person, evidence, decisions: [] }));
+  const additions = { findings: [credit(second, 'Paper Atlas')], requests: 1, pageReads: 1 };
+  await writeFile(supplement, JSON.stringify(additions));
+  let calls = 0;
+  const model = async () => { calls++; return { option: 0 }; };
+  const run = (selected, number, answer) => updateReview(folder, [person], selected, number, answer, model);
+  const { pending, report } = await run();
+  assert.equal(pending.length, 1);
+  assert.match(pending[0], /Q1\. Mira Vale, .+\?/u);
+  const issued = await markIssued(folder, 0, 1);
+  const initial = await readFile(report, 'utf8');
+  assert.match(initial, /Awaiting your answer/u);
+  assert.match(initial, /Provisional example/u);
+  assert.match(initial, /5 web searches and 2 original page requests/u);
+  assert.equal(calls, 1);
+  additions.findings[0].sources.push({ url: 'https://arts.example/credits', passage: additions.findings[0].claim });
+  await writeFile(supplement, JSON.stringify(additions));
+  assert.deepEqual((await run()).pending, pending);
+  assert.equal(calls, 1);
+  await assert.rejects(run(0, 1, 'not sure'), /yes or no/u);
+  assert.deepEqual((await run(0, 1, 'NO')).pending, []);
+  const final = await readFile(report, 'utf8');
+  assert.ok(final.includes(issued + ' **no**'));
+  assert.ok(final.includes(first));
+  assert.ok(final.includes(second));
+  assert.match(final, /Filtered-out findings/u);
+  assert.match(final, /reviewer denied/u);
+  await assert.rejects(run(0, 1, 'yes'), /already been answered/u);
+});
+
+test('a supplied employer requires a named original before asking or presenting a profile', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'roster-employer-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const evidence = { status: 'complete', requests: 4, pageReads: 2,
+    findings: [credit(first, 'Lantern Loop'), credit(second, 'Paper Atlas')], matchesForReview: [] };
+  await writeFile(join(folder, 'subject-1.json'), JSON.stringify({ person, evidence, decisions: [] }));
+  const known = { ...person, confirmedOrganisation: 'Harbour Arts' };
+  const run = () => updateReview(folder, [known], undefined, undefined, undefined, () => assert.fail('No namesake question expected'));
+  let { pending, report } = await run();
+  assert.deepEqual(pending, []);
+  let [leading, filtered] = (await readFile(report, 'utf8')).split('**Filtered-out findings**');
+  assert.match(leading, /target profile is unverified/u);
+  assert.match(leading, /\*\*Findings for the leading profile\*\*\s+- None\./u);
+  assert.ok(filtered.includes(first) && filtered.includes(second));
+  assert.match(filtered, /originals do not link/u);
+  const role = 'Mira Vale works for Harbour Arts.';
+  const roleUrl = 'https://employer.example/our-team';
+  await writeFile(join(folder, 'supplement-1.json'), JSON.stringify({ findings: [{ reviewedOriginal: true, category: 'employer',
+    claim: role, sources: [{ url: roleUrl, passage: role }] }] }));
+  ({ pending, report } = await run());
+  assert.deepEqual(pending, []);
+  [leading, filtered] = (await readFile(report, 'utf8')).split('**Filtered-out findings**');
+  assert.ok(leading.includes(roleUrl));
+  assert.ok(filtered.includes(first) && filtered.includes(second));
+  for (const passage of ['Mira Vale spoke at Harbour Arts.', 'Dara Vale works for Harbour Arts and interviewed Mira Vale.',
+    'Mira Vale works for Harbour Arts Productions.', 'Mira Vale may work for Harbour Arts.']) {
+    assert.equal(originalCreditsEmployer({ url: first, passage }, person.name, known.confirmedOrganisation), false);
+  }
+});
+
+test('the About section binds a first-person role exclusively to the approved named member', () => {
+  const url = 'https://www.linkedin.com/in/mira-test';
+  const profile = '# Mira Vale\n\nProgramme Manager\n\n## About\nI build public installations. ';
+  const statement = 'As a Programme Manager at Harbour Arts Singapore, I organise exhibitions.';
+  const credited = (tail, approved = url) => originalCreditsEmployer({ url, passage: profile + tail }, person.name, 'Harbour Arts', approved);
+  assert.equal(credited(statement), true);
+  assert.equal(credited(statement, 'https://www.linkedin.com/in/other-test'), false);
+  for (const other of ['If I joined, I would be a Programme Manager at Harbour Arts Singapore.',
+    'My colleague said, “' + statement + '”', 'I visited a conference at Harbour Arts Singapore.',
+    'As a Programme Manager at Harbour Arts Singapore, my colleague organises exhibitions.']) {
+    assert.equal(credited(other), false);
+  }
+});
+
+test('a project byline identifies its author while a venue mention stays in the audit', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'roster-project-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const artist = credit(first, 'Lantern Loop');
+  artist.sources[0].passage = '# Lantern Loop\n\nProject by Mira Vale\n\nProject year 2025';
+  const evidence = { status: 'complete', requests: 4, pageReads: 2, findings: [artist, credit(second, 'Paper Atlas')], matchesForReview: [] };
+  await writeFile(join(folder, 'subject-1.json'), JSON.stringify({ person, evidence, decisions: [] }));
+  const { report, pending } = await updateReview(folder, [{ ...person, confirmedProject: 'Lantern Loop' }]);
+  const [leading, filtered] = (await readFile(report, 'utf8')).split('**Filtered-out findings**');
+  assert.deepEqual(pending, []);
+  assert.ok(leading.includes(first) && filtered.includes(second));
+  assert.match(leading, /as the project/u);
+});
+
+test('an approved alternate spelling preserves other exact-spelling sources with their exclusion reason', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'roster-spellings-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const known = { ...person, searchName: 'Vale Mira', confirmedOrganisation: 'Harbour Arts' };
+  const role = 'Vale Mira is a founding software engineer at Harbour Arts.';
+  const evidence = { status: 'complete', requests: 4, pageReads: 1, matchesForReview: [],
+    findings: [{ reviewedOriginal: true, category: 'employer', claim: role, sources: [{ url: first, passage: role }] }] };
+  await writeFile(join(folder, 'subject-1.json'), JSON.stringify({ person: known, evidence, decisions: [] }));
+  await writeFile(join(folder, 'supplement-1.json'), JSON.stringify({ excludedFindings: [credit(second, 'Solar Canopy')] }));
+  const { report, pending } = await updateReview(folder, [known]);
+  const [leading, filtered] = (await readFile(report, 'utf8')).split('**Filtered-out findings**');
+  assert.deepEqual(pending, []);
+  assert.ok(leading.includes(first) && filtered.includes(second));
+  assert.match(filtered, /earlier search for “Mira Vale”/u);
+});

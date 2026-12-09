@@ -1,7 +1,16 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { createGuidedDiscovery } from './guided.mjs';
+import { fetchExaPage } from './exa.mjs';
+import { askGemma } from './adaption.mjs';
+import { publicSourceUrl } from './public-source.mjs';
+import { scopedReviewCredits } from './review-passage.mjs';
+import { binaryAnswer, nextIdentityQuestion, reviewPublicEvidence, supportsProposition } from './binary-review.mjs';
+import { rosterCandidateGroups } from './roster-evidence.mjs';
+import { rankIdentityCandidates } from './evidence-ranking.mjs';
+import { originalCreditsEmployer } from './role-candidates.mjs';
+import { visibleText } from './full-name.mjs';
 import { loadDiscoverySettings } from './settings.mjs';
 
 const validName = value => typeof value === 'string' && value.length <= 120 &&
@@ -28,12 +37,31 @@ export async function collectPublicWork(person, providers = {}) {
   const result = await discovery.start();
   const { status, reason, note, requests, pageReads, matchesForReview } = result;
   const findings = result.findings.filter(item => !['anecdote', 'interest', 'public_contact'].includes(item.category));
-  return { status, reason, note, requests, pageReads, findings, matchesForReview };
+  const evidence = { status, reason, note, requests, pageReads, findings, matchesForReview };
+  if (person.profileUrl) {
+    if (!publicSourceUrl(person.profileUrl)) throw new Error('Supply a public HTTPS roster reference.');
+    evidence.pageReads++;
+    try {
+      const original = await (providers.read ?? fetchExaPage)(person.profileUrl);
+      const credits = scopedReviewCredits(original, { name, profileUrl: person.profileUrl });
+      matchesForReview.push(...credits.map(credit => ({ url: person.profileUrl, ...credit })));
+      evidence.seedStatus = credits.length ? 'retrieved with exact-name passages' : 'retrieved without an eligible exact-name passage';
+    } catch {
+      evidence.status = 'incomplete';
+      evidence.seedStatus = 'original unavailable';
+    }
+  }
+  return evidence;
+}
+
+async function readOptional(path) {
+  try { return await readFile(path, 'utf8'); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; return null; }
 }
 
 async function readSaved(path) {
-  try { return JSON.parse(await readFile(path, 'utf8')); }
-  catch (error) { if (error.code !== 'ENOENT') throw error; return null; }
+  const raw = await readOptional(path);
+  return raw === null ? null : JSON.parse(raw);
 }
 
 async function save(path, content) {
@@ -43,34 +71,216 @@ async function save(path, content) {
 }
 
 const checkpoint = (folder, index) => join(folder, 'subject-' + (index + 1) + '.json');
+const searchIdentity = ({ confirmedOrganisation, confirmedProject, ...rest }) => JSON.stringify(rest);
+
+export async function markIssued(folder, index, number) {
+  const path = checkpoint(folder, index);
+  const saved = await readSaved(path);
+  if (!saved?.pending || number !== saved.decisions.length + 1) throw new Error('No matching question is awaiting an answer.');
+  saved.issued = true;
+  await save(path, JSON.stringify(saved, null, 2) + '\n');
+  return saved.pending.question;
+}
 
 async function collect(folder, roster, subset) {
-  await loadDiscoverySettings();
-  for (const index of subset) {
+  async function collectOne(index) {
     const path = checkpoint(folder, index);
     const person = roster[index];
     const saved = await readSaved(path);
     if (saved) {
-      if (JSON.stringify(saved.person) !== JSON.stringify(person)) throw new Error('The roster changed. Start it in a new review folder.');
-      continue;
+      if (searchIdentity(saved.person) !== searchIdentity(person)) throw new Error('The search inputs changed. Start a new review folder.');
+      return;
     }
     const evidence = await collectPublicWork(person);
     await save(path, JSON.stringify({ person, evidence, decisions: [] }, null, 2) + '\n');
-    console.log('Subject %d: %s; %d searches, %d original pages attempted.', index + 1, evidence.status, evidence.requests, evidence.pageReads);
+    console.log('Subject %d finished with %s coverage (%d searches and %d original page requests).', index + 1, evidence.status, evidence.requests, evidence.pageReads);
   }
+  const queue = [...subset];
+  async function worker() {
+    while (queue.length) await collectOne(queue.shift());
+  }
+  await Promise.all([worker(), worker()]);
+}
+
+const printable = value => String(value).replace(/\s+/gu, ' ').trim()
+  .replace(/[\\`*_\[\]<>~|]/gu, char => '\\' + char);
+
+function findingLines(rows) {
+  if (!rows.length) return ['- None.'];
+  return rows.map(row => {
+    const links = row.sources.filter(source => publicSourceUrl(source.url))
+      .map(source => '[' + printable(source.source) + '](<' + source.url.replace(/[<>]/gu, encodeURIComponent) + '>)');
+    return '- ' + printable(row.line) + ' ' + links.join(', ') +
+      (row.reason ? ' (' + printable(row.reason) + ')' : '');
+  });
+}
+
+function creditedEmployer(group, name, employer, approvedProfile) {
+  return group.rows.some(row => row.sources.some(source => originalCreditsEmployer(source, name, employer, row.verified ? approvedProfile : undefined)));
+}
+
+function creditedProject(group, name, project) {
+  const fold = text => text.normalize('NFKC').trim().toLowerCase();
+  return group.rows.some(row => row.sources.some(source => {
+    const lines = visibleText(source.passage).split(/\r?\n/u).map(fold).filter(Boolean);
+    return lines.some((line, i) => line === '# ' + fold(project) && lines[i + 1] === 'project by ' + fold(name));
+  }));
+}
+
+function unlinkedFindings(groups, name, displayName, reason) {
+  const review = reviewPublicEvidence({}, name, [], { displayName, groups });
+  return [...review.findings, ...review.filteredOut].map(item => ({ ...item, reason }));
+}
+
+function reviewContext(evidence, supplement, person, name) {
+  let groups = rosterCandidateGroups(evidence, name);
+  const unlinked = [];
+  const employer = person.confirmedOrganisation;
+  const target = employer || person.confirmedProject;
+  const targetType = employer ? 'employer' : 'project';
+  if (target) {
+    const ranked = rankIdentityCandidates(evidence, name, 'live', groups);
+    groups = ranked.filter(group => employer ? creditedEmployer(group, name, target, person.profileUrl) : creditedProject(group, name, target));
+    unlinked.push(...unlinkedFindings(ranked.filter(g => !groups.includes(g)), name, person.name,
+      'The originals do not link this candidate to the specified ' + targetType + ', ' + target + '.'));
+    if (employer && name !== person.name && supplement.excludedFindings?.length) {
+      const earlier = rosterCandidateGroups({ findings: supplement.excludedFindings }, person.name);
+      if (earlier.some(group => creditedEmployer(group, person.name, employer))) {
+        throw new Error('An earlier spelling has a sourced employer match. Review its evidence before excluding it.');
+      }
+      unlinked.push(...unlinkedFindings(earlier, person.name, person.name,
+        'The earlier search for “' + person.name + '” found this original, which does not link that spelling to ' + employer + '.'));
+    }
+  }
+  return { groups, target, targetType, unlinked };
+}
+
+async function resumeInterview(path, saved, evidence, name, options, reply, ask) {
+  const { groups } = options;
+  const { decisions } = saved;
+  const revision = createHash('sha256').update(JSON.stringify(groups)).digest('hex');
+  let changed = saved.questionRevision !== revision;
+  if (changed) {
+    const grounded = prompt => supportsProposition(groups, prompt.proposition, name);
+    if (decisions.some(prompt => !grounded(prompt)) || (saved.issued || reply) && saved.pending && !grounded(saved.pending)) {
+      throw new Error('A previously issued question has lost its supporting source. Start a fresh review in a new folder.');
+    }
+    if (!saved.issued && !reply) delete saved.pending;
+    saved.questionRevision = revision;
+  }
+  if (reply) {
+    if (!saved.pending || reply.number !== decisions.length + 1) throw new Error('The question has already been answered or does not exist.');
+    decisions.push({ ...saved.pending, answer: binaryAnswer(reply.response) });
+    delete saved.pending;
+    delete saved.issued;
+  }
+  if (!Object.hasOwn(saved, 'pending')) {
+    saved.pending = await nextIdentityQuestion(evidence, name, decisions, { ...options, ask });
+    changed = true;
+  }
+  if (changed) await save(path, JSON.stringify(saved, null, 2) + '\n');
+}
+
+export async function updateReview(folder, roster, selected, number, response, ask = askGemma) {
+  if (selected !== undefined && (!roster[selected] || ![1, 2].includes(number) || !binaryAnswer(response))) {
+    throw new Error('Supply one person number, the current question number, and yes or no.');
+  }
+  const output = ['# Public work findings', '',
+    'Reviewer answers distinguish candidate profiles. Each NPC line links to an original page with a named public credit. Directory listings, search snippets, and unrelated mentions are excluded. Coverage depends on which pages Exa returned and could retrieve.', ''];
+  const pending = [];
+  let lastGroup;
+  for (const [i, person] of roster.entries()) {
+    const group = person.group || 'People';
+    if (group !== lastGroup) output.push('## ' + printable(group), '');
+    lastGroup = group;
+    output.push('### ' + (i + 1) + '. ' + printable(person.name), '');
+    const path = checkpoint(folder, i);
+    const saved = await readSaved(path);
+    if (!saved) {
+      if (i === selected) throw new Error('Collect the sources before answering.');
+      output.push('Search pending.', '');
+      continue;
+    }
+    if (searchIdentity(saved.person) !== searchIdentity(person)) throw new Error('The search inputs changed. Start a new review folder.');
+    const supplement = await readSaved(join(folder, 'supplement-' + (i + 1) + '.json')) || {};
+    const original = saved.evidence;
+    const evidence = { ...original, findings: [...original.findings, ...(supplement.findings || [])],
+      matchesForReview: [...original.matchesForReview, ...(supplement.matchesForReview || [])],
+      requests: original.requests + (supplement.requests || 0), pageReads: original.pageReads + (supplement.pageReads || 0) };
+    const { decisions } = saved;
+    const name = person.searchName || person.name;
+    const { groups, target, targetType, unlinked } = reviewContext(evidence, supplement, person, name);
+    const options = { displayName: person.name, groups };
+    await resumeInterview(path, saved, evidence, name, options, i === selected ? { number, response } : null, ask);
+    if (name !== person.name) output.push('The exact name searched was **' + printable(name) + '**.', '');
+    if (target) output.push('The reviewer supplied **' + printable(target) + '** as the ' + targetType + '. ' +
+      (groups.length ? 'A named original supports this affiliation.' : 'The target profile is unverified. No retrieved original connects the exact searched name to that ' + targetType + '.'), '');
+    const counts = evidence.requests + ' web searches and ' + evidence.pageReads + ' original page requests.';
+    output.push('Search coverage was ' + evidence.status + '. ' + counts +
+      (evidence.note ? ' ' + printable(evidence.note) : ''), '');
+    if (person.profileUrl) output.push('Supplied [roster reference](<' + person.profileUrl + '>), ' +
+      printable(evidence.seedStatus || 'provided as context only') + '.', '');
+    output.push('**Questions and reviewer answers**', '');
+    for (const [index, d] of decisions.entries()) output.push('- Q' + (index + 1) + '. ' + printable(d.question) + ' **' + d.answer + '**');
+    const review = reviewPublicEvidence(evidence, name, decisions, options);
+    if (saved.pending) {
+      const item = 'Q' + (decisions.length + 1) + '. ' + printable(saved.pending.question);
+      output.push('- ' + item + ' **Awaiting your answer.**', '', '**Provisional example from the current leading profile**', '',
+        ...findingLines(review.findings.slice(0, 1)), '',
+        'The complete list and filtering decisions will appear after the interview.', '');
+      pending.push((i + 1) + '. ' + item);
+      continue;
+    }
+    if (!decisions.length) {
+      const explanation = target && !groups.length ? 'No question was asked about the unlinked profiles.' :
+        review.filteredOut.length ? 'No eligible question distinguished the remaining profiles.' :
+        review.findings.length ? 'No question was needed from the available evidence.' :
+          'No question was asked because the originals did not establish an eligible public credit.';
+      output.push('- ' + explanation);
+    }
+    output.push('', '**Findings for the leading profile**', '', ...findingLines(review.findings),
+      '', '**Filtered-out findings**', '', ...findingLines([...review.filteredOut, ...unlinked]), '');
+  }
+  const notes = (await readOptional(join(folder, 'review-notes.md')))?.trim();
+  if (notes) output.push('## Review notes', '', notes, '');
+  const report = join(folder, 'findings-review.md');
+  await save(report, output.join('\n'));
+  return { report, pending };
 }
 
 async function main() {
-  const [action, file, selected] = process.argv.slice(2);
-  if (action !== 'collect' || !file) throw new Error('Use collect <local-roster.json> [person-number].');
+  const [action, file, selected, questionNumber, answer] = process.argv.slice(2);
+  if (!['collect', 'review', 'issue', 'answer'].includes(action) || !file) {
+    throw new Error('Use collect or review <local-roster.json>, issue <local-roster.json> <person-number> <question-number>, or answer <local-roster.json> <person-number> <question-number> yes|no.');
+  }
   const roster = JSON.parse(await readFile(file, 'utf8'));
   if (!Array.isArray(roster) || !roster.length || roster.some(p => !validName(p?.name) ||
-    (p.searchName !== undefined && !validName(p.searchName)) || (p.hint !== undefined && !validName(p.hint)))) {
+    (p.searchName !== undefined && !validName(p.searchName)) || (p.hint !== undefined && !validName(p.hint)) ||
+    (p.group !== undefined && !validName(p.group)) || (p.profileUrl !== undefined && !publicSourceUrl(p.profileUrl)) ||
+    (p.confirmedOrganisation !== undefined && !validName(p.confirmedOrganisation)) ||
+    (p.confirmedProject !== undefined && !validName(p.confirmedProject)) || (p.confirmedOrganisation && p.confirmedProject))) {
     throw new Error('Supply an array of names with optional searchName, group, and public work hint.');
   }
   const subset = selected === undefined ? [...roster.keys()] : [Number(selected) - 1];
   if (subset.some(i => !Number.isInteger(i) || !roster[i])) throw new Error('Unknown roster entry.');
-  await collect(dirname(resolve(file)), roster, subset);
+  await loadDiscoverySettings();
+  const folder = dirname(resolve(file));
+  if (action === 'answer' && (selected === undefined || !binaryAnswer(answer) || !['1', '2'].includes(questionNumber))) {
+    throw new Error('Supply one person number, the current question number, and yes or no.');
+  }
+  if (action === 'issue') {
+    if (selected === undefined || !['1', '2'].includes(questionNumber)) throw new Error('Supply one person number and the pending question number.');
+    console.log(await markIssued(folder, subset[0], Number(questionNumber)));
+    return;
+  }
+  if (action === 'collect') {
+    await collect(folder, roster, subset);
+    return;
+  }
+  const { report, pending } = await updateReview(folder, roster, action === 'answer' ? subset[0] : undefined,
+    Number(questionNumber), binaryAnswer(answer));
+  console.log(report);
+  pending.forEach(item => console.log(item));
 }
 
 if (import.meta.main) main().catch(error => { console.error(error.message); process.exitCode = 1; });

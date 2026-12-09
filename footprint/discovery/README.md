@@ -82,6 +82,8 @@ The offline fixture tests the conversation and evidence flow. Accuracy for real 
 
 Use an ignored folder such as `build/roster-review/` for the roster, source checkpoints, and Markdown report. Save `roster.json` there as an array of objects. Each entry takes a `name`, an optional `group`, a supplied organisation or public work `hint`, and an optional public `profileUrl`. Use `searchName` only for a supplied alternate full spelling. The report labels that spelling and keeps the display name in NPC dialogue.
 
+If the reviewer can confirm the intended employer, add `confirmedOrganisation` to the entry. For a known creative or academic project, use `confirmedProject` instead. These constraints work on existing checkpoints and require a named original crediting the person with the employer or project. Eligible credits from other candidates appear under filtered-out findings. A reviewed source supplement may include `excludedFindings` from an earlier search for the original full spelling when the reviewer approves an alternate spelling. Use the same claim, category, original passage, and source URL as for other reviewed findings. To preserve reviewer notes such as a spelling correction, save them alongside the checkpoints in `review-notes.md`.
+
 ```sh
 node footprint/discovery/roster-review.mjs collect build/roster-review/roster.json
 node footprint/discovery/roster-review.mjs review build/roster-review/roster.json
