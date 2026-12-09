@@ -19,15 +19,29 @@ import { loadDiscoverySettings } from './settings.mjs';
 const validName = value => typeof value === 'string' && value.length <= 120 &&
   /\p{L}/u.test(value) && !/[\x00-\x1f\x7f"]/u.test(value);
 
-function rosterPerson(entry) {
-  const name = discoveryName(entry);
-  if (entry.firstName !== undefined) return { ...entry, name };
-  const { givenName, familyName, nameOrder, ...details } = entry;
-  return { ...details, name };
+function rosterPerson({ nameOrder: retiredOrder, ...entry }, saved) {
+  // The old given/family format could save only a literal name in its checkpoint.
+  if (saved && retiredOrder === 'family-first' && entry.givenName !== undefined &&
+      entry.firstName === undefined && entry.lastName === undefined && entry.middleName === undefined && !saved.evidence.nameVariants) {
+    const { givenName, familyName, name, ...details } = entry;
+    const literal = discoveryName({ name: [familyName, givenName].filter(Boolean).join(' ') });
+    if (saved.person.name === literal && (name === undefined || discoveryName({ name }) === literal)) {
+      return { ...details, name: literal };
+    }
+  }
+  // Older manifests also recorded a redundant display name alongside the parts.
+  if (retiredOrder !== undefined && entry.name !== undefined &&
+      (entry.firstName !== undefined || entry.givenName !== undefined)) {
+    const { name, ...parts } = entry;
+    const spellings = parts.firstName === undefined ? { firstName: parts.givenName, lastName: parts.familyName } : parts;
+    if (discoveryNameVariants(spellings).includes(discoveryName({ name }))) entry = parts;
+  }
+  return { ...entry, name: discoveryName(entry) };
 }
 
 function rosterBylines(person) {
-  const primary = person.firstName === undefined && person.searchName ? { name: person.searchName } : person;
+  const { firstName, middleName, lastName } = person;
+  const primary = firstName === undefined ? { name: person.searchName || person.name } : { firstName, middleName, lastName };
   const variants = discoveryNameVariants(primary);
   const alias = person.searchName && !variants.some(form => form.toLowerCase() === person.searchName.toLowerCase())
     ? person.searchName : null;
@@ -110,13 +124,13 @@ async function save(path, content) {
 
 const checkpoint = (folder, index) => join(folder, 'subject-' + (index + 1) + '.json');
 function searchIdentity(person) {
-  const { confirmedOrganisation, confirmedProject, firstName, middleName, lastName, nameOrder, ...inputs } = rosterPerson(person);
+  const { confirmedOrganisation, confirmedProject, firstName, middleName, lastName, givenName, familyName, ...inputs } = rosterPerson(person);
   return inputs;
 }
 
 function compatibleCheckpoint(saved, person) {
   if (!isDeepStrictEqual(searchIdentity(saved.person), searchIdentity(person))) return false;
-  return !saved.evidence.nameVariants || isDeepStrictEqual(saved.evidence.nameVariants, rosterBylines(person).variants);
+  return !saved.evidence.nameVariants || isDeepStrictEqual(new Set(saved.evidence.nameVariants), new Set(rosterBylines(person).variants));
 }
 
 export async function markIssued(folder, index, number) {
@@ -131,8 +145,8 @@ export async function markIssued(folder, index, number) {
 async function collect(folder, roster, subset) {
   async function collectOne(index) {
     const path = checkpoint(folder, index);
-    const person = roster[index];
     const saved = await readSaved(path);
+    const person = rosterPerson(roster[index], saved);
     if (saved) {
       if (!compatibleCheckpoint(saved, person)) throw new Error('The search inputs changed. Start a new review folder.');
       return;
@@ -289,26 +303,28 @@ export async function updateReview(folder, roster, selected, number, response, a
   const pending = [];
   let lastGroup;
   for (const [i, entry] of roster.entries()) {
-    const person = rosterPerson(entry);
+    const path = checkpoint(folder, i);
+    const saved = await readSaved(path);
+    const requested = rosterPerson(entry, saved);
+    if (saved && !compatibleCheckpoint(saved, requested)) throw new Error('The search inputs changed. Start a new review folder.');
+    // Replay the name the reviewer actually saw when these questions were issued.
+    const person = saved?.person.name ? { ...requested, name: saved.person.name } : requested;
     const group = person.group || 'People';
     if (group !== lastGroup) output.push('## ' + printable(group), '');
     lastGroup = group;
     output.push('### ' + (i + 1) + '. ' + printable(person.name), '');
-    const path = checkpoint(folder, i);
-    const saved = await readSaved(path);
     if (!saved) {
       if (i === selected) throw new Error('Collect the sources before answering.');
       output.push('Search pending.', '');
       continue;
     }
-    if (!compatibleCheckpoint(saved, person)) throw new Error('The search inputs changed. Start a new review folder.');
     const supplement = await readSaved(join(folder, 'supplement-' + (i + 1) + '.json')) || {};
     const original = saved.evidence;
     const evidence = { ...original, findings: [...original.findings, ...(supplement.findings || [])],
       matchesForReview: [...original.matchesForReview, ...(supplement.matchesForReview || [])],
       requests: original.requests + (supplement.requests || 0), pageReads: original.pageReads + (supplement.pageReads || 0) };
     const { decisions } = saved;
-    const name = discoveryName(rosterBylines(person).primary);
+    const name = original.nameVariants?.[0] ?? discoveryName(rosterBylines(person).primary);
     const label = extractionLabels(evidence, supplement, person, name);
     const { groups, target, targetType, unlinked } = reviewContext(evidence, supplement, person, name);
     const options = { displayName: person.name, groups, nameVariants: evidence.nameVariants };
@@ -360,7 +376,7 @@ async function main() {
   }
   const entries = JSON.parse(await readFile(file, 'utf8'));
   if (!Array.isArray(entries) || !entries.length) throw new Error('Supply a non-empty roster.');
-  const roster = entries.map(rosterPerson);
+  const roster = entries.map(entry => rosterPerson(entry));
   if (roster.some(p => (p.searchName !== undefined && !validName(p.searchName)) || (p.hint !== undefined && !validName(p.hint)) ||
     (p.group !== undefined && !validName(p.group)) || (p.profileUrl !== undefined && !publicSourceUrl(p.profileUrl)) ||
     (p.confirmedOrganisation !== undefined && !validName(p.confirmedOrganisation)) ||
@@ -380,10 +396,10 @@ async function main() {
     return;
   }
   if (action === 'collect') {
-    await collect(folder, roster, subset);
+    await collect(folder, entries, subset);
     return;
   }
-  const { report, pending } = await updateReview(folder, roster, action === 'answer' ? subset[0] : undefined,
+  const { report, pending } = await updateReview(folder, entries, action === 'answer' ? subset[0] : undefined,
     Number(questionNumber), binaryAnswer(answer));
   console.log(report);
   pending.forEach(item => console.log(item));

@@ -29,21 +29,34 @@ test('roster searches fetch public work with the exact supplied name and report 
   assert.equal(evidence.pageReads, 1);
 });
 
-test('separate roster fields search the chosen name order and resume matching legacy checkpoints', async t => {
-  const entry = { group: 'Speakers', givenName: 'Kai Ming', familyName: 'Lee', nameOrder: 'family-first' };
+test('roster fields search both name directions and replay a historical family-first interview', async t => {
+  const entry = { group: 'Speakers', firstName: 'Kai Ming', lastName: 'Lee' };
   const queries = [];
   const evidence = await collectPublicWork(entry, { async search(query) { queries.push(query); return []; } });
   assert.equal(queries.length, 4);
-  assert.ok(queries.every(query => query.startsWith('"Lee Kai Ming" ')));
+  assert.deepEqual(new Set(queries.map(query => query.split('"')[1])), new Set(['Kai Ming Lee', 'Lee Kai Ming']));
 
   const folder = await mkdtemp(join(tmpdir(), 'roster-name-fields-'));
   t.after(() => rm(folder, { recursive: true, force: true }));
-  const existing = { person: { name: 'Lee Kai Ming', group: 'Speakers' }, evidence, decisions: [] };
+  const oldEntry = { ...entry, name: 'Lee Kai Ming', nameOrder: 'family-first' };
+  const existing = { person: oldEntry, evidence: { ...evidence, nameVariants: ['Lee Kai Ming', 'Kai Ming Lee'] }, decisions: [] };
   await writeFile(join(folder, 'subject-1.json'), JSON.stringify(existing));
   const { report, pending } = await updateReview(folder, [entry]);
   assert.deepEqual(pending, []);
   assert.match(await readFile(report, 'utf8'), /### 1\. Lee Kai Ming/u);
-  await assert.rejects(updateReview(folder, [{ ...entry, nameOrder: 'given-first' }]), /search inputs changed/u);
+  await updateReview(folder, [oldEntry]);
+  await assert.rejects(updateReview(folder, [{ ...entry, firstName: 'Kai Bin' }]), /search inputs changed/u);
+});
+
+test('a saved literal-only review can resume from its original given/family manifest', async t => {
+  const entry = { givenName: 'Kai Ming', familyName: 'Lee', nameOrder: 'family-first' };
+  const folder = await mkdtemp(join(tmpdir(), 'legacy-roster-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const evidence = { status: 'complete', requests: 1, pageReads: 0, findings: [], matchesForReview: [] };
+  await writeFile(join(folder, 'subject-1.json'), JSON.stringify({ person: { name: 'Lee Kai Ming' }, evidence, decisions: [] }));
+  const { report } = await updateReview(folder, [entry]);
+  assert.match(await readFile(report, 'utf8'), /### 1\. Lee Kai Ming/u);
+  await assert.rejects(updateReview(folder, [{ ...entry, givenName: 'Lin' }]), /search inputs changed/u);
 });
 
 test('an approved literal byline accompanies the complete permutations and shorter query leads', async t => {
