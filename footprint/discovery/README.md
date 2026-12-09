@@ -45,7 +45,7 @@ flowchart TD
     p5 -.->|"Player-confirmed live scoreInputs"| ranker
 ```
 
-The player supplies only their name as a search identifier. Stage 3 checks each candidate's stated base, country of origin, or competition region. It excludes claims linked to a candidate whose original places them overseas. An unknown country leaves the candidate eligible. Stage 4 selects up to three independent personal findings. With none available, it selects up to two facts the person stated on LinkedIn. The notebook can return fewer findings or an empty result. The kernel receives the scoring hand-off, and Jupyter can save the visible cell outputs locally.
+The player supplies only their name as a search identifier. Stage 3 checks each candidate's stated base, country of origin, or competition region. It excludes claims linked to a candidate whose original places them overseas. An unknown country leaves the candidate eligible. Stage 4 selects up to three independent findings. Personal details come first, followed by self-stated LinkedIn facts and other supported public credits. The notebook can return fewer findings or an empty result. The kernel receives the scoring hand-off, and Jupyter can save the visible cell outputs locally.
 
 ### Campus game
 
@@ -72,7 +72,7 @@ flowchart TD
     p7 -->|"Receipt, source links, and eligible exposure estimate"| player
 ```
 
-The game asks about identity only when public evidence can distinguish namesakes. Select **Keep walking** after a reveal. The browser uses local speech when remote audio is unavailable and keeps the captions visible. The receipt shows the evidence, any possible matches, and the search's coverage. [Live workflow](./workflow.mjs) · [Campus encounters](../game.js) · [Game session API](../campus-api.js)
+The game asks about identity only when public evidence can distinguish namesakes. Select **Keep walking** after a reveal. The walk queues three encounters after identity questions. If there are too few sourced reveals, separate search notes explain the coverage and receipt. The browser uses local speech when remote audio is unavailable and keeps the captions visible. The receipt shows the evidence, any possible matches, and the search's coverage. [Live workflow](./workflow.mjs) · [Campus encounters](../game.js) · [Game session API](../campus-api.js)
 
 ## Run a local review
 
@@ -107,7 +107,7 @@ Pass the name parts as strings. The campus form requires `firstName` and `lastNa
 | --- | --- |
 | `status` | `idle` or `searching` allows play to continue. At `question`, present the current prompt. `complete` and `incomplete` both allow review of the available findings. A completed search can return zero. `ended` closes the session. |
 | `prompt` | `{id, number, question, origin}`. Render the supplied wording only when the state is `question`. Origin is `model`, `fallback`, or `fictional`. Submit **yes** or **no**. A second question can distinguish profiles still competing after the first reply. A blank or unrecognised reply returns `false` and leaves the same prompt open. |
-| `findings[]` | Up to three distinct personal findings for the leading eligible candidate, or up to two self-stated LinkedIn fallback facts. Each has `id`, `category`, `claim`, `line`, `attribution`, and `sources[]`. Render the supplied `line` as NPC dialogue. Show the source byline, original passage, and citation in the evidence view. |
+| `findings[]` | Up to three distinct sourced findings for the leading eligible candidate, with personal details first and signed LinkedIn or other public credits filling unused slots. Each has `id`, `category`, `claim`, `line`, `attribution`, and `sources[]`. Render the supplied `line` as NPC dialogue. Show the source byline, original passage, and citation in the evidence view. |
 | `attribution` | `direct` means the original supports the claim, the full name appears, and the player recognised its distinguishing credit. `provisional` means the NPC attributes the claim to the source and the person could be a namesake. |
 | Receipt | Includes the run mode, coverage status, and accepted findings with citations, even if some were never spoken. The estimated score uses eligible profile-linked evidence. A possible match stays labelled in the receipt. |
 
@@ -128,7 +128,9 @@ Only confirmed **live** findings enter `scoreInputs`. Fictional, unreviewed, rej
 
 ## Following a clue and voicing a finding
 
-Live sessions default to `reviewFocus: 'personal'`. The shortlist favours sourced personal experiences, sports, and hobbies. Where the personal shortlist is empty, a named member's first-person LinkedIn profile or signed post can supply up to two distinct facts. A title, an endorsement, or a repeated identity answer cannot fill a slot. The audit records the choice in `revealPathway`. A selected fallback row carries `revealBasis: 'linkedin-fallback'`. An explicit `reviewFocus: 'all'` selects the broader review.
+Live sessions default to `reviewFocus: 'personal'`. The shortlist favours sourced personal experiences, sports, and hobbies. Signed LinkedIn statements and other supported public credits, such as employment or education, fill open slots. Endorsements and repeated identity answers are excluded. The audit records the choice in `revealPathway`. A selected fallback row carries a `revealBasis` of `linkedin-fallback` or `public-fallback`. An explicit `reviewFocus: 'all'` selects the broader review.
+
+A named World Athletics profile can supply its listed events and separate, published individual season bests. A unique pair of cross-platform profiles can also be linked provisionally when independent originals agree on the full byline, a distinctive current role, and the employer. The receipt keeps that attribution provisional.
 
 The country check runs on the originals after retrieval. A named profile location, an explicit statement of where the person lives or comes from, or the country on that person's World Cube Association competitor record can establish a country link. A competitor's region describes who they represent. A trip, an event venue, an employer's headquarters, or a country mentioned elsewhere on the page has no bearing on this decision.
 

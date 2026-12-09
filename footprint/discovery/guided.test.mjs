@@ -3,6 +3,8 @@ import test from 'node:test';
 import { createGuidedDiscovery } from './guided.mjs';
 import { discoverySearchNames } from './full-name.mjs';
 import { reviewPublicEvidence } from './binary-review.mjs';
+import { collectCandidates } from './evidence-ranking.mjs';
+import { createSearchSession } from './workflow.mjs';
 
 test('guided discovery keeps searching when the model returns no usable title for a personal anecdote', async () => {
   const queries = [];
@@ -687,4 +689,53 @@ test('a signed multi-sentence headline stays attached to the complete alternate 
   const result = await run.start();
   assert.ok(result.matchesForReview.some(source => source.url === url &&
     source.matchedName === 'Vale Mira Lee' && source.passage === headline));
+});
+
+test('individual season bests stay with their named athletics profile and supply three sourced NPC lines', async () => {
+  const name = 'Mira Vale';
+  const url = 'https://worldathletics.org/athletes/example/mira-vale-12345678';
+  const season = "Season’s bests (2025)";
+  const marks = [
+    '| 4x100 Metres Relay | 39.13 | |',
+    '| 800 Metres | 1:45.34 | |',
+    '| 100 Metres | 10.80w | |',
+    '| 400 Metres | 48.72 | |',
+    '| 400 Metres | 49.24 | |',
+    '| 200 Metres | 22.17 | |',
+    '| 100 Metres | 10.88 | |',
+  ];
+  const original = [
+    '# ' + name, '', '400m 200m 100m', '', '## ' + season,
+    '| discipline | performance | top list |', '| --- | --- | --- |', ...marks,
+    '', 'Biography details are separate from the performance table.',
+  ].join('\n');
+  const ask = async (_instruction, data) => {
+    if (data.task === 'write-reveals') throw Error('Dialogue provider unavailable in this test');
+    if (data.pages) return { selections: [] };
+    return { supportedIds: [] };
+  };
+  const options = { ask, search: async query => query === '"Mira Vale"' ? [{ url, title: name }] : [], read: async () => original };
+  const discovery = createGuidedDiscovery({ firstName: 'Mira', lastName: 'Vale' }, {
+    ...options, identityMode: 'name-only', selfSearch: true, reviewFocus: 'personal', requiredCountry: 'SG',
+  });
+  const found = await discovery.start();
+  const candidates = collectCandidates(found, name, 'live', [name]);
+  assert.equal(candidates.length, 1);
+  assert.equal(candidates[0].profile, url);
+  assert.equal(candidates[0].rows.length, 3);
+
+  const session = createSearchSession({
+    firstName: 'Mira', lastName: 'Vale', consent: true, ask,
+    createDiscovery: (input, settings) => createGuidedDiscovery(input, { ...settings, ...options }),
+  });
+  session.start();
+  const state = await session.waitForInput();
+  assert.equal(state.status, 'complete');
+  assert.equal(state.findings.length, 3);
+  assert.ok(state.findings.every(finding => finding.line && finding.attribution === 'provisional'));
+  assert.match(state.findings[0].line, /400m, 200m, and 100m under the same name on World Athletics leh/u);
+  assert.match(state.findings[1].line, /48\.72 seconds for the 400m under the same name on World Athletics, 2025 season best leh/u);
+  assert.match(state.findings[2].line, /22\.17 seconds for the 200m under the same name on World Athletics, 2025 season best leh/u);
+  assert.deepEqual(state.findings.slice(1).map(finding => finding.sources[0].passage),
+    [marks[3], marks[5]].map(mark => ['# ' + name, '## ' + season, mark].join('\n')));
 });

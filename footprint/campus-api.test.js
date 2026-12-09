@@ -59,6 +59,7 @@ test('the campus API plays a fictional question and creates a source receipt wit
   }
   assert.equal(state.status, 'complete');
   assert.ok(state.findings.some(row => row.line.includes('Mira')));
+  assert.deepEqual(state.notes, []);
   const receipt = await request('end', { sessionId, body: {} });
   assert.equal(receipt.status, 200);
   assert.equal(receipt.data.mode, 'fictional');
@@ -156,4 +157,26 @@ test('speech requires a current campus line and an approved voice before calling
   await request('answer', { sessionId, body: { promptId: prompt.id, answer: 'yes' } });
   assert.equal((await request('api/tts', { sessionId, body })).status, 400);
   await request('end', { sessionId, body: {} });
+});
+
+test('sparse evidence still gives three campus encounters without counting notes as findings', async t => {
+  const request = await startServer(t, {
+    voices: ['approved-voice'],
+    synthesise: async () => Buffer.from('fixture audio'),
+  });
+  const { data: { sessionId } } = await request('start', { body: { mode: 'fictional' } });
+  const { prompt, notes } = await nextState(request, sessionId);
+  assert.deepEqual(notes, []);
+  await request('answer', { sessionId, body: { promptId: prompt.id, answer: 'no' } });
+  const state = await nextState(request, sessionId);
+  assert.equal(state.status, 'complete');
+  assert.equal(state.findings.filter(row => row.line).length, 1);
+  assert.equal(state.notes.length, 2);
+  assert.equal(new Set(state.notes.map(note => note.id)).size, 2);
+  const speech = await request('api/tts', { sessionId, body: { text: state.notes[0].line, voice: 'approved-voice' } });
+  assert.equal(speech.status, 200);
+  const { data: receipt } = await request('end', { sessionId, body: {} });
+  assert.equal(receipt.findings.length, 1);
+  assert.equal(receipt.notes, undefined);
+  assert.equal(receipt.score, null);
 });

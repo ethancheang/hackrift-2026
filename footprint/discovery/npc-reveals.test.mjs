@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { athleticsCredit } from './athletics-credit.mjs';
 import { generateNpcReveals, NPC_DIALOGUE_MODEL } from './npc-reveals.mjs';
 
 const name = { firstName: 'Mei Lin', displayName: 'Mei Lin Vale', nameVariants: ['Vale Mei Lin'] };
@@ -177,4 +178,62 @@ test('source fallback keeps a past activity in the past and addresses the player
   });
   assert.equal(finding.dialogueStatus, 'source-fallback');
   assert.equal(finding.line, 'Mei Lin, you played badminton in your spare time leh.');
+});
+
+test('an athletics listing yields conversational lines and preserves every exact distance', async () => {
+  const url = 'https://worldathletics.org/athletes/example/mei-lin-vale-12345678';
+  const source = athleticsCredit('Vale Mei Lin\n\n400m 200m 100m hurdles', 'Vale Mei Lin', url);
+  const generated = "Eh Mei Lin, you've got the 400m, 200m, and 100m hurdles on your athletics profile ah?";
+  const provisional = 'Eh Mei Lin, saw 400m, 200m, and 100m hurdles under the same name on World Athletics leh.';
+  const rows = [{ ...source, attribution: 'direct' }, { ...source, id: 'unconfirmed', attribution: 'provisional' }];
+
+  const tasks = [];
+  const result = await generateNpcReveals(rows, { ...name, ask: async (_, data) => {
+    tasks.push(data.task);
+    assert.deepEqual(data.entries.map(entry => entry.athleticsEvents), Array(2).fill(['400m', '200m', '100m hurdles']));
+    if (data.task === 'verify-reveals') return { supported: [0, 1] };
+    return { lines: [{ id: 0, line: generated }, { id: 1, line: provisional }] };
+  } });
+
+  assert.deepEqual(tasks, ['write-reveals', 'verify-reveals']);
+  assert.deepEqual(result.map(row => row.line), [generated, provisional]);
+  assert.ok(result.every(row => row.dialogueStatus === 'generated'));
+  assert.ok(result.every(row => row.sources[0].passage === source.sources[0].passage));
+
+  for (const line of [
+    generated.replace('200m', '800m'),
+    generated.replace('100m hurdles', '100m'),
+    'the World Athletics profile lists the 400m, 200m, and 100m hurdles events.',
+  ]) {
+    const [fallback] = await generateNpcReveals([rows[0]], { ...name, ask: async (_, data) => {
+      assert.equal(data.task, 'write-reveals');
+      return { lines: [{ id: 0, line }] };
+    } });
+    assert.equal(fallback.line, generated);
+    assert.equal(fallback.dialogueStatus, 'source-fallback');
+    assert.equal(fallback.dialogueReason, 'invalid-wording');
+  }
+  const [fallback] = await generateNpcReveals([rows[1]], { ...name, ask: async () => {
+    throw new Error('Fictional provider outage');
+  } });
+  assert.equal(fallback.line, provisional);
+  assert.equal(fallback.dialogueStatus, 'source-fallback');
+});
+
+test('a conversational tag can end a sourced direct remark, while an interview question stays silent', async () => {
+  const row = credit('attendance', { attribution: 'direct' });
+  for (const [draft, accepted] of [
+    ['you went to the Harbour Robotics Showcase ah?', true],
+    ['did you go to the Harbour Robotics Showcase ah?', false],
+    ['you went to the Harbour Robotics Showcase? Who did you go with ah?', false],
+    ['you know who went to the Harbour Robotics Showcase ah?', false],
+  ]) {
+    let verified = false;
+    const [result] = await generateNpcReveals([row], { ...name, ask: async (_, data) => {
+      if (data.task === 'verify-reveals') { verified = true; return { supported: [0] }; }
+      return { lines: [{ id: 0, line: draft }] };
+    } });
+    assert.equal(verified, accepted);
+    assert.equal(result.dialogueStatus, accepted ? 'generated' : 'source-fallback');
+  }
 });

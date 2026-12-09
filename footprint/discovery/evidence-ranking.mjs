@@ -12,7 +12,7 @@ import { publisher } from './retrieval.mjs';
 import { publicMemberUrl, scopedReviewCredit } from './review-passage.mjs';
 import { publishedWorkCredit, unsuitableWorkSource } from './work-credit.mjs';
 import { playerMemoryFinding } from './player-memory.mjs';
-import { athleteBioCredit, athleticsCredit } from './athletics-credit.mjs';
+import { athleteBioCredit, athleticsCredit, athleticsPerformanceCredit } from './athletics-credit.mjs';
 import { linkedInStatements } from './linkedin-fallback.mjs';
 import { assessCandidateRegion, mergeSingaporeGroups } from './singapore-evidence.mjs';
 
@@ -52,7 +52,8 @@ export function collectCandidates(arm, name, mode, nameVariants) {
       playerMemoryFinding(source.passage, { name: variant }, source.url);
     if (source.selfDisclosure && (!memory || memory.claim !== originalClaim)) return;
     const athlete = mode === 'live' && category === 'community' &&
-      (athleticsCredit(source.passage, variant, source.url) || athleteBioCredit(source.passage, variant, source.url));
+      (athleticsCredit(source.passage, variant, source.url) || athleticsPerformanceCredit(source.passage, variant, source.url) ||
+        athleteBioCredit(source.passage, variant, source.url));
     if (athlete && athlete.claim !== originalClaim) return;
     const linkedIn = mode === 'live' && source.linkedInSelfStatement === true &&
       linkedInStatements(source.passage, variant, source.url).find(item => item.claim === originalClaim);
@@ -214,7 +215,7 @@ export function rankIdentityCandidates(result, name, mode, groups, unlinkedCopie
       (region.status === 'excluded' ? overseas : eligible).push(candidate);
     }
     return [eligible, overseas].flatMap(bucket => mergeSingaporeGroups(
-      mergeRoleCandidates(rankCandidates(bucket, name, [], unlinkedCopies), name), result));
+      mergeRoleCandidates(rankCandidates(bucket, name, [], unlinkedCopies), name, { allowCrossProfile: bucket === eligible }), result));
   }
   const ranked = rankCandidates(candidates, name, [], unlinkedCopies);
   return mode === 'live' ? mergeSingaporeGroups(mergeRoleCandidates(ranked, name), result) : ranked;

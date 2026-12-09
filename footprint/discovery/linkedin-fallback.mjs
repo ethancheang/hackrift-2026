@@ -77,20 +77,39 @@ export function linkedInStatementFor(row, name) {
   return null;
 }
 
-export function selectNpcFindings(rows, name, focus = 'personal') {
-  const independent = rows.filter(row => !row.identityQuestionNumber && !row.reason);
-  if (focus !== 'personal') return { pathway: 'all', findings: independent.slice(0, 3) };
-  const personal = independent.filter(row => row.personalReview?.eligible);
-  if (personal.length) return { pathway: 'personal', findings: personal.slice(0, 3) };
-  const fallback = new Map();
+export const npcRevealLimit = 3;
+
+export function npcFindingCandidates(rows, name, focus) {
+  const independent = rows.filter(row => !row.identityQuestionNumber && !row.reason && row.sources?.length);
+  if (focus !== 'personal') return independent;
+
+  const personal = [], linkedIn = [], publicCredits = [];
   for (const row of independent) {
     const statement = linkedInStatementFor(row, name);
-    if (!statement) continue;
-    const key = normaliseClaim(statement).replace(/^i (?:also |recently )?/u, '')
+    const key = statement ? normaliseClaim(statement).replace(/^i (?:also |recently )?/u, '')
       .replace(/^(?:developed|created|built) (?:the |a |an )?/u, 'built ')
-      .replace(/^(?:presented|demonstrated|showcased) (?:the |a |an )?/u, 'presented ');
-    if (!fallback.has(key)) fallback.set(key, { ...row, revealBasis: 'linkedin-fallback' });
-    if (fallback.size === 2) break;
+      .replace(/^(?:presented|demonstrated|showcased) (?:the |a |an )?/u, 'presented ') : normaliseClaim(row.claim);
+    if (row.personalReview?.eligible) personal.push({ row, key });
+    else if (statement) linkedIn.push({ row: { ...row, revealBasis: 'linkedin-fallback' }, key });
+    else if (row.category !== 'public-mention') publicCredits.push({ row: { ...row, revealBasis: 'public-fallback' }, key });
   }
-  return { pathway: fallback.size ? 'linkedin-fallback' : 'none', findings: [...fallback.values()] };
+
+  const seen = new Set();
+  return [...personal, ...linkedIn, ...publicCredits].flatMap(({ row, key }) => {
+    if (seen.has(key)) return [];
+    seen.add(key);
+    return [row];
+  });
+}
+
+export function npcRevealPathway(findings, focus) {
+  if (focus !== 'personal') return 'all';
+  const sources = new Set(findings.map(row => row.revealBasis ?? 'personal'));
+  if (sources.size > 1) return 'mixed';
+  return [...sources][0] ?? 'none';
+}
+
+export function selectNpcFindings(rows, name, focus = 'personal') {
+  const findings = npcFindingCandidates(rows, name, focus).slice(0, npcRevealLimit);
+  return { pathway: npcRevealPathway(findings, focus), findings };
 }

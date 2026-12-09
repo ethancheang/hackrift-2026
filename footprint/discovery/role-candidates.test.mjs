@@ -53,3 +53,50 @@ test('equivalent roles under one original byline stay separate from a differentl
   assert.deepEqual(merged.map(group => group.rows[0].sources.length), [2, 1]);
   assert.equal(merged[1], first);
 });
+
+const organisation = 'Octant Arts';
+const role = 'Director of Digital Transformation';
+const matchingCard = name + ', ' + role + ' at ' + organisation;
+const professional = candidate(matchingCard, matchingCard, 'university', 'https://www.linkedin.com/in/mira-vale');
+const community = candidate(name + ' presented Harbour Atlas.', name + ' is the Digital Transformation Director at ' + organisation + '.', 'society', 'https://github.com/mira-vale');
+const allowBridge = { allowCrossProfile: true };
+
+test('distinctive matching roles on separate publishers can connect two platforms provisionally', () => {
+  assert.deepEqual(mergeRoleCandidates([professional, community], name), [professional, community]);
+  const [linked] = mergeRoleCandidates([professional, community], name, allowBridge);
+  assert.ok(linked.provisionalRoleLink);
+  assert.equal(linked.profile, null);
+  assert.deepEqual(linked.regionMembers, [professional.profile, community.profile]);
+  assert.deepEqual(linked.rows.map(row => row.passage), [matchingCard, community.rows[0].passage]);
+  assert.equal(mergeRoleCandidates([professional, community], name, allowBridge).length, 1);
+});
+
+test('common roles, historical claims, and competing profiles never bridge member URLs', () => {
+  for (const groups of [
+    [
+      candidate(name + ' contributed a prototype.', name + ' is a Senior Software Engineer at ' + organisation + '.', 'university', professional.profile),
+      candidate(name + ' presented a prototype.', name + ' is a Senior Software Engineer at ' + organisation + '.', 'society', community.profile),
+    ],
+    [professional, candidate(community.rows[0].passage, name + ' was the Digital Transformation Director at ' + organisation + '.', 'society', community.profile)],
+    [professional, { ...community, profile: 'https://sg.linkedin.com/in/another-mira' }],
+    [professional, { ...community, regionMembers: ['https://www.linkedin.com/in/another-mira'] }],
+    [professional, candidate(matchingCard, matchingCard, 'press.university', community.profile)],
+    [professional, community, candidate(matchingCard, matchingCard, 'theatre', 'https://www.instagram.com/another-mira')],
+    [professional, community, candidate(matchingCard, matchingCard, 'theatre')],
+  ]) {
+    assert.deepEqual(mergeRoleCandidates(groups, name, allowBridge), groups);
+  }
+});
+
+test('a shortened byline or role describing a colleague cannot bridge full-name profiles', () => {
+  const short = 'Mira Vale';
+  const full = 'Mira Jun Vale';
+  const primary = candidate(matchingCard, matchingCard, 'university', professional.profile);
+  primary.rows[0].sources[0].matchedName = short;
+  const other = candidate(matchingCard, matchingCard, 'society', community.profile);
+  other.rows[0].sources[0].matchedName = short;
+  assert.deepEqual(mergeRoleCandidates([primary, other], full, allowBridge), [primary, other]);
+  const colleague = candidate(community.rows[0].passage,
+    'Liam Park, Director of Digital Transformation at Octant Arts, thanked ' + name + '.', 'society', community.profile);
+  assert.deepEqual(mergeRoleCandidates([professional, colleague], name, allowBridge), [professional, colleague]);
+});

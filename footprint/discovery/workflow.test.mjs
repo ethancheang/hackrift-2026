@@ -66,8 +66,9 @@ test('personal review selects an independent hobby before the speech limit and k
   const play = createSearchSession({ name, mode: 'fictional', reviewFocus: 'personal' });
   await start(play);
   const result = await reply(play, 'yes');
-  assert.equal(result.findings.length, 1);
+  assert.equal(result.findings.length, 3);
   assert.equal(result.findings[0].category, 'interest');
+  assert.ok(result.findings.slice(1).every(row => row.revealBasis === 'public-fallback'));
   assert.match(result.findings[0].line, /chess set/u);
   const audit = play.reviewEvidence();
   assert.equal(audit.findings.length, 4);
@@ -345,9 +346,9 @@ test('the live workflow publishes generated speech alongside its untouched claim
   assert.deepEqual(play.reviewEvidence().followUpEvidence, followUpEvidence);
 });
 
-test('a Singapore-based player with no personal reveal gets up to two self-stated LinkedIn facts in the normal live workflow', async () => {
+test('a Singapore-based player with no personal reveal gets three distinct self-stated LinkedIn facts in the normal live workflow', async () => {
   const url = 'https://sg.linkedin.com/in/mira-vale';
-  const original = '# Mira Vale | LinkedIn\nLocation: Singapore\nAbout\nI created a prototype for the Lantern project. I presented the Beacon prototype.\nRecommendations\nI founded a transit company.';
+  const original = '# Mira Vale | LinkedIn\nLocation: Singapore\nAbout\nI created a prototype for the Lantern project. I presented the Beacon prototype. I published the final report.\nRecommendations\nI founded a transit company.';
   const queries = [];
   const session = createSearchSession({ firstName: 'Mira', lastName: 'Vale', consent: true,
     ask: async () => ({}),
@@ -363,7 +364,7 @@ test('a Singapore-based player with no personal reveal gets up to two self-state
     assert.ok(queries.some(query => /linkedin/iu.test(query)));
     assert.equal(audit.region.status, 'supported');
     assert.equal(audit.revealPathway, 'linkedin-fallback');
-    assert.equal(result.findings.length, 2);
+    assert.equal(result.findings.length, 3);
     for (const finding of result.findings) {
       assert.equal(finding.revealBasis, audit.revealPathway);
       assert.equal(finding.sources[0].url, url);
@@ -374,9 +375,9 @@ test('a Singapore-based player with no personal reveal gets up to two self-state
   } finally { session.end(); }
 });
 
-test('two grounded LinkedIn lines can replace an unvoiceable personal remark while preserving that finding in the audit', async () => {
+test('grounded LinkedIn lines fill slots left by an unvoiceable personal remark while preserving that finding in the audit', async () => {
   const url = 'https://sg.linkedin.com/in/mira-vale';
-  const original = '# Mira Vale | LinkedIn\nLocation: Singapore\nAbout\nI enjoy chess as a hobby under the name Mira Vale. I developed paper sensors. I published the prototype report.';
+  const original = '# Mira Vale | LinkedIn\nLocation: Singapore\nAbout\nI enjoy chess as a hobby under the name Mira Vale. I developed paper sensors. I published the prototype report. I presented Lantern Loop.';
   const session = createSearchSession({ firstName: 'Mira', lastName: 'Vale', consent: true, ask: async () => ({}),
     createDiscovery: (identity, options) => createGuidedDiscovery(identity, { ...options,
       search: async () => [{ url, title: name }], read: async () => original,
@@ -389,7 +390,7 @@ test('two grounded LinkedIn lines can replace an unvoiceable personal remark whi
     const personal = audit.findings.find(row => row.personalReview.eligible);
     assert.equal(personal.dialogueStatus, 'withheld');
     assert.equal(audit.revealPathway, 'linkedin-fallback');
-    assert.equal(result.findings.length, 2);
+    assert.equal(result.findings.length, 3);
     assert.ok(result.findings.every(row => row.line && row.id !== personal.id));
   } finally { session.end(); }
 });

@@ -8,7 +8,7 @@ import { createLiveDiscovery } from './session.mjs';
 import { createRetrieval, independentQuery, openingPageLimit, publisher } from './retrieval.mjs';
 import { createIdentification } from './identify.mjs';
 import { publishedWorkCredit } from './work-credit.mjs';
-import { athleteBioCredit, athleticsCredit } from './athletics-credit.mjs';
+import { athleteBioCredit, athleticsCredits } from './athletics-credit.mjs';
 import { isConfirmedSource, validateConfirmedSourceUrls, validateReferenceSourceUrls } from './confirmed-sources.mjs';
 import { independentlyLinked, planEvidenceHop } from './evidence-hop.mjs';
 import { playerMemoryFinding, signedExposure } from './player-memory.mjs';
@@ -174,7 +174,9 @@ export function createGuidedDiscovery(input, {
         if (reviewFocus === 'personal') {
           for (const statement of linkedInStatements(text, subject.name, url)) acceptFinding(statement, subject);
         }
-        const athlete = athleticsCredit(text, subject.name, url) || (selfSearch && athleteBioCredit(text, subject.name, url));
+        const athletics = athleticsCredits(text, subject.name, url);
+        const athlete = selfSearch && !athletics.length && athleteBioCredit(text, subject.name, url);
+        for (const finding of athletics) acceptFinding(finding, subject);
         if (athlete) acceptFinding(athlete, subject);
         const memory = selfSearch && playerMemoryFinding(text, subject, url);
         if (memory) acceptFinding(memory, subject);

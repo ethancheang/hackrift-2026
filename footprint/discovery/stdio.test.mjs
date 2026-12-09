@@ -50,6 +50,6 @@ test('the notebook bridge handles stale replies, per-finding review, and ending 
   await send({ action: 'end' });
   const { state: review } = await send({ action: 'start', mode: 'fictional', firstName: 'Mira', lastName: 'Vale', reviewFocus: 'personal' });
   const { state: personal } = await send({ action: 'answer', promptId: review.prompt.id, text: 'yes' });
-  assert.deepEqual(personal.findings.map(row => row.category), ['interest']);
+  assert.deepEqual(personal.findings.map(row => row.category), ['interest', 'project', 'project']);
   child.stdin.end();
 });

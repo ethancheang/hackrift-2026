@@ -1,6 +1,7 @@
 import { loadDiscoverySettings } from './discovery/settings.mjs';
 import { publicSourceUrl } from './discovery/public-source.mjs';
 import { createSearchSession } from './discovery/workflow.mjs';
+import { npcRevealLimit } from './discovery/linkedin-fallback.mjs';
 import { fromDiscovery } from './logic/from-discovery.js';
 import { rank } from './logic/rank.js';
 
@@ -10,7 +11,7 @@ const routes = { start: 'POST', state: 'GET', answer: 'POST', end: 'POST' };
 
 function canSpeak(snapshot, text) {
   const matches = line => line && (text === line || (!/^Eh\b/iu.test(line) && text === 'Eh ' + line));
-  return matches(snapshot.prompt?.question) || snapshot.findings.some(finding => matches(finding.line));
+  return matches(snapshot.prompt?.question) || [...snapshot.findings, ...snapshot.notes].some(entry => matches(entry.line));
 }
 
 function json(res, status, value) {
@@ -53,8 +54,24 @@ function presentFindings(rows, mode) {
 }
 
 function presentState(snapshot) {
-  const { sessionId, mode, status, reason, prompt, findings } = snapshot;
-  return { sessionId, mode, status, reason, prompt, findings: presentFindings(findings, mode) };
+  const { sessionId, mode, status, reason, prompt } = snapshot;
+  const findings = presentFindings(snapshot.findings, mode);
+  const speakable = findings.filter(row => row.line && row.dialogueStatus !== 'withheld').length;
+  const notes = [];
+  if (status === 'complete' || status === 'incomplete') {
+    const available = status === 'incomplete'
+      ? 'Eh, some pages could not be checked. The receipt shows what the search found so far leh.'
+      : 'Eh, that’s all I could trace back to a source on this walk.';
+    const fallbacks = [
+      available,
+      'Eh, two people can have the same name. Check who the source is talking about, okay?',
+      'Eh, your receipt will show how the search ended. You can open it any time you’re ready ah.',
+    ];
+    for (const [index, line] of fallbacks.slice(0, Math.max(0, npcRevealLimit - speakable)).entries()) {
+      notes.push({ id: 'search-note-' + (index + 1), line });
+    }
+  }
+  return { sessionId, mode, status, reason, prompt, findings, notes };
 }
 
 function makeReceipt(session) {

@@ -38,12 +38,14 @@ test('a signed original public post can qualify with a single available source',
 test('personal evidence takes precedence and fallback omits answered, repeated, and rejected facts', () => {
   const rows = review(actions);
   const personal = { ...rows[0], id: 'different-hobby', personalReview: { eligible: true } };
-  assert.deepEqual(selectNpcFindings([...rows, personal], name), { pathway: 'personal', findings: [personal] });
+  const mixed = selectNpcFindings([...rows, personal], name);
+  assert.equal(mixed.pathway, 'mixed');
+  assert.deepEqual(mixed.findings.map(row => row.id), [personal.id, rows[1].id, rows[2].id]);
   const answer = { ...rows[0], identityQuestionNumber: 1 };
   const fallback = selectNpcFindings([answer, rows[1], rows[1], rows[2]], name);
   assert.deepEqual(fallback.findings.map(row => row.id), [rows[1].id, rows[2].id]);
   assert.equal(selectNpcFindings([answer, { ...rows[1], reason: 'different person' }], name).pathway, 'none');
-  assert.equal(selectNpcFindings(rows, name).findings.length, 2);
+  assert.equal(selectNpcFindings(rows, name).findings.length, 3);
   const sameProject = review(linkedInStatements(intro + 'I built the Harbour prototype. I developed the Harbour prototype.', name, member));
   assert.equal(selectNpcFindings(sameProject, name).findings.length, 1);
 });
@@ -60,4 +62,18 @@ test('a similar URL or quoted third-party mention, profile headline, region stat
     ['Mira Vale is a director at Harbour Studios. | Mira Vale', post],
     [intro + 'I work in Singapore.', member],
   ]) assert.deepEqual(linkedInStatements(original, name, url), []);
+});
+
+test('accepted profile and work credits fill open slots without reusing an answer or a rejected namesake', () => {
+  const source = { url: 'https://harbour.example/team', passage: 'Mira Vale worked at Harbour Studio.' };
+  const work = { id: 'work', category: 'employer', claim: source.passage, sources: [source] };
+  const school = { ...work, id: 'school', category: 'school', claim: 'Mira Vale studied at Cedar Institute.' };
+  const used = { ...school, id: 'used', identityQuestionNumber: 1 };
+  const other = { ...school, id: 'other', reason: 'A different namesake.' };
+  const link = review(actions)[0];
+  const mixed = selectNpcFindings([work, used, link, other, school], name);
+  assert.equal(mixed.pathway, 'mixed');
+  assert.deepEqual(mixed.findings.map(row => [row.id, row.revealBasis]), [
+    [link.id, 'linkedin-fallback'], ['work', 'public-fallback'], ['school', 'public-fallback'],
+  ]);
 });

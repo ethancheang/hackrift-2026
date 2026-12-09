@@ -8,7 +8,7 @@ Walk around SIT Punggol while strangers share what public sources reveal. End th
 2. From this directory, copy `.env.example` to `.env`. Set `EXA_API_KEY`, `ADAPTION_API_KEY`, and `ELEVENLABS_API_KEY` there. The file is ignored by Git. To share it across local checkouts, set `FOOTPRINT_ENV_FILE` to its absolute path before starting the game or notebook.
 3. Run `npm start` and open [the game](http://localhost:8765). The full SIT Punggol map is the default. Open [Campus Heart](http://localhost:8765/?map=heart) to use the original map.
 
-Enter your first name, optional middle name, and last name, then consent to a live self-search. Walk while the search runs. A stranger may ask up to two yes/no questions to distinguish namesakes before sharing sourced findings in Singlish. After a reveal, select **Keep walking**. Select **End run** whenever you want to see the receipt. It shows the evidence available at that point and labels empty or incomplete searches.
+Enter your first name, optional middle name, and last name, then consent to a live self-search. Walk while the search runs. A stranger may ask up to two yes/no questions to distinguish namesakes before sharing sourced findings in Singlish. Stay on campus for three encounters. Sourced reveals come first. If the search finds fewer than three, search notes explain the gaps. Select **Keep walking** after each encounter. Select **End run** whenever you want to see the receipt. It shows the evidence available at that point and labels empty or incomplete searches.
 
 **Try a fictional run** rehearses the walk without Exa or Adaption credentials. If ElevenLabs is unavailable, the game keeps the captions and uses a local browser voice where available.
 

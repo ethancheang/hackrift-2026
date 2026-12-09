@@ -5,7 +5,7 @@ import { createExampleDiscovery, exampleName } from './fictional-discovery.mjs';
 import { createGuidedDiscovery } from './guided.mjs';
 import { generateNpcReveals } from './npc-reveals.mjs';
 import { prioritisePersonalFindings, rankExposureInventory } from './personal-review.mjs';
-import { selectNpcFindings } from './linkedin-fallback.mjs';
+import { npcFindingCandidates, npcRevealLimit, npcRevealPathway } from './linkedin-fallback.mjs';
 import { singaporeExposureEvidence } from './singapore-evidence.mjs';
 import { discoveryFirstName, discoveryName, discoveryNameVariants } from './full-name.mjs';
 import { validateConfirmedSourceUrls } from './confirmed-sources.mjs';
@@ -90,28 +90,26 @@ export function createSearchSession(input) {
     }
     if (nameVariants) nextAudit.bylineSearches = bylineSearches(result, nextAudit);
     if (reviewFocus === 'personal') nextAudit.findings = prioritisePersonalFindings(nextAudit.findings, name);
-    let selection = selectNpcFindings(nextAudit.findings, name, reviewFocus);
+    const candidates = npcFindingCandidates(nextAudit.findings, name, reviewFocus);
     const presented = new Map();
-    let reveals = [];
-    while (selection.findings.length) {
-      const selected = selection.findings;
-      reveals = mode === 'live' ? await generateNpcReveals(selected, {
+    const reveals = [];
+    const fillSpeechSlots = mode === 'live' && reviewFocus === 'personal';
+    let offset = 0;
+    while (offset < candidates.length && reveals.length < npcRevealLimit) {
+      const selected = candidates.slice(offset, offset + npcRevealLimit - reveals.length);
+      offset += selected.length;
+      const voiced = mode === 'live' ? await generateNpcReveals(selected, {
         ask, signal: controller.signal, displayName: name, firstName, nameVariants,
         decisions: result?.decisions ?? [],
         confirmedIds: selected.filter(row => row.playerConfirmedSource).map(row => row.id),
       }) : selected.map(row => ({ ...row, dialogueStatus: 'source-fallback', dialogueReason: 'offline-fixture' }));
       if (status === 'ended') return;
-      for (const row of reveals) presented.set(row.id, row);
-      if (mode !== 'live' || reviewFocus !== 'personal' || reveals.some(row => row.line && row.dialogueStatus !== 'withheld')) break;
-      // All the selected evidence stayed silent. Keep it in the audit and
-      // try the next independent personal credits, followed by LinkedIn.
-      const remaining = nextAudit.findings.filter(row => !presented.has(row.id));
-      const next = selectNpcFindings(remaining, name, reviewFocus);
-      if (!next.findings.length) break;
-      selection = next;
+      for (const row of voiced) {
+        presented.set(row.id, row);
+        if (!fillSpeechSlots || row.line && row.dialogueStatus !== 'withheld') reveals.push(row);
+      }
     }
-    if (status === 'ended') return;
-    nextAudit.revealPathway = selection.pathway;
+    nextAudit.revealPathway = npcRevealPathway(reveals, reviewFocus);
     nextAudit.findings = nextAudit.findings.map(row => presented.get(row.id) ?? row);
     if (mode === 'live') nextAudit.exposureReview = rankExposureInventory(nextAudit.findings, nextAudit.selfExposures, nextAudit.filteredOut);
     audit = nextAudit;

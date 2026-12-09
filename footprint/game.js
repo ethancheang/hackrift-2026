@@ -216,6 +216,7 @@ let playing = false, starting = false;
 let clock = 0, nextEncounter = 0, talker = null, conversation = null;
 let state = null, pollTimer, replying = false;
 const heard = new Map();
+const heardNotes = new Set();
 const voices = campusVoiceIds().catch(() => []);
 const bubble = $('#bubble');
 const choices = $('#choices');
@@ -238,7 +239,7 @@ function updateRun(next) {
   if (next.status === 'question') {
     statusMessage('A stranger wants to ask you something.');
   } else if (next.status === 'complete' || next.status === 'incomplete') {
-    if (next.findings.some(row => row.line && !heard.has(row.id))) {
+    if (nextConversation()) {
       statusMessage('Keep walking. A stranger has something to say.');
     } else if (next.status === 'incomplete') {
       statusMessage('Search coverage is incomplete. Check your receipt.');
@@ -389,8 +390,10 @@ async function speak(text, voiceIndex) {
 
 function nextConversation() {
   if (state.prompt) return { question: state.prompt };
-  const finding = state.findings.find(row => row.line && !heard.has(row.id));
-  return finding ? { finding } : null;
+  const finding = state.findings.find(row => row.line && row.dialogueStatus !== 'withheld' && !heard.has(row.id));
+  if (finding) return { finding };
+  const note = state.notes?.find(row => !heardNotes.has(row.id));
+  return note ? { note } : null;
 }
 
 function leaveConversation() {
@@ -468,8 +471,7 @@ async function finish() {
   $('#hud').hidden = true;
   showReceipt(receipt, heard);
 }
-function startApproach() {
-  const upcoming = nextConversation();
+function startApproach(upcoming) {
   if (!upcoming) return;
   const candidates=npcs.filter(n=>n.level===level && (n.state==='wander'||n.state==='idle')).sort((a,b)=>a.mesh.position.distanceToSquared(player.position)-b.mesh.position.distanceToSquared(player.position));
   let n=candidates.find(n=>{ n.path=route(n.mesh.position,player.position); return n.path.length; });
@@ -494,9 +496,9 @@ function startTalk(n) {
   keys.clear();
   statusMessage('Talking with a stranger.');
   $('#bubble b').textContent = n.name;
-  $('#conversation-status').textContent = '';
-  const { question, finding } = conversation;
-  const line = question ? question.question : finding.line;
+  const { question, finding, note } = conversation;
+  $('#conversation-status').textContent = note ? 'Search note' : '';
+  const line = question ? question.question : (finding ?? note).line;
   const spoken = /^Eh\b/iu.test(line) ? line : 'Eh ' + line;
   $('#line').textContent = spoken;
   choices.replaceChildren();
@@ -504,9 +506,13 @@ function startTalk(n) {
     addChoice('Yes', () => reply('yes'));
     addChoice('No', () => reply('no'));
   } else {
-    heard.set(finding.id, spoken);
-    $('#count').textContent = String(heard.size);
-    $('#count-label').textContent = heard.size === 1 ? ' reveal heard' : ' reveals heard';
+    if (finding) {
+      heard.set(finding.id, spoken);
+      $('#count').textContent = String(heard.size);
+      $('#count-label').textContent = heard.size === 1 ? ' reveal heard' : ' reveals heard';
+    } else {
+      heardNotes.add(note.id);
+    }
     addChoice('Keep walking', () => { leaveConversation(); updateRun(state); });
   }
   bubble.hidden = false;
@@ -595,8 +601,7 @@ function frame(now) {
       const previous=player.position.clone();player.position.addScaledVector(delta,speed*dt);if(level>2)clampFloor(level,player.position,previous);else collide(player.position,colliders,radius);
       player.rotation.y=Math.atan2(delta.x,delta.z);animate(playerActor,speed>8?'sprint':'walk');
     } else animate(playerActor,'idle');
-    if (!talker && !liftPanel.open && !liftTrip && clock >= nextEncounter &&
-        (state.prompt || state.findings.some(row => row.line && !heard.has(row.id)))) startApproach();
+    if (!talker && !liftPanel.open && !liftTrip && clock >= nextEncounter) startApproach(nextConversation());
     for(const n of npcs) {
       if(n.state==='idle'&&!n.seated){n.pause-=dt;if(n.pause<=0){n.path=route(n.mesh.position,randomSpot(n));n.state='wander';}}
       if(n.state==='wander'){step(n,dt,n.speed);if(!n.path.length){n.state='idle';n.pause=1+Math.random()*4;animate(n,'idle');}}

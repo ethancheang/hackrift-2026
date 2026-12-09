@@ -45,6 +45,19 @@ const secondPerson = new Map(Object.entries({
 const categories = { project: 'project credit', employer: 'role', school: 'education record', talk: 'speaking credit',
   publication: 'publication credit', creative: 'creative credit', contribution: 'contribution', community: 'community credit' };
 
+export function athleticsFindingLine(events, { address }, direct) {
+  const last = events.at(-1);
+  const rest = events.slice(0, -1);
+  const list = rest.length ? rest.join(', ') + (rest.length > 1 ? ', and ' : ' and ') + last : last;
+  return direct ? "Eh " + address + ", you've got the " + list + " on your athletics profile ah?" :
+    'Eh ' + address + ', saw ' + list + ' under the same name on World Athletics leh.';
+}
+
+export function athleticsPerformanceLine({ season, event, mark }, { address }, direct) {
+  return direct ? 'Eh ' + address + ', your ' + season + ' season best for the ' + event + ' was ' + mark + ' seconds ah?' :
+    'Eh ' + address + ', saw ' + mark + ' seconds for the ' + event + ' under the same name on World Athletics, ' + season + ' season best leh.';
+}
+
 export function findingLine(row, byline, voice, direct) {
   const { address, canSay } = voice;
   const statement = row.passage.trim().replace(/[.!]+$/u, '');
