@@ -4,6 +4,7 @@ import { prepareHandoff } from './handoff.mjs';
 import { createGuidedDiscovery } from './guided.mjs';
 import { selectFindings, collectCandidates, rankCandidates } from './evidence-ranking.mjs';
 import { fictionalSource, createSearchSession } from './workflow.mjs';
+import { scopedReviewCredits } from './review-passage.mjs';
 
 const name = 'Mira Vale';
 const project = 'Lantern Loop';
@@ -467,5 +468,84 @@ test('paraphrased work credits trigger more coverage and count only once in a pa
     assert.equal(state.reason, 'insufficient-sourced-reveals');
     assert.equal(state.findings.length, 2);
     assert.equal(session.reviewEvidence().findings.length, 3);
+  } finally { session.end(); }
+});
+
+test('a confirmed school can leave a distinct sourced degree for the campus encounter', async () => {
+  const url = 'https://festival.example/speakers/mira-vale';
+  const interview = [
+    '# Mira Vale',
+    "Mira holds a Bachelor's Degree in Graphic Design from North Harbour University. She has worked as a Product Designer at companies like Cedar Labs and Harbour Arts.",
+    '',
+    'Mira Vale studied at North Harbour University.',
+  ].join('\n');
+  const matchesForReview = scopedReviewCredits(interview, { name, profileUrl: '' }, true, url)
+    .map(credit => ({ ...credit, url }));
+  const proposition = { kind: 'profile', relation: 'study', text: 'North Harbour University', past: true };
+  for (const answer of ['yes', 'no']) {
+    const original = {
+      status: 'complete', matchesForReview,
+      decisions: [{ proposition, answer, question: 'Mira, you ever studied at North Harbour University before ah?' }],
+    };
+    const session = createSearchSession({ name, consent: true, extendRevealCoverage: true, ask: async () => ({}),
+      createDiscovery: (_, { needsRevealCoverage }) => ({
+        async start() {
+          assert.equal(needsRevealCoverage(original), answer === 'no');
+          return original;
+        },
+      }),
+    });
+    try {
+      session.start();
+      const state = await session.waitForInput();
+      if (answer === 'yes') {
+        assert.equal(state.status, 'complete');
+        assert.equal(state.findings.length, 3);
+        const qualification = state.findings.find(row => row.category === 'school');
+        assert.match(qualification.line, /Bachelor's Degree in Graphic Design/u);
+        assert.doesNotMatch(qualification.line, /North Harbour University/u);
+        assert.match(qualification.sources[0].passage, /North Harbour University/u);
+        assert.equal(qualification.sources[0].url, url);
+        assert.equal(qualification.attribution, 'provisional');
+        const affiliation = session.reviewEvidence().findings.find(row => row.claim === 'Mira Vale studied at North Harbour University.');
+        assert.equal(affiliation.identityQuestionNumber, 1);
+        assert.equal(affiliation.line, '');
+      } else {
+        assert.equal(state.status, 'incomplete');
+        assert.equal(state.findings.length, 0);
+      }
+    } finally { session.end(); }
+  }
+});
+
+test('a single biography can support two jobs and distinct work done in one of them', async () => {
+  const url = 'https://festival.example/speakers/mira-vale';
+  const action = 'led and managed the rollout of digital services';
+  const bio = [
+    '# Mira Vale',
+    'Mira is a Product Designer at Cedar Labs.',
+    'Prior to that, she was the Director of the Harbour Research Board, where she ' + action + '.',
+  ].join('\n\n');
+  const matchesForReview = scopedReviewCredits(bio, { name, profileUrl: '' }, true, url)
+    .map(credit => ({ ...credit, url }));
+  const original = { status: 'complete', matchesForReview };
+  const session = createSearchSession({ name, consent: true, extendRevealCoverage: true, ask: async () => ({}),
+    createDiscovery: (_, { needsRevealCoverage }) => ({
+      async start() {
+        assert.equal(needsRevealCoverage(original), false);
+        return original;
+      },
+    }),
+  });
+  try {
+    session.start();
+    const state = await session.waitForInput();
+    assert.equal(state.status, 'complete');
+    assert.deepEqual(state.findings.map(row => row.category).sort(), ['contribution', 'employer', 'employer']);
+    const contribution = state.findings.find(row => row.category === 'contribution');
+    assert.ok(contribution.line.includes(action));
+    assert.ok(contribution.sources[0].passage.includes('where she ' + action));
+    assert.equal(contribution.sources[0].url, url);
+    assert.equal(contribution.attribution, 'provisional');
   } finally { session.end(); }
 });

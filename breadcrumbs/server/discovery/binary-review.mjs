@@ -3,7 +3,7 @@ import { claimId, normaliseClaim } from './discover.mjs';
 import { permitsDirectAttribution, rankIdentityCandidates } from './evidence-ranking.mjs';
 import { confirmedCandidateSources, isConfirmedSource } from './confirmed-sources.mjs';
 import { urlKey } from './provider.mjs';
-import { findingLine, npcVoice, questionLine } from './npc-dialogue.mjs';
+import { degreeFindingLine, findingLine, npcVoice, questionLine, sourcedDegreeDetail } from './npc-dialogue.mjs';
 import { markAnsweredFindings } from './answered-credit.mjs';
 import { assessCandidateRegion } from './singapore-evidence.mjs';
 import { profileProposition, profileQuestionForms, selectProfileQuestion, supportsProfileFact } from './profile-questions.mjs';
@@ -210,7 +210,21 @@ export function reviewPublicEvidence(result, name, decisions = [], { displayName
       const direct = group === winner && row.verified && permitsDirectAttribution(row, group, name) && (legacyMatch || linkedProfile);
       const finding = findingFor(row, name, voice, direct);
       const used = decisions.findIndex(({ proposition }) => proposition.kind === 'profile' && carries({ rows: [row] }, proposition, name));
-      if (used >= 0) finding.identityQuestionNumber = used + 1;
+      if (used >= 0) {
+        const { proposition, answer } = decisions[used];
+        const degree = group === winner && row.category === 'school' && proposition.relation === 'study' && answer === 'yes'
+          ? row.sources.filter(source => source.biographyClaim === row.passage)
+            .map(source => sourcedDegreeDetail(source, source.matchedName ?? row.matchedName ?? name)).find(Boolean)
+          : null;
+        if (degree) {
+          // The answer confirms the institution. The cited degree is a separate detail.
+          finding.id = claimId('finding', (urlKey(row.sources[0].url) ?? row.sources[0].url) + ' ' + degree.claim);
+          finding.claim = degree.claim;
+          finding.line = degreeFindingLine(degree, voice, direct);
+        } else {
+          finding.identityQuestionNumber = used + 1;
+        }
+      }
       if (group === winner && confirmedUrls && row.sources.some(source => isConfirmedSource(source.url, confirmedUrls))) {
         finding.playerConfirmedSource = true;
       }

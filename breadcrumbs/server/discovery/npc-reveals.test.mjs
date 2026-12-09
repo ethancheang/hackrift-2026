@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { athleticsCredit } from './athletics-credit.mjs';
+import { sourcedDegreeDetail } from './npc-dialogue.mjs';
 import { generateNpcReveals, NPC_DIALOGUE_MODEL } from './npc-reveals.mjs';
 
 const name = { firstName: 'Mei Lin', displayName: 'Mei Lin Vale', nameVariants: ['Vale Mei Lin'] };
@@ -97,6 +98,13 @@ test('campus dialogue keeps a distinct source fallback when narration repeats a 
   assert.equal(result[1].dialogueStatus, 'source-fallback');
   assert.match(result[1].line, /as a volunteer/u);
   assert.equal(result[1].sources[0].passage, passage);
+});
+
+test('the standalone degree detail must omit its institution', () => {
+  const url = 'https://festival.example/bios/mei-lin-vale';
+  const passage = "# Mei Lin Vale\n\nMei holds a Bachelor's Degree in Art at North Harbour University from North Harbour University.";
+  const biographyClaim = "Mei Lin Vale graduated from North Harbour University with a Bachelor's Degree in Art at North Harbour University.";
+  assert.equal(sourcedDegreeDetail({ url, passage, biographyClaim }, name.displayName), null);
 });
 
 test('the verifier rejects an unsupported event and API errors preserve the original source', async () => {
