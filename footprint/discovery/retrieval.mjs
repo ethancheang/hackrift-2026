@@ -1,0 +1,140 @@
+import { urlKey } from './provider.mjs';
+import { profileKey } from './profile.mjs';
+import { publicSourceUrl } from './public-source.mjs';
+import { containsFullName } from './full-name.mjs';
+
+export function namedPreview(hit, name) {
+  return containsFullName(hit.title ?? '', name) || containsFullName(hit.text ?? '', name);
+}
+
+function prioritiseNamedPreviews(groups, name) {
+  const named = groups.map(() => []);
+  const other = groups.map(() => []);
+  groups.forEach((group, index) => {
+    for (const item of group) {
+      const tier = namedPreview(item.hit, name) ? named : other;
+      tier[index].push(item);
+    }
+  });
+  return [named, other];
+}
+
+export function publisher(url) {
+  const host = new URL(url).hostname.replace(/^www\./, '');
+  if (host.endsWith('.linkedin.com')) return 'linkedin.com';
+  if (host.endsWith('.devpost.com')) return 'devpost.com';
+  return host;
+}
+
+function initialQueries({ name, profileUrl }) {
+  const who = `"${name}"`;
+  const baseline = [who, profileUrl, 'original work or personal website'].filter(Boolean).join(' ');
+  return [
+    { label: 'Identity and original work', query: baseline,
+      objective: 'Find original personal websites, published work, or first-hand accounts that credit the named person. Prefer the original publisher.' },
+    { label: 'Creative work and interviews', query: `${who} performance exhibition interview video transcript podcast`,
+      objective: 'Find creative portfolios, recordings, performance programmes, first-person podcast or video interviews, and exhibition credits. Prefer independent publishers and original transcripts.' },
+    { label: 'Clubs, events, and community', query: `${who} community festival volunteering club competition event programme newsletter`,
+      objective: 'Find public community newsletters, club publications, arts and sporting events, or competition reports naming a participant. Seek publicly accessible originals.' },
+    { label: 'Older posts and retrospectives', query: `${who} older blog forum essay archive retrospective "I learned"`,
+      objective: 'Find original signed blog posts, public forum entries, and archived essays where the author reflects on an old post, mistake, change of mind, or unexpected experience. Prefer the first-person account.' },
+  ];
+}
+
+export const independentQuery = name => `"${name}" first-person podcast interview transcript reflection mistake lesson learned`;
+
+// Cycle through query families. A publisher gets another slot only after all
+// remaining publishers with fewer selections have had an opportunity.
+function selectDiverse(groups, limit, publisherCounts) {
+  const selected = [];
+  let turn = 0;
+  while (selected.length < limit) {
+    const remaining = groups.flat();
+    if (!remaining.length) break;
+    const frequency = item => publisherCounts.get(item.host) ?? 0;
+    const lowest = Math.min(...remaining.map(frequency));
+    for (let offset = 0; offset < groups.length; offset++) {
+      const index = (turn + offset) % groups.length;
+      const group = groups[index];
+      const match = group.findIndex(item => frequency(item) === lowest);
+      if (match < 0) continue;
+      const [choice] = group.splice(match, 1);
+      selected.push(choice);
+      publisherCounts.set(choice.host, lowest + 1);
+      turn = (index + 1) % groups.length;
+      break;
+    }
+  }
+  for (const item of groups.flat()) {
+    Object.assign(item.candidate, { status: 'deferred', reason: 'Outside the original-page budget for this pass.' });
+  }
+  return selected;
+}
+
+export function createRetrieval({ identity, search, now }) {
+  const searches = [], candidates = [], selectedKeys = new Set(), publisherCounts = new Map();
+
+  async function run(spec, signal) {
+    const started = now();
+    const trace = { started, label: spec.label, query: spec.displayQuery ?? spec.query, status: 'pending', returned: null, elapsedMs: 0 };
+    searches.push(trace);
+    try {
+      const options = { signal, objective: spec.objective, numResults: 8 };
+      const hits = await search(spec.query, options);
+      signal.throwIfAborted();
+      const results = hits.slice(0, 8);
+      Object.assign(trace, { status: 'complete', returned: results.length });
+      const safe = results.filter(hit => publicSourceUrl(hit.url));
+      trace.excludedUrls = results.length - safe.length;
+      return safe.map(hit => {
+        const candidate = { url: hit.url, query: trace.query, status: 'pending' };
+        candidates.push(candidate);
+        return { hit, candidate };
+      });
+    } catch {
+      signal.throwIfAborted();
+      trace.status = 'failed';
+      return [];
+    } finally {
+      if (!signal.aborted) trace.elapsedMs = Math.max(0, Math.round(now() - started));
+    }
+  }
+
+  async function retrieve(followUpQuery, { signal }, followUpDisplay = {}) {
+    const plan = !followUpQuery ? initialQueries(identity) : [{
+      label: followUpQuery === independentQuery(identity.name) ? 'Independent follow-up' : 'Evidence-guided follow-up',
+      query: followUpQuery, objective: 'Find additional original writing or first-person audio and video transcripts on the topic. Include an author’s own reflections on mistakes, previous posts, or lessons learned when relevant. Prefer independent and archival publications.',
+      ...followUpDisplay }];
+    const groups = await Promise.all(plan.map(spec => run(spec, signal)));
+    signal.throwIfAborted();
+    const roundKeys = new Set(selectedKeys);
+    function eligible({ hit, candidate }) {
+      const key = urlKey(hit.url);
+      if (!key || profileKey(key)) {
+        candidate.status = 'excluded';
+        return [];
+      }
+      if (roundKeys.has(key)) {
+        candidate.status = 'duplicate';
+        return [];
+      }
+      roundKeys.add(key);
+      return [{ key, host: publisher(key), hit, candidate }];
+    }
+    const tiers = prioritiseNamedPreviews(groups, identity.name);
+    const selection = [];
+    const limit = followUpQuery ? 4 : 12;
+    for (const tier of tiers) {
+      const distinct = tier.map(group => group.flatMap(eligible));
+      selection.push(...selectDiverse(distinct, limit - selection.length, publisherCounts));
+    }
+    for (const choice of selection) selectedKeys.add(choice.key);
+    return selection.map(choice => choice.hit);
+  }
+
+  function recordStatus(url, status) {
+    const entry = candidates.find(c => c.url === url && !['duplicate', 'deferred', 'excluded'].includes(c.status));
+    if (entry && entry.status !== 'verified') entry.status = status;
+  }
+  return { searches, candidates, retrieve, recordStatus };
+}

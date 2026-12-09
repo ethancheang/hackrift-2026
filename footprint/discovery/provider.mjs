@@ -107,7 +107,7 @@ export function createFixedProvider({ search = searchExa, read = fetchExaPage,
         attribution: useAnswer
           ? `A public clue from the volunteer's answer appears in a source credit with the name ${name}. Check which detail the original attributes to this person.`
           : `Public source for ${name}, matched by profile link, host review, or volunteer confirmation. Check which activity the original actually attributes to this person.` };
-      const selected = await discover([page], infer, broad);
+      const selected = await discover([page], infer, broad, name);
       for (const finding of selected) {
         const credit = credits.find(item => item.passage === finding.claim);
         if (credit) {
