@@ -2,7 +2,7 @@ import { askGemma, maxAdaptionInputBytes } from './adaption.mjs';
 import { athleticsCredit, athleticsPerformanceCredit } from './athletics-credit.mjs';
 import { eligiblePublicPassage } from './discover.mjs';
 import { containsFullName, visibleText } from './full-name.mjs';
-import { athleticsFindingLine, athleticsPerformanceLine, findingLine, npcVoice } from './npc-dialogue.mjs';
+import { athleticsFindingLine, athleticsPerformanceLine, findingLine, npcVoice, tidyNpcLine } from './npc-dialogue.mjs';
 import { playerMemoryFinding } from './player-memory.mjs';
 import { publicSourceUrl } from './public-source.mjs';
 import { answeredQuestionNumber, markAnsweredFindings } from './answered-credit.mjs';
@@ -140,7 +140,7 @@ function prepare(row, id, options, voice, personal, decisions) {
     }
   }
   for (const passage of passages) {
-    const line = findingLine({ passage, category: row.category, sources }, byline, voice, personal);
+    const line = tidyNpcLine(findingLine({ passage, category: row.category, sources }, byline, voice, personal));
     if (!generic.test(line) && localCheck(line, entry, voice, decisions)) return { entry, line };
   }
   return { entry, line: '' };
@@ -193,7 +193,7 @@ export async function generateNpcReveals(rows, { ask = askGemma, signal, confirm
         const matches = drafts.filter(draft => draft?.id === entry.id);
         output[entry.id].dialogueReason = 'invalid-wording';
         if (matches.length !== 1 || typeof matches[0].line !== 'string') return [];
-        const body = matches[0].line.trim().replace(/^(saw|found|spotted|came across)\b/iu, verb => 'I ' + verb.toLowerCase());
+        const body = tidyNpcLine(matches[0].line.trim()).replace(/^(saw|found|spotted|came across)\b/iu, verb => 'I ' + verb.toLowerCase());
         const addressed = body.startsWith(voice.address + ', ') || body.startsWith('Eh ' + voice.address + ', ');
         const line = addressed ? body : /^Eh,? /u.test(body) ?
           'Eh ' + voice.address + ', ' + body.replace(/^Eh,? /u, '') : voice.address + ', ' + body;

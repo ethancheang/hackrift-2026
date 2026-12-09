@@ -4,6 +4,10 @@ import { originalRole } from './role-candidates.mjs';
 const words = value => value.normalize('NFKC').toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
 const spokenPunctuation = text => text.replace(/\s*\u2014\s*/gu, ', ');
 
+export function tidyNpcLine(line) {
+  return line.replace(/(\b(?:at|with|for) )([^.!?,;]+?) \1\2(?=(?: (?:leh|ah|right))?[.!?]?$)/iu, '$1$2');
+}
+
 // Do not shorten a named project or employer to remove the player's surname.
 // A different credit can be spoken; the untouched original remains in the citation.
 export function npcVoice({ firstName, displayName, nameVariants = [] }) {

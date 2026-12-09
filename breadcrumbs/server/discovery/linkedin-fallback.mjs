@@ -2,6 +2,7 @@ import { claimId, eligiblePublicPassage, normaliseClaim } from './discover.mjs';
 import { linkedInActivityId, profileKey } from './profile.mjs';
 import { publicSourceUrl } from './public-source.mjs';
 import { signedAffiliation } from './affiliation.mjs';
+import { originalRole } from './role-candidates.mjs';
 
 const action = /^I (?:currently |recently |previously |also )?(?:(?:am|was) (?:(?:a|an|the) |(?:studying|enrolled|part of)\b)|(?:work(?:ed)?|interned|teach|taught|study|studied|graduated|volunteer(?:ed)?|serve(?:d)?|presented|built|created|designed|developed|founded|co-founded|led|organised|launched|published|wrote|completed|joined|won|participated|attended|enjoy|play(?:ed)?)\b)/iu;
 const section = /^(?:#{1,6}\s*)?(?:About|Summary)\s*$/iu;
@@ -86,7 +87,10 @@ export function npcFindingCandidates(rows, name, focus) {
   const personal = [], linkedIn = [], publicCredits = [];
   for (const row of independent) {
     const statement = linkedInStatementFor(row, name);
-    const key = statement ? normaliseClaim(statement).replace(/^i (?:also |recently )?/u, '')
+    const role = row.category === 'employer' && row.sources.map(source =>
+      originalRole(source, source.matchedName ?? row.matchedName ?? name)).find(Boolean);
+    const period = row.claim.match(/\b(?:formerly|previously|was|worked|served|(?:19|20)\d{2})\b/giu)?.join(' ').toLowerCase() ?? '';
+    const key = role ? JSON.stringify([role, period]) : statement ? normaliseClaim(statement).replace(/^i (?:also |recently )?/u, '')
       .replace(/^(?:developed|created|built) (?:the |a |an )?/u, 'built ')
       .replace(/^(?:presented|demonstrated|showcased) (?:the |a |an )?/u, 'presented ') : normaliseClaim(row.claim);
     if (row.personalReview?.eligible) personal.push({ row, key });
