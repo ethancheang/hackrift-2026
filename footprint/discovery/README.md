@@ -5,9 +5,9 @@ Start with the [live search notebook](../../live_search.ipynb). It is a client o
 ## Run a local review
 
 1. Use Node.js 24.18.0 and a Python 3 Jupyter kernel with IPython. For a new Python environment, run `python -m pip install jupyterlab ipykernel`. Open the notebook from the checkout in VS Code or run `python -m jupyterlab live_search.ipynb` from the repository root.
-2. For live use, set `ADAPTION_API_KEY` in the environment or copy the adjacent `.env.example` to `.env.local` and enter your free-tier key there. Exa receives the quoted name and public search terms through its keyless hosted MCP endpoint. Adaption’s `gemma-4-26b-a4b-it` receives question-topic counts and the evidence needed for selection and grounding. Access and free allowances depend on the providers. Use an account with charging disabled for free-only runs.
-3. Choose `MODE = "live"`, select **Run All**, and enter your own name and consent when prompted. If the originals point to one profile, review its findings straight away. Where the evidence leaves competing profiles, an NPC can ask up to two questions about a public event, project, or group. Reply **Not sure** or press Enter to finish the questions and review the leading profile’s provisional findings. For each finding, enter **mine**, **wrong**, or **unsure**.
-4. To rehearse offline, use `MODE = "fictional"`. Enter *Harbour Showcase* and then *Lantern Loop* to see two questions and three independently reviewable passages from the fictional programme. *Paper Atlas* as the first answer selects the other namesake in a single question.
+2. For live use, set `EXA_API_KEY` and `ADAPTION_API_KEY` in the environment or copy the adjacent `.env.example` to `.env.local` and enter your keys there. Exa receives the quoted name and public search terms. An Exa key uses your account’s allowance. Keyless requests share the free service limit. Adaption’s `gemma-4-26b-a4b-it` receives the eligible public options for a question and the evidence needed for selection and grounding. Access and free allowances depend on the providers. Use an account with charging disabled for free-only runs.
+3. Choose `MODE = "live"`, select **Run All**, and enter your own name and consent when prompted. If the originals point to one profile, review its findings straight away. Where the evidence leaves competing profiles, an NPC can ask up to two questions about a public event, project, or group. Each Singlish question addresses the player by their full name and asks about a specific public credit. Reply **yes** or **no**. Other replies keep the current question open. For each finding, enter **mine**, **wrong**, or **unsure**.
+4. To rehearse offline, use `MODE = "fictional"`. The example contains two namesakes. Try **yes**, then run the example again with **no** to compare which credits remain.
 
 The workflow keeps the run in memory. Jupyter can save cell outputs. Use a working copy under the ignored `build/` directory to keep private results, or clear outputs and any personal input before saving the shared notebook. The automated tests run without credentials or network access.
 
@@ -50,12 +50,12 @@ Start the workflow in the background at game entry so the player can roam. Keep 
 | Value | Consumer behaviour |
 | --- | --- |
 | `status` | `idle` or `searching` allows play to continue. At `question`, present the current prompt. `complete` and `incomplete` both allow review of the available findings. A completed search can return zero. `ended` closes the session. |
-| `prompt` | `{id, number, question, origin}`. Render the supplied wording only when the state is `question`. Origin is `model`, `fallback`, or `fictional`. If the first clue still fits competing profiles, a second question can ask what distinguishes them. A reply of **Not sure** or a blank answer ends the interview. |
+| `prompt` | `{id, number, question, origin}`. Render the supplied wording only when the state is `question`. Origin is `model`, `fallback`, or `fictional`. Submit **yes** or **no**. A second question can distinguish profiles still competing after the first reply. A blank or unrecognised reply returns `false` and leaves the same prompt open. |
 | `findings[]` | Up to three distinct findings for the leading candidate. Each has `id`, `category`, `claim`, `line`, `attribution`, and `sources[]`. Every source carries a publisher label, a URL or fictional reference, and the supporting passage. Render the line as plain text and retain the source beside it. |
-| `attribution` | `direct` means the original supports the claim, the full name and clue align, and the leading candidate has stronger evidence. `provisional` means the NPC attributes the claim to the source and the person could be a namesake. |
+| `attribution` | `direct` means the original supports the claim, the full name appears, and the player recognised its distinguishing credit. `provisional` means the NPC attributes the claim to the source and the person could be a namesake. |
 | `verdicts` | Map finding IDs to `mine`, `wrong-person`, or `unsure`. Missing verdicts remain `unreviewed`. Call `prepareHandoff` again after a correction. |
 
-The notebook calls `node footprint/discovery/stdio.mjs` and exchanges one JSON command and response per line. Actions are `start`, `answer`, `review`, and `end`. A failed request returns `{ok:false,error}`. The JS interface above also supports taking a snapshot or cancelling an active search without waiting for a network response.
+The notebook calls `node footprint/discovery/stdio.mjs` and exchanges one JSON command and response per line. Actions are `start`, `answer`, `audit`, `review`, and `end`. After matching, `audit` returns the questions and answers, sourced findings, and filtered-out findings. A failed request returns `{ok:false,error}`. The JS interface above also supports taking a snapshot or cancelling an active search without waiting for a network response.
 
 ## Ethan’s integration
 
@@ -72,8 +72,21 @@ Only confirmed **live** findings enter `scoreInputs`. Fictional, unreviewed, rej
 
 ## Evidence and coverage
 
-Discovery checks the original pages for credits containing the complete input name before deciding whether to ask a question. It uses volunteered clues to refine the search and rank competing profiles. If the player is unsure, it presents up to three distinct passages from the leading profile for individual review. Unresolved matches are provisional. If no original contains an eligible credit, the run returns zero findings. A labelled fallback question is available when model wording is unavailable or unsuitable. Provider failures can leave the run incomplete with usable evidence.
+Discovery checks the original pages for credits containing the complete input name before deciding whether to ask a question. A yes retains candidates with evidence for the stated credit. A no removes those candidates. After up to two questions, the workflow presents up to three distinct findings from the leading compatible profile for individual review. Unresolved matches are provisional. If no original contains an eligible credit, the run returns zero findings. A labelled fallback question is available when model wording is unavailable or unsuitable. Provider failures can leave the run incomplete with usable evidence.
 
-When an answer cannot distinguish two candidates, the ranking considers corroborating originals, member links labelled with the full name, and grounded credits. An exact tie keeps the original search order. A provisional finding can still be reviewed and confirmed individually.
+When multiple compatible candidates remain, the ranking considers corroborating originals, member links labelled with the full name, and grounded credits. An exact tie keeps the original search order. A provisional finding can still be reviewed and confirmed individually.
 
 The offline fixture tests the conversation and evidence flow. Accuracy for real names depends on source coverage and namesake ambiguity. When evaluating a live session, count the player’s verdicts and record incomplete coverage separately.
+
+## Local roster review
+
+Use an ignored folder such as `build/roster-review/` for the roster, source checkpoints, and Markdown report. Save `roster.json` there as an array of objects. Each entry takes a `name`, an optional `group`, a supplied organisation or public work `hint`, and an optional public `profileUrl`. Use `searchName` only for a supplied alternate full spelling. The report labels that spelling and keeps the display name in NPC dialogue.
+
+```sh
+node footprint/discovery/roster-review.mjs collect build/roster-review/roster.json
+node footprint/discovery/roster-review.mjs review build/roster-review/roster.json
+node footprint/discovery/roster-review.mjs issue build/roster-review/roster.json 1 1
+node footprint/discovery/roster-review.mjs answer build/roster-review/roster.json 1 1 yes
+```
+
+The driver saves each original search once and writes the current questions to `findings-review.md`. Rerun `review` to resume. Use `issue` to preserve the exact prompt when you ask it. The final command records the reviewer’s actual reply to question 1 for person 1. The Markdown lists every eligible retained and filtered-out credit in the fetched evidence, including its source. Public roster answers are the reviewer’s assessment, separate from a player’s own consent or scoring verdicts.
