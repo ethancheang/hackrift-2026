@@ -17,7 +17,8 @@ test('unsafe, malformed, or unavailable model selections fall back to a sourced 
     const done = id.askNext(original, infer, new AbortController().signal);
     await tick();
     assert.equal(id.prompt.origin, 'fallback');
-    assert.match(id.prompt.question, /Mira Vale/u);
+    assert.match(id.prompt.question, /^Mira,/u);
+    assert.ok(!id.prompt.question.includes('Vale'));
     assert.doesNotMatch(id.prompt.question, /password/u);
     assert.ok(id.answer(id.prompt.promptId, 'no'));
     assert.ok(await done);

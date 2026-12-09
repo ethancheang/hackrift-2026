@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { prepareHandoff } from './handoff.mjs';
 import { createGuidedDiscovery } from './guided.mjs';
 import { selectFindings, collectCandidates, rankCandidates } from './evidence-ranking.mjs';
 import { fictionalSource, createSearchSession } from './workflow.mjs';
@@ -29,7 +30,8 @@ test('a binary encounter disambiguates fictional namesakes and links each reveal
   const play = demo();
   const { prompt } = await start(play);
   assert.equal(prompt.number, 1);
-  assert.match(prompt.question, /Mira Vale/u);
+  assert.match(prompt.question, /^Mira,/u);
+  assert.ok(!prompt.question.includes('Vale'));
   assert.match(prompt.question, /Lantern Loop/u);
   assert.ok(prompt.question.endsWith('?'));
   for (const invalid of ['', 'Not sure', 'yes and no', 'My phone number is 12345678']) {
@@ -42,7 +44,8 @@ test('a binary encounter disambiguates fictional namesakes and links each reveal
   assert.equal(new Set(result.findings.map(r => r.id)).size, 3);
   for (const reveal of result.findings) {
     assert.equal(reveal.attribution, 'direct');
-    assert.match(reveal.line, /Mira Vale/u);
+    assert.match(reveal.line, /^Mira,/u);
+    assert.ok(!reveal.line.includes('Vale'));
     assert.match(reveal.claim, /Lantern Loop/u);
     assert.ok(fictionalSource('lantern-programme').passage.includes(reveal.sources[0].passage));
   }
@@ -219,13 +222,15 @@ test('a legacy two-field search binds its name to every question and sourced rev
   play.start();
   const first = await play.waitForInput();
   assert.equal(first.name, expected);
-  assert.ok(first.prompt.question.includes(expected));
+  assert.ok(first.prompt.question.startsWith(givenName + ','));
+  assert.ok(!first.prompt.question.includes(familyName));
   assert.match(first.prompt.question, /Lantern Loop/u);
   assert.ok(play.answer(first.prompt.id, 'no'));
   const second = await play.waitForInput();
   assert.equal(queries.length, 4);
   assert.equal(second.prompt.number, 2);
-  assert.ok(second.prompt.question.includes(expected));
+  assert.ok(second.prompt.question.startsWith(givenName + ','));
+  assert.ok(!second.prompt.question.includes(familyName));
   assert.match(second.prompt.question, /Paper Atlas/u);
   assert.ok(play.answer(second.prompt.id, 'yes'));
   const result = await play.waitForInput();
@@ -238,17 +243,18 @@ test('a legacy two-field search binds its name to every question and sourced rev
   assert.equal(audit.filteredOut.length, 2);
   assert.equal(audit.findings.length, 1);
   for (const row of [...audit.findings, ...audit.filteredOut]) {
-    assert.ok(row.line.includes(expected));
+    assert.ok(row.line.startsWith(givenName + ','));
+    assert.ok(!row.line.includes(familyName));
     assert.ok(row.sources.every(source => source.passage.includes(expected) && source.url !== publicUrl(4)));
   }
 });
 
 test('a permutation and a shortened query can surface the same full byline without attributing a namesake', async () => {
-  const full = 'Vale Mira Jo', short = 'Mira Vale';
+  const full = 'Vale Mira Kate Jo', short = 'Mira Kate Vale';
   const credit = full + ' built Lantern Loop for the Harbour Showcase.';
   const urls = [publicUrl(1), publicUrl(2)];
   const play = createSearchSession({
-    firstName: 'Mira', middleName: 'Jo', lastName: 'Vale', consent: true,
+    firstName: 'Mira Kate', middleName: 'Jo', lastName: 'Vale', consent: true,
     createDiscovery: (identity, options) => createGuidedDiscovery(identity, {
       ...options,
       async search(query) {
@@ -264,15 +270,19 @@ test('a permutation and a shortened query can surface the same full byline witho
   play.start();
   const state = await play.waitForInput();
   assert.equal(state.status, 'complete');
-  assert.equal(state.name, 'Mira Jo Vale');
+  assert.equal(state.name, 'Mira Kate Jo Vale');
   assert.equal(state.findings.length, 1);
-  assert.ok(state.findings[0].line.includes(state.name));
+  assert.ok(state.findings[0].line.startsWith('Mira Kate,'));
+  assert.ok(!state.findings[0].line.includes('Vale'));
   const [source] = state.findings[0].sources;
   assert.equal(source.passage, credit);
   assert.equal(source.matchedName, full);
+  const handoff = prepareHandoff(state, { [state.findings[0].id]: 'mine' });
+  assert.equal(handoff.scoreInputs[0].claim, credit);
+  assert.deepEqual(handoff.scoreInputs[0].sources, state.findings[0].sources);
   const { bylineSearches } = play.reviewEvidence();
   assert.deepEqual(new Set(bylineSearches.filter(search => !search.leadOnly).map(search => search.name)), new Set([
-    'Mira Jo Vale', 'Vale Mira Jo', 'Jo Mira Vale', 'Mira Vale Jo', 'Jo Vale Mira', 'Vale Jo Mira',
+    'Mira Kate Jo Vale', 'Vale Mira Kate Jo', 'Jo Mira Kate Vale', 'Mira Kate Vale Jo', 'Jo Vale Mira Kate', 'Vale Jo Mira Kate',
   ]));
   assert.ok(bylineSearches.some(search => search.name === short && search.leadOnly && search.returned === 2));
   for (const name of [full, short]) {

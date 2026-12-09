@@ -22,7 +22,8 @@ test('the notebook bridge handles stale replies, per-finding review, and ending 
   const { state: first } = await send({ action: 'start', mode: 'fictional',
     firstName: 'Mira', lastName: 'Vale', nameOrder: 'family-first' });
   assert.equal(first.name, 'Mira Vale');
-  assert.ok(first.prompt.question.includes(first.name));
+  assert.match(first.prompt.question, /^Mira,/u);
+  assert.ok(!first.prompt.question.includes('Vale'));
   assert.equal(first.prompt.number, 1);
   const unclear = await send({ action: 'answer', promptId: first.prompt.id, text: 'Not sure' });
   assert.equal(unclear.ok, false);

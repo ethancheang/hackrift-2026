@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { askGemma } from './adaption.mjs';
-import { discoveryName, discoverySearchNames, matchedFullName } from './full-name.mjs';
+import { discoveryFirstName, discoveryName, discoverySearchNames, matchedFullName } from './full-name.mjs';
 import { exaAccountFailure, fetchExaPage, searchExa } from './exa.mjs';
 import { createFixedProvider as createEvidenceProvider, urlKey } from './provider.mjs';
 import { scopedReviewCredits } from './review-passage.mjs';
@@ -22,7 +22,8 @@ export function createGuidedDiscovery(input, {
   const multipleForms = nameVariants.length > 1 || Boolean(namePlan?.leads.length);
   const { profileUrl } = input;
   const identity = { name, profileUrl };
-  const identify = identityMode === 'name-only' ? createIdentification(name, onQuestion, 'live', multipleForms ? nameVariants : undefined) : null;
+  const identify = identityMode === 'name-only'
+    ? createIdentification(name, onQuestion, 'live', multipleForms ? nameVariants : undefined, discoveryFirstName(input)) : null;
   const { searches, candidates, retrieve, recordStatus } = createRetrieval({ identity, search, now, initialSearches, namePlan });
   const publishersRead = new Set();
   const originalMentions = new Map();

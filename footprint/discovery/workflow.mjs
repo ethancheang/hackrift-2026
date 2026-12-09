@@ -3,7 +3,7 @@ import { askGemma } from './adaption.mjs';
 import { binaryAnswer, reviewPublicEvidence } from './binary-review.mjs';
 import { createExampleDiscovery, exampleName } from './fictional-discovery.mjs';
 import { createGuidedDiscovery } from './guided.mjs';
-import { discoveryName, discoveryNameVariants } from './full-name.mjs';
+import { discoveryFirstName, discoveryName, discoveryNameVariants } from './full-name.mjs';
 import { urlKey } from './provider.mjs';
 
 export { fictionalSource } from './fictional-discovery.mjs';
@@ -30,13 +30,18 @@ export function createSearchSession(input) {
   const { consent, mode = 'live', ask = askGemma, createDiscovery } = input;
   if (!['live', 'fictional'].includes(mode)) throw new RangeError('Choose live or fictional mode.');
   if (mode === 'live' && consent !== true) throw new Error('Consent to search your own public footprint is required.');
-  const name = discoveryName(input, mode === 'fictional' ? exampleName : undefined);
+  const defaultName = mode === 'fictional' ? exampleName : undefined;
+  const name = discoveryName(input, defaultName);
+  const firstName = discoveryFirstName(input, defaultName);
   const identity = { name, profileUrl: '' };
-  if (mode === 'live' && input.firstName !== undefined) {
-    const { firstName, middleName, lastName } = input;
+  if (input.firstName !== undefined) {
+    const { middleName, lastName } = input;
     Object.assign(identity, { firstName, middleName, lastName });
+  } else if (input.givenName !== undefined) {
+    const { givenName, familyName } = input;
+    Object.assign(identity, { givenName, familyName });
   }
-  const nameVariants = identity.firstName !== undefined ? discoveryNameVariants(identity) : undefined;
+  const nameVariants = mode === 'live' && identity.firstName !== undefined ? discoveryNameVariants(identity) : undefined;
   const sessionId = randomUUID();
   const listeners = new Set();
   let status = 'idle', prompt = null, findings = [], reason = null;
@@ -67,8 +72,8 @@ export function createSearchSession(input) {
     if (status === 'ended') return;
     status = result?.status === 'complete' ? 'complete' : 'incomplete';
     if (status === 'incomplete') reason = result?.reason || 'provider-failed';
-    audit = reviewPublicEvidence(result ?? {}, name, result?.decisions ?? [], { mode, nameVariants });
-    if (identity.firstName !== undefined) {
+    audit = reviewPublicEvidence(result ?? {}, name, result?.decisions ?? [], { mode, nameVariants, firstName });
+    if (nameVariants) {
       audit.bylineSearches = bylineSearches(result, audit);
     }
     findings = audit.findings.slice(0, 3);
