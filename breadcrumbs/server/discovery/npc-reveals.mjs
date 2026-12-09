@@ -37,8 +37,6 @@ const nameCue = /\b(?:same name|with your name)\b/iu;
 const spokenName = /\bwith your name\b/giu;
 const you = /\b(?:you|your|yours|yourself|u|ur)\b/iu;
 const referenced = /\b(?:same name|source|article|bio(?:graphy)?|page|card|club|credits?|cited|programme|program|schedule|lists?|listed|listing|team|speaker|author|writer|participant|attendee|player|volunteer|organiser|portfolio|report|interview|roster|results?|profile|record|post|account|researcher|graduate|engineer|announcement|project|talk|session|showcase|member)\b/iu;
-const talkCompletion = /\b(?:presented|gave a talk|spoke at|demonstrated|showcased|demoed|attended)\b/iu;
-const speakerListing = /\b(?:listed|named|credited|lists?|names?)(?:\b.{0,95})\b(?:as (?:a |the )?speaker|(?:among|under) (?:the )?speakers)\b/iu;
 // These distinctions often survive a fluent but inaccurate paraphrase.
 const distinctions = [
   /\b(?:won|wins?|winning|winners?|champions?|victory|victorious|took home|bagged|first (?:place|prize)|awarded)\b/iu,
@@ -67,8 +65,6 @@ function localCheck(line, entry, voice, decisions) {
   if (!eligiblePublicPassage(entry.signedCaption ? line.replace(/\bfamily\b/giu, 'group') : line, { maxLength: 290 }) ||
       !line.startsWith(prefix) || forbidden.test(line) || injection.test(line)) return false;
   const spoken = line.slice(prefix.length);
-  if (entry.listedSpeaker && (talkCompletion.test(spoken) || !speakerListing.test(spoken))) return false;
-  if (entry.listedRole && !/\b(?:listed|named|credits?)\b/iu.test(spoken)) return false;
   if (spoken.includes('?') && (!entry.personal || !/^(?:you|your)\b/iu.test(spoken) ||
       !conversationalTag.test(spoken) || spoken.slice(0, -1).includes('?') ||
       /^you (?:know|remember|think|reckon|can tell)\b/iu.test(spoken))) return false;
@@ -159,11 +155,13 @@ function prepare(row, id, options, voice, personal, decisions) {
   if (cardSource) {
     const proof = structuredCardCredits(cardSource.passage, byline, cardSource.url).find(fact => fact.claim === row.claim);
     if (proof) {
-      if (proof.kind === 'listed-speaker') entry.listedSpeaker = true;
-      if (proof.kind === 'listed-role') entry.listedRole = true;
       const line = proof.kind === 'role' ? affiliationFindingLine(proof, voice, personal)
         : findingLine({ passage: proof.claim, category: proof.category, sources }, byline, voice, personal);
-      if (localCheck(line, entry, voice, decisions)) return { entry, line };
+      if (localCheck(line, entry, voice, decisions)) {
+        // Listings establish a published credit, not attendance or current employment.
+        if (proof.kind === 'listed-speaker' || proof.kind === 'listed-role') return { line, reason: 'programme-listing' };
+        return { entry, line };
+      }
     }
   }
   if (row.revealBasis === 'linkedin-fallback' || sources.some(source => source.linkedInSelfStatement)) {
