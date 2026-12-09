@@ -1,3 +1,5 @@
+import { rank } from '../../logic/rank.js';
+
 const coverage = {
   complete: 'Search complete',
   incomplete: 'Search incomplete',
@@ -37,7 +39,20 @@ function sourceItem(source, mode) {
   return item;
 }
 
-function findingItem(finding, heard, mode, ranked) {
+export function rescoreLocked(ranked, lockedIds) {
+  const locked = new Set(lockedIds);
+  const remaining = (ranked ?? []).filter(row => row?.id && !locked.has(row.id)).map(row => ({
+    id: row.id,
+    category: row.category,
+    claim: row.claim,
+    sourceUrl: row.sourceUrl,
+    sourceType: row.sourceType,
+    confidence: row.confidence,
+  }));
+  return rank(remaining);
+}
+
+function findingItem(finding, heard, mode, ranked, onLock) {
   const item = element('li', undefined, 'receipt-finding');
   const category = finding.category ? finding.category.replaceAll('_', ' ') : 'Public finding';
   const context = element('div', undefined, 'receipt-item-context');
@@ -58,6 +73,18 @@ function findingItem(finding, heard, mode, ranked) {
       list.append(...ranked.tips.map(tip => element('li', tip)));
       tips.append(list);
       item.append(tips);
+    }
+    if (onLock) {
+      const lock = element('button', 'I\'ll lock this down', 'ghost');
+      lock.type = 'button';
+      lock.setAttribute('aria-pressed', 'false');
+      lock.addEventListener('click', () => {
+        const pressed = lock.getAttribute('aria-pressed') !== 'true';
+        lock.setAttribute('aria-pressed', String(pressed));
+        item.classList.toggle('receipt-locked', pressed);
+        onLock(finding.id, pressed);
+      });
+      item.append(lock);
     }
   }
   if (heard) item.append(element('blockquote', heard, 'receipt-dialogue'));
@@ -105,10 +132,17 @@ export function showReceipt(receipt, spokenLines) {
       : 'Search coverage was incomplete. This receipt includes the evidence available for this walk.';
     contents.append(element('p', note, 'receipt-note'));
   }
+  const locked = new Set();
   const rankedById = new Map((receipt.ranked ?? []).map(row => [row.id, row]));
   if (findings.length) {
     const list = element('ol', undefined, 'receipt-list');
-    list.append(...findings.map(finding => findingItem(finding, spokenLines.get(finding.id), receipt.mode, rankedById.get(finding.id))));
+    list.append(...findings.map(finding => findingItem(
+      finding,
+      spokenLines.get(finding.id),
+      receipt.mode,
+      rankedById.get(finding.id),
+      (id, pressed) => { if (pressed) locked.add(id); else locked.delete(id); },
+    )));
     contents.append(list);
   } else {
     contents.append(element('p', emptyReason(receipt), 'receipt-empty'));
@@ -121,11 +155,27 @@ export function showReceipt(receipt, spokenLines) {
     footer.append(score);
     if (BAND_LINE[receipt.band]) footer.append(element('p', BAND_LINE[receipt.band], 'receipt-band'));
   }
+  const actions = element('div', undefined, 'menu-actions');
+  if (Number.isFinite(receipt.score) && receipt.ranked?.length) {
+    const rescore = element('button', 'See new score', 'ghost');
+    rescore.type = 'button';
+    rescore.addEventListener('click', () => {
+      const after = rescoreLocked(receipt.ranked, locked);
+      let line = footer.querySelector('.receipt-rescore');
+      if (!line) {
+        line = element('p', undefined, 'receipt-rescore');
+        actions.before(line);
+      }
+      line.textContent = receipt.score + ' → ' + after.score;
+    });
+    actions.append(rescore);
+  }
   const again = element('button', 'Play again');
   again.id = 'again';
   again.type = 'button';
   again.addEventListener('click', () => location.reload());
-  footer.append(again);
+  actions.append(again);
+  footer.append(actions);
   card.classList.add('campus-receipt');
   card.replaceChildren(header, contents, footer);
   result.setAttribute('aria-labelledby', heading.id);

@@ -21,6 +21,7 @@ const PUBLIC = new Set([
   '/client/api/campus-session.js',
   '/client/campus/game.js', '/client/campus/world.js', '/client/campus/world-floorplan.js',
   '/client/ui/campus-receipt.js', '/client/ui/campus-ui.css',
+  '/logic/rank.js', '/shared/findings.js',
   '/data/campus-layout.json',
 ]);
 const campus = createCampusHandler({ voices: VOICES, synthesise: KEY ? synthesiseSpeech : undefined });
