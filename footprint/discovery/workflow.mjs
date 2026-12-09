@@ -4,6 +4,7 @@ import { binaryAnswer, reviewPublicEvidence } from './binary-review.mjs';
 import { createExampleDiscovery, exampleName } from './fictional-discovery.mjs';
 import { createGuidedDiscovery } from './guided.mjs';
 import { discoveryFirstName, discoveryName, discoveryNameVariants } from './full-name.mjs';
+import { validateConfirmedSourceUrls } from './confirmed-sources.mjs';
 import { urlKey } from './provider.mjs';
 
 export { fictionalSource } from './fictional-discovery.mjs';
@@ -34,6 +35,9 @@ export function createSearchSession(input) {
   const name = discoveryName(input, defaultName);
   const firstName = discoveryFirstName(input, defaultName);
   const identity = { name, profileUrl: '' };
+  if (mode === 'live' && input.confirmedSourceUrls !== undefined) {
+    identity.confirmedSourceUrls = validateConfirmedSourceUrls(input.confirmedSourceUrls);
+  }
   if (input.firstName !== undefined) {
     const { middleName, lastName } = input;
     Object.assign(identity, { firstName, middleName, lastName });
@@ -93,7 +97,7 @@ export function createSearchSession(input) {
     status = 'searching';
     try {
       const create = createDiscovery ?? (mode === 'fictional' ? createExampleDiscovery : createGuidedDiscovery);
-      engine = create(identity, { identityMode: 'name-only', onQuestion: showQuestion, ask, sessionId });
+      engine = create(identity, { identityMode: 'name-only', onQuestion: showQuestion, ask, sessionId, selfSearch: mode === 'live' });
       Promise.resolve(engine.start()).then(searchFinished).catch(() => searchFinished(null));
     } catch {
       searchFinished(null);
