@@ -61,7 +61,12 @@ flowchart LR
   </tr>
 </table>
 
-<p align="center"><img src="docs/images/campus-node.png" alt="The Node plaza in the SIT Punggol floor-plan game map" width="100%"><br><sub>The Node plaza on the measured SIT Punggol map.</sub></p>
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/encounter.png" alt="A stranger asks if the player runs along Punggol Waterway, with Yes and No buttons"><br><sub>A stranger brings up your routine. Is it really you?</sub></td>
+    <td width="50%"><img src="docs/images/debrief.png" alt="Debrief with an exposure score of 58 and findings ranked by harm"><br><sub>The debrief: score, source, why and fix. Choose what to change.</sub></td>
+  </tr>
+</table>
 
 Replay simulates removing the findings you chose to change. It does not change your accounts or delete public posts for you.
 
@@ -130,12 +135,26 @@ Only the consenting player is searched, and only public pages. Every finding kee
 
 <sub>Colours: red marks risk, gold marks scoring, green marks a privacy safeguard, and dashed grey marks steps not yet wired into the game.</sub>
 
-## Two maps
+## The campus
 
-| Map | Open locally | Preview |
-|---|---|---|
-| Default campus | [localhost:8765](http://localhost:8765) | [Campus spawn with the SIT sign](docs/images/spawn.png) |
-| Measured SIT Punggol floor-plan map | [localhost:8765/?map=floorplan](http://localhost:8765/?map=floorplan) | [Indoor cutaway after a lift](docs/images/indoor.png) |
+A playable model of SIT Punggol Campus Heart and its neighbourhood.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/plaza.png" alt="Campus plaza with the SIT sign, students and a tower entrance"><br><sub>Campus plaza and the two entrances of each tower.</sub></td>
+    <td width="50%"><img src="docs/images/lounge.png" alt="Student lounge with yellow curved sofas and orange pod chairs under a lit ceiling"><br><sub>Student lounge on L5.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/tutorial-room.png" alt="Tutorial room with tables, computers and a projector screen"><br><sub>Tutorial room with screens and a projector.</sub></td>
+    <td><img src="docs/images/luckin.png" alt="Coffee shop frontage in Punggol Coast Mall with staff behind the counter"><br><sub>Punggol Coast Mall, next to the MRT.</sub></td>
+  </tr>
+</table>
+
+| Area | What is there |
+|---|---|
+| Upper floors | Seminar rooms, lecture theatres, tutorial rooms, a chemistry lab and student lounges, each with a ceiling and lights |
+| Lifts | Lift cores set into the walls, with floor displays; press E to ride |
+| Punggol Coast | The NE18 MRT entrance, Punggol Coast Mall, Playmade and Luckin Coffee with staff, linked by a covered walkway |
 
 ## Run locally
 
@@ -150,7 +169,7 @@ cp .env.example .env
 node server.js
 ```
 
-In PowerShell, use `Copy-Item .env.example .env` for the copy step. Open **http://localhost:8765**, or add **?map=floorplan** for the measured map. Without a key, the game falls back to browser speech where supported.
+In PowerShell, use `Copy-Item .env.example .env` for the copy step. Open **http://localhost:8765**. Without a key, the game falls back to browser speech where supported.
 
 Run the tests from `footprint/`:
 
