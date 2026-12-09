@@ -16,5 +16,5 @@ Answer the player's questions at the end of the walk: What did this session find
 ## Boundaries and open questions
 
 - **Always** preserve mode, coverage, and evidence when the UI is refined. An early exit must not turn the encounter count into an exposure score.
-- **Ask the team** how to display the eventual footprint assessment and which details or source previews can be shown on a projector. The rubric, public display policy, and final layout remain open.
+- **Ask the team** how to display the eventual exposure assessment and which details or source previews can be shown on a projector. The rubric, public display policy, and final layout remain open.
 - **Never** imply that the game removed information or that making a change is required to succeed. Automated remediation is deferred.
