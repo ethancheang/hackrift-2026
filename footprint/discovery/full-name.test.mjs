@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { containsFullName, discoveryName, discoveryNameVariants, discoverySearchNames, findingNamesSubject, matchedFullName } from './full-name.mjs';
+import { containsFullName, discoveryFirstName, discoveryName, discoveryNameVariants, discoverySearchNames, findingNamesSubject, matchedFullName } from './full-name.mjs';
 
 test('first, middle, and last fields generate complete permutations and separate shortened leads', () => {
   const input = { firstName: 'Mira Jo', middleName: 'K.', lastName: 'de O’Vale' };
@@ -30,6 +30,14 @@ test('structured names retain every part and legacy full-name input still works'
   assert.equal(discoveryName({ givenName: 'Mira', familyName: 'A/P Vale' }), 'Mira A/P Vale');
   assert.equal(discoveryName({ givenName: 'Moonlit', familyName: '' }), 'Moonlit');
   assert.equal(discoveryName({ name: '  Legacy Name  ' }), 'Legacy Name');
+});
+
+test('NPC speech preserves a whole entered first name and uses the first word for a literal name', () => {
+  assert.equal(discoveryFirstName({ firstName: ' Mira Jo-Anne ', middleName: 'Fern', lastName: 'de O’Vale' }), 'Mira Jo-Anne');
+  assert.equal(discoveryFirstName({ givenName: 'Mei Lin', familyName: 'Vale' }), 'Mei Lin');
+  assert.equal(discoveryFirstName({ firstName: 'Sol', lastName: '' }), 'Sol');
+  assert.equal(discoveryFirstName({ name: 'Mira Jade Vale' }), 'Mira');
+  assert.equal(discoveryFirstName({}, 'Mira Vale'), 'Mira');
 });
 
 test('incomplete, contradictory, and unsafe name fields fail before search', () => {

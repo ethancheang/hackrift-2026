@@ -24,15 +24,22 @@ function nameParts(input, defaultName) {
   if (name !== undefined && namePhrase(name, 'name') !== canonical) {
     throw new TypeError('The full name must match the first, middle, and last name fields.');
   }
-  return { canonical, ...(structured && { first, middle, last }) };
+  return { canonical, first, middle, last, structured };
 }
 
 export function discoveryName(input, defaultName) {
   return nameParts(input, defaultName).canonical;
 }
 
+// A literal full name has no component boundaries. Use its first word only
+// for NPC speech. The original full name still binds every search and credit.
+export function discoveryFirstName(input, defaultName) {
+  const { canonical, first } = nameParts(input, defaultName);
+  return first ?? canonical.split(/\s/u, 1)[0];
+}
+
 export function discoverySearchNames(input) {
-  const { canonical, first, middle, last } = nameParts(input);
+  const { canonical, first, middle, last, structured } = nameParts(input);
   const full = [canonical], leads = [];
   const seen = new Set([canonical.toLowerCase()]);
   function add(target, parts) {
@@ -40,7 +47,7 @@ export function discoverySearchNames(input) {
     const key = phrase.toLowerCase();
     if (phrase && !seen.has(key)) { seen.add(key); target.push(phrase); }
   }
-  if (first) {
+  if (structured) {
     for (const parts of [[first, middle, last], [last, first, middle], [first, last, middle],
       [middle, first, last], [last, middle, first], [middle, last, first]]) add(full, parts);
     if (middle && last) {
