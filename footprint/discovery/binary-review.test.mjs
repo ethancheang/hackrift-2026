@@ -67,7 +67,7 @@ test('questions use the credited employer, protect unrelated names, and preserve
   assert.equal(supportsProposition(groups.slice(1), q.proposition, name), false);
   const report = reviewPublicEvidence({}, name, [{ ...q, answer: 'yes' }], options);
   assert.equal(report.findings[0].sources[0].passage, quote);
-  assert.equal(report.findings[0].line, 'Mira, this source says you are listed as Director of Creative Services at Lantern House leh.');
+  assert.equal(report.findings[0].line, 'Mira, you are listed as Director of Creative Services at Lantern House leh.');
   assert.ok(!report.findings[0].line.includes('“'));
   assert.equal(report.filteredOut.length, 1);
   assert.match(report.filteredOut[0].reason, /sources do not link/u);
@@ -220,16 +220,16 @@ test('third-party attributions, role cards, and signed posts preserve the specif
     assert.doesNotMatch(finding.line, /Vale|Abdullah/u);
     return finding.line;
   }
-  assert.match(line('World Athletics lists Mira Vale in the 400 m, 200 m, and 100 m.'), /World Athletics lists you in the 400 m, 200 m, and 100 m/u);
+  assert.match(line('World Athletics lists Mira Vale in the 400 m, 200 m, and 100 m.'), /World Athletics lists someone in the 400 m, 200 m, and 100 m/u);
   assert.match(line('The EDCON programme listed Vale Mira on a panel about campus clubs.', 'talk', 'Vale Mira'),
-    /the EDCON programme listed you on a panel about campus clubs/u);
-  assert.match(line('Mira Vale previously served as Deputy Director at Harbour Arts.', 'employer'), /you previously served as Deputy Director at Harbour Arts/u);
-  assert.match(line('Mira Vale describes working as a programme manager at Harbour Arts.'), /you describe working as a programme manager/u);
+    /the EDCON programme listed someone on a panel about campus clubs/u);
+  assert.match(line('Mira Vale previously served as Deputy Director at Harbour Arts.', 'employer'), /someone who previously served as Deputy Director at Harbour Arts/u);
+  assert.match(line('Mira Vale describes working as a programme manager at Harbour Arts.'), /someone who describes working as a programme manager/u);
   const card = line('Mira Vale, Chief Operating Officer ASEAN at MISUMI.AI | TGB', 'employer');
   assert.match(card, /Chief Operating Officer ASEAN at MISUMI\.AI/u);
   assert.doesNotMatch(card, /at TGB/u);
   assert.match(line('Mira Vale - Co-Founder | Stackforce', 'project'), /Co-Founder \| Stackforce/u);
-  assert.match(line('Mira Vale | AI Tinkerers Singapore Member'), /membership listing for AI Tinkerers Singapore/u);
+  assert.match(line('Mira Vale | AI Tinkerers Singapore Member'), /lists a member of AI Tinkerers Singapore/u);
   assert.match(line('Our team showcased a robot at Harbour Festival. | Mira Vale', 'project'), /Our team showcased a robot at Harbour Festival/u);
-  assert.match(line('Mira Vale Bin Abdullah spoke at a workshop.', 'talk'), /speaking credit might be yours/u);
+  assert.match(line('Mira Vale Bin Abdullah spoke at a workshop.', 'talk'), /page includes a speaking credit/u);
 });

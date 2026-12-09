@@ -59,17 +59,17 @@ export function findingLine(row, byline, voice, direct) {
       (secondPerson.has(verb) || /[a-z]{2,}ed$/u.test(verb) || /^co-(?:founded|designed|authored|led)\b/iu.test(predicate) ||
       ['built', 'wrote', 'spoke', 'took', 'won', 'gave', 'led', 'ran', 'said', 'made', 'spent'].includes(verb))) {
       const spoken = spokenPunctuation(head[1] + (secondPerson.get(verb) ?? verb) + predicate.slice(head[0].length));
-      return direct ? `${address}, this source says you ${spoken} leh.` :
-        `${address}, if this write-up is about you, you ${spoken} leh.`;
+      return direct ? `${address}, you ${spoken} leh.` :
+        `${address}, this source credits someone who ${spokenPunctuation(predicate)}.`;
     }
   }
   if (at === 0 && canSay(tail)) {
     const member = /^\s*\|\s*([\p{Lu}][\p{L}\p{M}\d&'’ .-]{2,70}) Member$/u.exec(tail);
     if (member) return direct ? `${address}, this source lists you as a member of ${member[1]} leh.` :
-      `${address}, this might be your membership listing for ${member[1]} leh.`;
+      `${address}, this source lists a member of ${member[1]}.`;
     const title = /^\s*[-:|]\s*((?:co-founder|founder|chair|director|speaker|organiser|president)\s*\|\s*[^|\r\n]{2,70})$/iu.exec(tail);
     if (title && !title[1].includes('\u2014')) {
-      return `${address}, ${direct ? 'this is your listing' : 'this listing might be yours'} leh. It reads “${title[1]}”.`;
+      return `${address}, ${direct ? 'this is your listing leh' : 'look at this listing'}. It reads “${title[1]}”.`;
     }
   }
   // A publisher can credit the subject mid-sentence. Keep the full issuer and
@@ -79,7 +79,8 @@ export function findingLine(row, byline, voice, direct) {
       /^\s+(?:as|in|on|for|among|with)\s+\S/iu.test(tail) && canSay(issuer[1] + tail)) {
     const subject = issuer[1].replace(/^The /u, 'the ');
     const credit = spokenPunctuation(subject + ' ' + issuer[2] + ' you' + tail);
-    return direct ? `${address}, ${credit} leh.` : `${address}, if this listing is yours, ${credit} leh.`;
+    return direct ? `${address}, ${credit} leh.` :
+      `${address}, ${spokenPunctuation(subject + ' ' + issuer[2] + ' someone' + tail)}.`;
   }
   if (at === 0 && row.category === 'employer' && canSay(tail)) {
     const role = originalRole({ url: row.sources[0].url, passage: statement }, byline)?.split('|')[0];
@@ -89,7 +90,7 @@ export function findingLine(row, byline, voice, direct) {
     const credit = /\s(?:at|with|for)\s+\S/iu.test(descriptor) ? descriptor : employer && role + ' at ' + employer;
     if (role && credit) {
       return direct ? `${address}, this source lists you as ${credit} leh.` :
-        `${address}, this might be your listing as ${credit} leh.`;
+        `${address}, the listing gives the role as ${credit}.`;
     }
   }
   const header = row.passage.trim();
@@ -98,10 +99,10 @@ export function findingLine(row, byline, voice, direct) {
     const title = header.slice(0, -endByline.length);
     if (title.length <= 280 && /^(?:I |We |Our team |Just wrapped up |Had the chance to )/iu.test(title) &&
         !/[\r\n\u2014]/u.test(title) && canSay(title)) {
-      return `${address}, ${direct ? 'this is the post linked to your credit' : 'this post might be yours'} leh. It starts, “${title}”`;
+      return `${address}, ${direct ? 'this is the post linked to your credit leh' : 'look at this public post'}. It starts, “${title}”`;
     }
   }
   const label = categories[row.category] ?? 'public credit';
   return direct ? `${address}, the source links this ${label} to you leh.` :
-    `${address}, this ${label} might be yours leh.`;
+    `${address}, this page includes a ${label}.`;
 }

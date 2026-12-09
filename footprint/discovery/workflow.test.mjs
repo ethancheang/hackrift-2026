@@ -297,3 +297,45 @@ test('a live self-search requires explicit consent and a valid exact-phrase name
     assert.throws(() => createSearchSession({ mode: 'live', name: badName, consent: true }), /name/u);
   }
 });
+
+test('the live workflow publishes generated speech alongside its untouched claim and hop audit', async () => {
+  const claim = 'Mira Vale attended the Harbour Robotics Showcase.';
+  const url = publicUrl(1);
+  const log = [];
+  const ask = async (_, data) => {
+    log.push(data.task);
+    return data.task === 'write-reveals' ? { lines: [{ id: 0, line: 'the programme lists an attendee at the Harbour Robotics Showcase.' }] } : { supported: [0] };
+  };
+  const followUpEvidence = [{ status: 'not-linked' }];
+  const play = createSearchSession({ name, consent: true, ask, createDiscovery: () => ({
+    start: async () => ({ status: 'complete', matchesForReview: [{ url, passage: claim }], followUpEvidence }),
+  }) });
+  play.start();
+  const state = await play.waitForInput();
+  const [row] = state.findings;
+  assert.deepEqual(log, ['write-reveals', 'verify-reveals']);
+  assert.equal(row.dialogueStatus, 'generated');
+  assert.equal(row.line, 'Mira, the programme lists an attendee at the Harbour Robotics Showcase.');
+  assert.equal(row.sources[0].passage, claim);
+  assert.deepEqual(play.reviewEvidence().findings, state.findings);
+  assert.deepEqual(play.reviewEvidence().followUpEvidence, followUpEvidence);
+});
+
+test('ending a live session cancels pending dialogue and prevents reopening a completed audit', async () => {
+  const credit = 'Mira Vale attended the Harbour Robotics Showcase.';
+  const started = Promise.withResolvers(), pending = Promise.withResolvers();
+  const play = createSearchSession({ name, consent: true, ask: async (_, __, { signal }) => {
+    started.resolve(signal); return pending.promise;
+  }, createDiscovery: () => ({ start: async () => ({ status: 'complete',
+    matchesForReview: [{ url: publicUrl(1), passage: credit }] }) }) });
+  play.start();
+  const signal = await started.promise;
+  const waiting = play.waitForInput();
+  play.end();
+  assert.equal(signal.aborted, true);
+  assert.equal((await waiting).status, 'ended');
+  pending.resolve({ lines: [] });
+  await tick();
+  assert.equal(play.snapshot().status, 'ended');
+  assert.throws(() => play.reviewEvidence(), /Finish the search/u);
+});

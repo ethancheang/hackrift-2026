@@ -3,6 +3,7 @@ import { askGemma } from './adaption.mjs';
 import { binaryAnswer, reviewPublicEvidence } from './binary-review.mjs';
 import { createExampleDiscovery, exampleName } from './fictional-discovery.mjs';
 import { createGuidedDiscovery } from './guided.mjs';
+import { generateNpcReveals } from './npc-reveals.mjs';
 import { discoveryFirstName, discoveryName, discoveryNameVariants } from './full-name.mjs';
 import { validateConfirmedSourceUrls } from './confirmed-sources.mjs';
 import { urlKey } from './provider.mjs';
@@ -47,6 +48,7 @@ export function createSearchSession(input) {
   }
   const nameVariants = mode === 'live' && identity.firstName !== undefined ? discoveryNameVariants(identity) : undefined;
   const sessionId = randomUUID();
+  const controller = new AbortController();
   const listeners = new Set();
   let status = 'idle', prompt = null, findings = [], reason = null;
   let engine, audit, dismissed = false;
@@ -72,15 +74,21 @@ export function createSearchSession(input) {
     return snapshot();
   }
 
-  function searchFinished(result) {
+  async function searchFinished(result) {
     if (status === 'ended') return;
+    const nextAudit = reviewPublicEvidence(result ?? {}, name, result?.decisions ?? [], { mode, nameVariants, firstName });
+    if (nameVariants) nextAudit.bylineSearches = bylineSearches(result, nextAudit);
+    const selected = nextAudit.findings.slice(0, 3);
+    const reveals = mode === 'live' ? await generateNpcReveals(selected, {
+      ask, signal: controller.signal, displayName: name, firstName, nameVariants,
+      confirmedIds: selected.filter(row => row.playerConfirmedSource).map(row => row.id),
+    }) : selected.map(row => ({ ...row, dialogueStatus: 'source-fallback', dialogueReason: 'offline-fixture' }));
+    if (status === 'ended') return;
+    nextAudit.findings.splice(0, reveals.length, ...reveals);
+    audit = nextAudit;
+    findings = reveals;
     status = result?.status === 'complete' ? 'complete' : 'incomplete';
     if (status === 'incomplete') reason = result?.reason || 'provider-failed';
-    audit = reviewPublicEvidence(result ?? {}, name, result?.decisions ?? [], { mode, nameVariants, firstName });
-    if (nameVariants) {
-      audit.bylineSearches = bylineSearches(result, audit);
-    }
-    findings = audit.findings.slice(0, 3);
     if (!findings.length && !reason) reason = 'no-supported-findings';
     prompt = null;
     engine = null;
@@ -125,10 +133,11 @@ export function createSearchSession(input) {
   function end() {
     if (status === 'ended') return;
     status = 'ended';
+    controller.abort();
     prompt = null;
     findings = [];
     audit = null;
-    engine?.interrupt();
+    engine?.interrupt?.();
     engine = null;
     notify();
   }
