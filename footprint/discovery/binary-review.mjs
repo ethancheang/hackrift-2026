@@ -24,6 +24,7 @@ const activities = [
 ];
 const genericLabel = /^(?:the|by|director|manager|founder|engineer|president|officer|singapore|speaker|programme|author|project|public|linkedin|home|news|about)(?:$| of$)/iu;
 const compound = /(?:[;|!?\r\n]|\b(?:whereas|while|although|but|according to|alongside|thanked|interviewed|introduced)\b)/iu;
+const action = /^(?:[a-z][a-z-]{2,}ed|built|drew|gave|held|led|made|ran|sang|spoke|taught|took|won|wrote)\s+\p{L}/u;
 
 function namedPropositions(row, name) {
   const clean = row.passage.replace(/\[([^\]]+)\]\(https?:\/\/[^\s)]+\)/gu, '$1').replace(/\*\*/gu, '').trim();
@@ -50,8 +51,7 @@ function namedPropositions(row, name) {
   }
   // A brief, attributable verb phrase is still askable for work without a
   // proper title. Keep the wording and the negation from the original.
-  if (clause.length > 4 && clause.length <= 120 && !compound.test(rest) &&
-      /^(?:built|created|designed|developed|worked|presented|demonstrated|took part|studied|graduated|spoke|competed|organised|co-founded|published|authored|won|served|joined|participated|wrote|attended|contributed|volunteered)\s/iu.test(clause)) {
+  if (clause.length > 4 && clause.length <= 120 && !compound.test(rest) && action.test(clause)) {
     items.push({ kind: 'credit', text: clean, predicate: clause });
   }
   return items;
@@ -67,13 +67,13 @@ export function supportsProposition(groups, proposition, name) {
   return groups.some(group => carries(group, proposition, name));
 }
 
-function candidates(result, name, mode, decisions, groups) {
+function candidates(result, name, mode, decisions, groups, unlinkedCopies) {
   if (decisions.length > 2 || decisions.some(({ proposition, question, answer }) =>
     !['yes', 'no'].includes(answer) || !['credit', 'label'].includes(proposition?.kind) ||
     typeof proposition.text !== 'string' || !proposition.text.trim() || typeof question !== 'string')) {
     throw new TypeError('Supply up to two saved questions with a yes or no answer for each.');
   }
-  return rankIdentityCandidates(result, name, mode, groups).map(group => {
+  return rankIdentityCandidates(result, name, mode, groups, unlinkedCopies).map(group => {
     const mismatch = decisions.find(({ proposition, answer }) => carries(group, proposition, name) !== (answer === 'yes'));
     return { group, mismatch };
   });
@@ -148,8 +148,16 @@ function spokenFinding(row, name, displayName, direct) {
     `${displayName}, this could be your public credit leh. ${row.passage}`;
 }
 
+function findingFor(row, name, displayName, direct) {
+  const page = urlKey(row.sources[0].url) ?? row.sources[0].url;
+  return { id: claimId('finding', page + ' ' + row.passage), category: row.category,
+    claim: row.passage, sources: row.sources, line: spokenFinding(row, name, displayName, direct),
+    attribution: direct ? 'direct' : 'provisional' };
+}
+
 export function reviewPublicEvidence(result, name, decisions = [], { displayName = name, mode = 'live', groups } = {}) {
-  const ranked = candidates(result, name, mode, decisions, groups);
+  const unlinkedCopies = [];
+  const ranked = candidates(result, name, mode, decisions, groups, unlinkedCopies);
   const remaining = ranked.filter(row => !row.mismatch);
   const winner = remaining[0]?.group;
   const findings = [], filteredOut = [];
@@ -157,10 +165,7 @@ export function reviewPublicEvidence(result, name, decisions = [], { displayName
     for (const row of group.rows) {
       const direct = group === winner && remaining.length === 1 && row.verified && decisions.some(decision =>
         decision.answer === 'yes' && carries({ rows: [row] }, decision.proposition, name));
-      const line = spokenFinding(row, name, displayName, direct);
-      const page = urlKey(row.sources[0].url) ?? row.sources[0].url;
-      const finding = { id: claimId('finding', page + ' ' + row.passage), category: row.category,
-        claim: row.passage, sources: row.sources, line, attribution: direct ? 'direct' : 'provisional' };
+      const finding = findingFor(row, name, displayName, direct);
       if (group === winner) findings.push(finding);
       else {
         const number = mismatch && decisions.indexOf(mismatch) + 1;
@@ -170,6 +175,10 @@ export function reviewPublicEvidence(result, name, decisions = [], { displayName
         filteredOut.push({ ...finding, reason });
       }
     }
+  }
+  for (const row of unlinkedCopies) {
+    filteredOut.push({ ...findingFor(row, name, displayName, false),
+      reason: 'This copy repeats a credit shared by several profiles. Its source does not establish which profile it belongs to.' });
   }
   const questions = decisions.map(({ question, answer }) => ({ question, answer }));
   return { findings, filteredOut, questions };

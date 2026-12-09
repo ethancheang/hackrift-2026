@@ -76,20 +76,32 @@ function corroborated(group) {
   return publications.reduce((shared, others) => shared.intersection(others)).size === 0;
 }
 
-function withoutReprints(groups) {
+function consolidateReprints(groups, unlinkedCopies) {
   const credits = groups.map(group => new Set(group.rows.map(row => normaliseClaim(row.passage))));
-  return groups.filter((group, i) => {
-    if (group.profile) return true;
-    return !credits.some((other, j) => {
-      if (i === j || !credits[i].isSubsetOf(other)) return false;
-      return groups[j].profile || other.size > credits[i].size || j < i;
-    });
-  });
+  const retained = groups.map((group, i) => Boolean(group.profile) || !credits.some((other, j) =>
+    i !== j && credits[i].isSubsetOf(other) && (groups[j].profile || other.size > credits[i].size || j < i)));
+  for (const [i, group] of groups.entries()) {
+    if (retained[i]) continue;
+    const owners = groups.filter((_, j) => retained[j] && credits[i].isSubsetOf(credits[j]));
+    if (owners.length !== 1) {
+      unlinkedCopies.push(...group.rows);
+      continue;
+    }
+    for (const copy of group.rows) {
+      const original = owners[0].rows.find(row => normaliseClaim(row.passage) === normaliseClaim(copy.passage));
+      for (const source of copy.sources) {
+        if (!original.sources.some(other => other.url === source.url && other.passage === source.passage)) {
+          original.sources.push(source);
+        }
+      }
+    }
+  }
+  return groups.filter((_, i) => retained[i]);
 }
 
 // Player clues take priority. With equal clue support, prefer corroboration,
 // an explicitly named member, and grounded credits, then the search order.
-export function rankCandidates(groups, name, answers) {
+export function rankCandidates(groups, name, answers, unlinkedCopies = []) {
   const clues = [...new Set(answers.map(answer => publicClue(answer, name)).filter(Boolean))];
   const ranked = groups.flatMap(group => separateCredits(group, name)).map(group => {
     const rows = group.rows.map(row => {
@@ -107,7 +119,7 @@ export function rankCandidates(groups, name, answers) {
         });
         if (!together) exact = 1;
       }
-      return { ...row, scores, exact,
+      return { ...row, sources: [...row.sources], scores, exact,
         score: scores.reduce((sum, score) => sum + score, 0) };
     }).sort((a, b) => b.exact - a.exact || b.score - a.score || Number(b.verified) - Number(a.verified));
     // Both clues should co-occur in a single credit before a single page
@@ -117,7 +129,7 @@ export function rankCandidates(groups, name, answers) {
   }).sort((a, b) => b.exact - a.exact || b.score - a.score ||
     Number(b.corroborated) - Number(a.corroborated) || Number(Boolean(b.profile)) - Number(Boolean(a.profile)) ||
     Number(b.rows[0].verified) - Number(a.rows[0].verified));
-  return withoutReprints(ranked);
+  return consolidateReprints(ranked, unlinkedCopies);
 }
 
 function distinctiveLabels(passage, name) {
@@ -152,8 +164,8 @@ function separateCredits(group, name) {
   return partitions.map(({ rows }) => ({ profile: null, rows }));
 }
 
-export function rankIdentityCandidates(result, name, mode, groups) {
-  const ranked = rankCandidates(groups ?? collectCandidates(result, name, mode), name, []);
+export function rankIdentityCandidates(result, name, mode, groups, unlinkedCopies) {
+  const ranked = rankCandidates(groups ?? collectCandidates(result, name, mode), name, [], unlinkedCopies);
   return mode === 'live' ? mergeRoleCandidates(ranked, name) : ranked;
 }
 

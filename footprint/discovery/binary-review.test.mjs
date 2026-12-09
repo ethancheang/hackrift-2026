@@ -79,3 +79,39 @@ test('labels in a heading or someone elseâ€™s credit cannot become the subjectâ€
   }));
   assert.equal(await nextIdentityQuestion({}, name, [], { groups }), null);
 });
+
+const namedCredit = (activity, host, subject = name) => {
+  const passage = subject + ' ' + activity + '.';
+  return { category: 'project', claim: passage, sources: [{ url: 'https://' + host + '/programme', passage }] };
+};
+
+test('a short, named performance credit can distinguish two namesakes with either binary answer', async () => {
+  const result = { findings: [
+    namedCredit('played drums at Winter House', 'winter.example'),
+    namedCredit('performed music at Kite House', 'kite.example'),
+  ] };
+  const q = await nextIdentityQuestion(result, name);
+  assert.equal(q.question, 'Mira Vale, you played drums at Winter House ah?');
+  for (const [answer, index] of [['yes', 0], ['no', 1]]) {
+    const decisions = [{ ...q, answer }];
+    assert.equal(await nextIdentityQuestion(result, name, decisions), null);
+    const audit = reviewPublicEvidence(result, name, decisions);
+    assert.deepEqual(audit.findings.map(row => row.claim), [result.findings[index].claim]);
+    assert.deepEqual(audit.filteredOut.map(row => row.claim), [result.findings[1 - index].claim]);
+  }
+});
+
+test('a repeat citation is retained without creating a candidate and stays unlinked between competing members', async () => {
+  const activity = 'built Lantern Loop';
+  const original = namedCredit(activity, 'winter.example');
+  const copy = namedCredit(activity, 'kite.example');
+  const single = { findings: [original, copy] };
+  assert.equal(await nextIdentityQuestion(single, name), null);
+  assert.deepEqual(reviewPublicEvidence(single, name).findings[0].sources.map(row => row.url),
+    [original.sources[0].url, copy.sources[0].url]);
+  const linked = (slug, host) => namedCredit(activity, host, '[' + name + '](https://github.com/' + slug + ')');
+  const multiple = { findings: [linked('mira-winter', 'winter.example'), linked('mira-spring', 'spring.example'), copy] };
+  const audit = reviewPublicEvidence(multiple, name);
+  assert.ok(audit.findings.every(row => row.sources.length === 1));
+  assert.ok(audit.filteredOut.some(row => row.reason.includes('several profiles') && row.sources[0].url === copy.sources[0].url));
+});
