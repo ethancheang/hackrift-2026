@@ -28,10 +28,10 @@ export function publisher(url) {
 
 function initialQueries({ name, profileUrl }) {
   const who = `"${name}"`;
-  const baseline = [who, profileUrl, 'original work or personal website'].filter(Boolean).join(' ');
+  const baseline = [who, profileUrl, 'original work, staff or alumni biography, or personal website'].filter(Boolean).join(' ');
   return [
     { label: 'Identity and original work', query: baseline,
-      objective: 'Find original personal websites, published work, or first-hand accounts that credit the named person. Prefer the original publisher.' },
+      objective: 'Find original personal sites, published work, staff biographies, or university alumni profiles. Prefer the original publisher and explicit named credits for employment or study.' },
     { label: 'Creative work and interviews', query: `${who} performance exhibition interview video transcript podcast`,
       objective: 'Find creative portfolios, recordings, performance programmes, first-person podcast or video interviews, and exhibition credits. Prefer independent publishers and original transcripts.' },
     { label: 'Clubs, events, and community', query: `${who} community festival volunteering club competition event programme newsletter`,
