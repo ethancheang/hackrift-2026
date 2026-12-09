@@ -1,0 +1,108 @@
+import { discoveryFirstName } from './full-name.mjs';
+import { originalRole } from './role-candidates.mjs';
+
+const words = value => value.normalize('NFKC').toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+const spokenPunctuation = text => text.replace(/\s*\u2014\s*/gu, ', ');
+
+// Do not shorten a named project or employer to remove the player's surname.
+// A different credit can be spoken; the untouched original remains in the citation.
+export function npcVoice({ firstName, displayName, nameVariants = [] }) {
+  const address = firstName ?? discoveryFirstName({ name: displayName });
+  const allowed = new Set(words(address));
+  const names = [displayName, ...nameVariants].filter(Boolean).map(words);
+  const otherNames = new Set(names.flat().filter(word => !allowed.has(word)));
+  return { address, canSay(text) {
+    if (!text) return false;
+    const utterance = words(text);
+    if (utterance.some(word => otherNames.has(word))) return false;
+    const phrase = ' ' + utterance.join(' ') + ' ';
+    return !names.some(parts => parts.length > allowed.size && phrase.includes(' ' + parts.join(' ') + ' '));
+  } };
+}
+
+const questions = {
+  work: ['worked with', 'the organisation'], project: ['worked on', 'the project'],
+  study: ['studied at', 'the institution'], event: ['took part in', 'the event'],
+  present: ['presented', 'the work'], found: ['helped start', 'the organisation'], represented: ['represented', 'the organisation'],
+};
+
+export function questionLine(proposition, voice) {
+  const { address, canSay } = voice;
+  if (proposition.kind === 'label' && Object.hasOwn(questions, proposition.relation)) {
+    const [verb, generic] = questions[proposition.relation];
+    const target = canSay(proposition.text) ? spokenPunctuation(proposition.text) : generic + ' in that source';
+    return `${address}, you ${verb} ${target} ah?`;
+  }
+  return canSay(proposition.predicate) ? `${address}, you ${spokenPunctuation(proposition.predicate)} ah?` :
+    `${address}, is the public credit in that source yours ah?`;
+}
+
+const secondPerson = new Map(Object.entries({
+  is: 'are', was: 'were', has: 'have', leads: 'lead', works: 'work', lists: 'list',
+  serves: 'serve', teaches: 'teach', writes: 'write', researches: 'research', describes: 'describe',
+  studies: 'study', coordinates: 'coordinate', plays: 'play', directs: 'direct',
+}));
+const categories = { project: 'project credit', employer: 'role', school: 'education record', talk: 'speaking credit',
+  publication: 'publication credit', creative: 'creative credit', contribution: 'contribution', community: 'community credit' };
+
+export function findingLine(row, byline, voice, direct) {
+  const { address, canSay } = voice;
+  const statement = row.passage.trim().replace(/[.!]+$/u, '');
+  const at = statement.toLowerCase().indexOf(byline.toLowerCase());
+  const tail = at < 0 ? '' : statement.slice(at + byline.length);
+  if (at === 0 && /^(?:\s|, (?:said\b|also (?:called|known as) ))/iu.test(tail)) {
+    // Skip a parenthetical alias as a unit; the name on the citation stays intact.
+    const predicate = tail.replace(/^, also (?:called|known as) [^,]{1,70},\s*|^, (?=said\b)/iu, '').trimStart();
+    const head = /^((?:(?:previously|formerly|recently|currently|also) )?)([a-z]+)\b/iu.exec(predicate);
+    const verb = head?.[2].toLowerCase();
+    if (verb && head[2] === verb && canSay(predicate) && !/[\r\n]/u.test(predicate) &&
+      (secondPerson.has(verb) || /[a-z]{2,}ed$/u.test(verb) || /^co-(?:founded|designed|authored|led)\b/iu.test(predicate) ||
+      ['built', 'wrote', 'spoke', 'took', 'won', 'gave', 'led', 'ran', 'said', 'made', 'spent'].includes(verb))) {
+      const spoken = spokenPunctuation(head[1] + (secondPerson.get(verb) ?? verb) + predicate.slice(head[0].length));
+      return direct ? `${address}, you ${spoken} leh.` :
+        `${address}, this source credits someone who ${spokenPunctuation(predicate)}.`;
+    }
+  }
+  if (at === 0 && canSay(tail)) {
+    const member = /^\s*\|\s*([\p{Lu}][\p{L}\p{M}\d&'’ .-]{2,70}) Member$/u.exec(tail);
+    if (member) return direct ? `${address}, this source lists you as a member of ${member[1]} leh.` :
+      `${address}, this source lists a member of ${member[1]}.`;
+    const title = /^\s*[-:|]\s*((?:co-founder|founder|chair|director|speaker|organiser|president)\s*\|\s*[^|\r\n]{2,70})$/iu.exec(tail);
+    if (title && !title[1].includes('\u2014')) {
+      return `${address}, ${direct ? 'this is your listing leh' : 'look at this listing'}. It reads “${title[1]}”.`;
+    }
+  }
+  // A publisher can credit the subject mid-sentence. Keep the full issuer and
+  // relationship, and replace only the grammatical object with "you".
+  const issuer = at > 0 && /^([\p{L}\p{N} ’'&.-]{1,75}) (lists?|listed|credits?|credited|names?|named) $/iu.exec(statement.slice(0, at));
+  if (issuer && !/\b(?:not|never|might|may|would|could)\b/iu.test(issuer[1]) &&
+      /^\s+(?:as|in|on|for|among|with)\s+\S/iu.test(tail) && canSay(issuer[1] + tail)) {
+    const subject = issuer[1].replace(/^The /u, 'the ');
+    const credit = spokenPunctuation(subject + ' ' + issuer[2] + ' you' + tail);
+    return direct ? `${address}, ${credit} leh.` :
+      `${address}, ${spokenPunctuation(subject + ' ' + issuer[2] + ' someone' + tail)}.`;
+  }
+  if (at === 0 && row.category === 'employer' && canSay(tail)) {
+    const role = originalRole({ url: row.sources[0].url, passage: statement }, byline)?.split('|')[0];
+    const [descriptor, next] = tail.trim().replace(/^[,:|]\s*/u, '').split(/\s*\|\s*/u);
+    const employer = descriptor.includes(',') ? descriptor.split(',').at(-1).trim() : next;
+    // A trailing site title after a bar cannot replace an employer explicitly named before it.
+    const credit = /\s(?:at|with|for)\s+\S/iu.test(descriptor) ? descriptor : employer && role + ' at ' + employer;
+    if (role && credit) {
+      return direct ? `${address}, this source lists you as ${credit} leh.` :
+        `${address}, the listing gives the role as ${credit}.`;
+    }
+  }
+  const header = row.passage.trim();
+  const endByline = ' | ' + byline;
+  if (header.toLowerCase().endsWith(endByline.toLowerCase())) {
+    const title = header.slice(0, -endByline.length);
+    if (title.length <= 280 && /^(?:I |We |Our team |Just wrapped up |Had the chance to )/iu.test(title) &&
+        !/[\r\n\u2014]/u.test(title) && canSay(title)) {
+      return `${address}, ${direct ? 'this is the post linked to your credit leh' : 'look at this public post'}. It starts, “${title}”`;
+    }
+  }
+  const label = categories[row.category] ?? 'public credit';
+  return direct ? `${address}, the source links this ${label} to you leh.` :
+    `${address}, this page includes a ${label}.`;
+}
