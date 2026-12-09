@@ -3,17 +3,15 @@ import { askGemma } from './adaption.mjs';
 import { binaryAnswer, reviewPublicEvidence } from './binary-review.mjs';
 import { createExampleDiscovery, exampleName } from './fictional-discovery.mjs';
 import { createGuidedDiscovery } from './guided.mjs';
+import { discoveryName } from './full-name.mjs';
 
 export { fictionalSource } from './fictional-discovery.mjs';
 
-export function createSearchSession({ name, consent, mode = 'live', ask = askGemma, createDiscovery }) {
+export function createSearchSession(input) {
+  const { consent, mode = 'live', ask = askGemma, createDiscovery } = input;
   if (!['live', 'fictional'].includes(mode)) throw new RangeError('Choose live or fictional mode.');
-  if (mode === 'fictional') name = exampleName;
   if (mode === 'live' && consent !== true) throw new Error('Consent to search your own public footprint is required.');
-  if (typeof name !== 'string' || name.length > 120 || !/\p{L}/u.test(name) || /[\x00-\x1f\x7f"]/u.test(name)) {
-    throw new TypeError('Enter a name of up to 120 characters without quotation marks or line breaks.');
-  }
-  name = name.trim();
+  const name = discoveryName(input, mode === 'fictional' ? exampleName : undefined);
   const sessionId = randomUUID();
   const listeners = new Set();
   let status = 'idle', prompt = null, findings = [], reason = null;

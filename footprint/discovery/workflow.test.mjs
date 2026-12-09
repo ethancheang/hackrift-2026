@@ -195,42 +195,57 @@ test('a matching search preview without a named original yields no question or r
     ['complete', null, 'no-supported-findings', []]);
 });
 
-test('a session saves both binary answers and reveals only the surviving profile', async () => {
-  const sources = new Map(['Lantern Loop','Paper Atlas','Reed House'].map((activity, i) =>
-    [publicUrl(i + 1), name + ' presented ' + activity + ' at the Harbour Showcase.']));
-  let searches = 0;
-  const play = createSearchSession({ name, consent: true, createDiscovery: (identity, options) =>
-    createGuidedDiscovery(identity, { ...options,
-      search: async () => {
-        searches++;
-        return [...sources.keys()].map(url => ({ url, title: name + ' exhibition programme' }));
-      },
-      read: async url => sources.get(url),
-      ask: async (_instruction, data) => {
-        if (data.options) return { option: 0 };
-        if (data.pages) return { selections: [{ page: 0, excerpt: 0, category: 'project' }] };
-        return { supportedIds: data.findings.map(row => row.id) };
-      },
-    }),
+for (const nameOrder of ['given-first', 'family-first']) {
+  test(nameOrder + ' reaches every query, question, original, and reveal', async () => {
+    const givenName = 'Mira Jo-Anne', familyName = 'de O’Vale';
+    const givenFirst = givenName + ' ' + familyName, familyFirst = familyName + ' ' + givenName;
+    const expected = nameOrder === 'given-first' ? givenFirst : familyFirst;
+    const reverse = nameOrder === 'given-first' ? familyFirst : givenFirst;
+    const sources = new Map(['Lantern Loop', 'Paper Atlas', 'Reed House'].map((activity, i) =>
+      [publicUrl(i + 1), expected + ' presented ' + activity + ' at the Harbour Showcase.']));
+    sources.set(publicUrl(4), reverse + ' presented Glass Theatre at the Harbour Showcase.');
+    const queries = [];
+    const play = createSearchSession({ givenName, familyName, nameOrder, consent: true,
+      createDiscovery: (identity, options) => createGuidedDiscovery(identity, { ...options,
+        search: async query => {
+          queries.push(query);
+          return [...sources.keys()].map(url => ({ url, title: expected + ' exhibition programme' }));
+        },
+        read: async url => sources.get(url),
+        ask: async (_instruction, data) => {
+          if (data.options) return { option: 0 };
+          if (data.pages) return { selections: [{ page: 0, excerpt: 0, category: 'project' }] };
+          return { supportedIds: data.findings.map(row => row.id) };
+        },
+      }),
+    });
+    play.start();
+    const first = await play.waitForInput();
+    assert.equal(first.name, expected);
+    assert.ok(first.prompt.question.includes(expected));
+    assert.match(first.prompt.question, /Lantern Loop/u);
+    assert.ok(play.answer(first.prompt.id, 'no'));
+    const second = await play.waitForInput();
+    assert.equal(queries.length, 4);
+    assert.equal(second.prompt.number, 2);
+    assert.ok(second.prompt.question.includes(expected));
+    assert.match(second.prompt.question, /Paper Atlas/u);
+    assert.ok(play.answer(second.prompt.id, 'yes'));
+    const result = await play.waitForInput();
+    assert.equal(result.status, 'complete');
+    assert.equal(queries.length, 5);
+    assert.ok(queries.every(query => query.includes('"' + expected + '"') && !query.includes(reverse)));
+    assert.match(result.findings[0].line, /Paper Atlas/u);
+    const audit = play.reviewEvidence();
+    assert.deepEqual(audit.questions.map(q => q.answer), ['no', 'yes']);
+    assert.equal(audit.filteredOut.length, 2);
+    assert.equal(audit.findings.length, 1);
+    for (const row of [...audit.findings, ...audit.filteredOut]) {
+      assert.ok(row.line.includes(expected));
+      assert.ok(row.sources.every(source => source.passage.includes(expected) && source.url !== publicUrl(4)));
+    }
   });
-  play.start();
-  const first = await play.waitForInput();
-  assert.match(first.prompt.question, /Lantern Loop/u);
-  assert.ok(play.answer(first.prompt.id, 'no'));
-  const second = await play.waitForInput();
-  assert.equal(searches, 4);
-  assert.equal(second.prompt.number, 2);
-  assert.match(second.prompt.question, /Paper Atlas/u);
-  assert.ok(play.answer(second.prompt.id, 'yes'));
-  const result = await play.waitForInput();
-  assert.equal(result.status, 'complete');
-  assert.equal(searches, 5);
-  assert.match(result.findings[0].line, /Paper Atlas/u);
-  const audit = play.reviewEvidence();
-  assert.deepEqual(audit.questions.map(q => q.answer), ['no','yes']);
-  assert.equal(audit.filteredOut.length, 2);
-  assert.equal(audit.findings.length, 1);
-});
+}
 
 test('a live self-search requires explicit consent and a valid exact-phrase name', () => {
   assert.throws(() => createSearchSession({ mode: 'live', name }), /Consent/u);

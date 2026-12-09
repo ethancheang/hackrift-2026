@@ -17,7 +17,12 @@ test('the notebook bridge handles stale replies, per-finding review, and ending 
   }
 
   assert.equal((await send({ action: 'start', mode: 'live', name: 'Mira Vale', consent: false })).ok, false);
-  const { state: first } = await send({ action: 'start', mode: 'fictional' });
+  const partial = await send({ action: 'start', mode: 'live', consent: true, name: 'Mira Vale', givenName: 'Mira' });
+  assert.match(partial.error, /family name/u);
+  const { state: first } = await send({ action: 'start', mode: 'fictional',
+    givenName: 'Vale', familyName: 'Mira', nameOrder: 'family-first' });
+  assert.equal(first.name, 'Mira Vale');
+  assert.ok(first.prompt.question.includes(first.name));
   assert.equal(first.prompt.number, 1);
   const unclear = await send({ action: 'answer', promptId: first.prompt.id, text: 'Not sure' });
   assert.equal(unclear.ok, false);
@@ -36,5 +41,10 @@ test('the notebook bridge handles stale replies, per-finding review, and ending 
   assert.equal(handoff.findings[1].review, 'unreviewed');
   assert.equal((await send({ action: 'end' })).state.status, 'ended');
   assert.equal((await send({ action: 'review', reviews })).ok, false);
+  const reversed = await send({ action: 'start', mode: 'fictional',
+    givenName: 'Mira', familyName: 'Vale', nameOrder: 'family-first' });
+  assert.equal(reversed.state.name, 'Vale Mira');
+  assert.equal(reversed.state.prompt, null);
+  assert.deepEqual(reversed.state.findings, []);
   child.stdin.end();
 });

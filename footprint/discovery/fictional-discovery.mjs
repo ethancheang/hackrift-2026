@@ -25,8 +25,8 @@ export function fictionalSource(slug) {
 
 // Rehearse with two fictional namesakes and an offline copy of each programme.
 // The search session asks, ranks, and cites these just as it does live results.
-export function createExampleDiscovery(_identity, { onQuestion, shouldClarify = () => Object.keys(programmes).length > 1 } = {}) {
-  const identification = createIdentification(exampleName, onQuestion, 'fictional');
+export function createExampleDiscovery({ name = exampleName }, { onQuestion, shouldClarify = () => Object.keys(programmes).length > 1 } = {}) {
+  const identification = createIdentification(name, onQuestion, 'fictional');
   const controller = new AbortController();
   const findings = Object.entries(programmes).flatMap(([slug, { credits }]) => credits.map(claim => ({
     category: 'project', claim, sources: [{ url: 'fixture:' + slug, passage: claim }],

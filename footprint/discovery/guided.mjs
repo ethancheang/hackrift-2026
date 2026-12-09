@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { askGemma } from './adaption.mjs';
-import { shouldClarifyResult } from './evidence-ranking.mjs';
+import { discoveryName } from './full-name.mjs';
 import { exaAccountFailure, fetchExaPage, searchExa } from './exa.mjs';
 import { createFixedProvider as createEvidenceProvider, urlKey } from './provider.mjs';
 import { scopedReviewCredits } from './review-passage.mjs';
@@ -11,10 +11,12 @@ import { createIdentification } from './identify.mjs';
 const planningInstruction = 'Select one distinctive public work, activity, event, club, or publication title named in the supplied verified passages. Copy the title verbatim. Omit contact details, locations of regular activities, people’s names, and private identifiers. Return only JSON {"clue":"exact title"}, or an empty clue if none qualifies.';
 class OriginalUnavailable extends Error {}
 
-export function createGuidedDiscovery({ name, profileUrl }, {
+export function createGuidedDiscovery(input, {
   search = searchExa, read = fetchExaPage, ask = askGemma, now = () => performance.now(),
-  sessionId = randomUUID(), identityMode = 'profile', onQuestion, shouldClarify = result => shouldClarifyResult(result, name), initialSearches,
+  sessionId = randomUUID(), identityMode = 'profile', onQuestion, shouldClarify = () => true, initialSearches,
 } = {}) {
+  const name = discoveryName(input);
+  const { profileUrl } = input;
   const identity = { name, profileUrl };
   const identify = identityMode === 'name-only' ? createIdentification(name, onQuestion) : null;
   const { searches, candidates, retrieve, recordStatus } = createRetrieval({ identity, search, now, initialSearches });

@@ -1,3 +1,31 @@
+const invalidPhrase = /[\u0000-\u001f\u007f-\u009f\u2028\u2029"]/u;
+
+function namePhrase(value, label) {
+  if (typeof value !== 'string' || value.length > 120 || !/\p{L}/u.test(value) || invalidPhrase.test(value)) {
+    throw new TypeError('Enter a ' + label + ' of up to 120 characters without quotation marks or line breaks.');
+  }
+  return value.normalize('NFC').trim().replace(/\p{Zs}+/gu, ' ');
+}
+
+// Keep the quoted query, the original-page name match, and NPC dialogue on
+// one spelling. A legacy full name cannot supply a missing structured part.
+export function discoveryName({ name, givenName, familyName, nameOrder }, defaultName) {
+  if (givenName === undefined && familyName === undefined && nameOrder === undefined) {
+    return namePhrase(defaultName ?? name, 'name');
+  }
+  const given = namePhrase(givenName, 'given name');
+  const family = familyName === '' ? '' : namePhrase(familyName, 'family name');
+  if (nameOrder !== undefined && !['given-first', 'family-first'].includes(nameOrder)) {
+    throw new TypeError('Choose given-first or family-first for the name order.');
+  }
+  const parts = nameOrder === 'family-first' ? [family, given] : [given, family];
+  const phrase = namePhrase(parts.filter(Boolean).join(' '), 'name');
+  if (name !== undefined && namePhrase(name, 'name') !== phrase) {
+    throw new TypeError('The full name must match the given and family names in the selected order.');
+  }
+  return phrase;
+}
+
 // Search providers may return partial matches even when given a quoted name.
 // Only the visible words in the evidence count towards a quoted-phrase match.
 export function visibleText(text) {

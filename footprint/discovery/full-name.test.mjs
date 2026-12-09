@@ -1,6 +1,29 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { containsFullName, findingNamesSubject } from './full-name.mjs';
+import { containsFullName, discoveryName, findingNamesSubject } from './full-name.mjs';
+
+test('structured names retain every part in the selected public order', () => {
+  const names = { givenName: 'Zoë Jean-Luc', familyName: 'de O’Reed' };
+  assert.equal(discoveryName(names), 'Zoë Jean-Luc de O’Reed');
+  assert.equal(discoveryName({ ...names, nameOrder: 'family-first' }), 'de O’Reed Zoë Jean-Luc');
+  assert.equal(discoveryName({ ...names, name: ' Zoe\u0308   Jean-Luc de O’Reed ' }), 'Zoë Jean-Luc de O’Reed');
+  assert.equal(discoveryName({ givenName: 'Kit (Mei Lin)', familyName: 'Vale' }), 'Kit (Mei Lin) Vale');
+  assert.equal(discoveryName({ givenName: 'Mira', familyName: 'A/P Vale' }), 'Mira A/P Vale');
+  assert.equal(discoveryName({ givenName: 'Moonlit', familyName: '' }), 'Moonlit');
+  assert.equal(discoveryName({ givenName: 'Moonlit', familyName: '', nameOrder: 'family-first' }), 'Moonlit');
+  assert.equal(discoveryName({ name: '  Legacy Name  ' }), 'Legacy Name');
+});
+
+test('incomplete, contradictory, and unsafe name fields fail before search', () => {
+  const fields = { givenName: 'Mira', familyName: 'Vale' };
+  for (const input of [{ givenName: 'Mira' }, { familyName: 'Vale' }, { ...fields, nameOrder: null },
+    { ...fields, nameOrder: 'automatic' }, { ...fields, name: 'Vale Mira' }, { ...fields, givenName: '"Mira' },
+    { ...fields, familyName: 'Va\nle' }, { ...fields, givenName: '1234' }, { ...fields, familyName: null },
+    { ...fields, familyName: '   ' }, { name: 'Mira Vale', nameOrder: 'given-first' },
+    { ...fields, familyName: 'a'.repeat(117) }]) {
+    assert.throws(() => discoveryName({ name: 'Mira Vale', ...input }), /name/u);
+  }
+});
 
 test('the full name is a literal, contiguous phrase in visible text', () => {
   const name = 'Zoë A. O’Reed';
