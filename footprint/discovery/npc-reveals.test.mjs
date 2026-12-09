@@ -168,3 +168,13 @@ test('source-only dialogue needs a grammatical subject and a clear reference', a
     assert.equal(row.dialogueReason, 'invalid-wording');
   }
 });
+
+test('source fallback keeps a past activity in the past and addresses the player naturally', async () => {
+  const claim = 'Vale Mei Lin played badminton in her spare time.';
+  const [finding] = await generateNpcReveals([credit('badminton', { claim, attribution: 'direct',
+    sources: [{ url: 'https://festival.example/programme', passage: claim, matchedName: 'Vale Mei Lin' }] })], {
+    ...name, ask: async () => { throw new Error('Fictional provider outage'); },
+  });
+  assert.equal(finding.dialogueStatus, 'source-fallback');
+  assert.equal(finding.line, 'Mei Lin, you played badminton in your spare time leh.');
+});

@@ -58,7 +58,8 @@ export function findingLine(row, byline, voice, direct) {
     if (verb && head[2] === verb && canSay(predicate) && !/[\r\n]/u.test(predicate) &&
       (secondPerson.has(verb) || /[a-z]{2,}ed$/u.test(verb) || /^co-(?:founded|designed|authored|led)\b/iu.test(predicate) ||
       ['built', 'wrote', 'spoke', 'took', 'won', 'gave', 'led', 'ran', 'said', 'made', 'spent'].includes(verb))) {
-      const spoken = spokenPunctuation(head[1] + (secondPerson.get(verb) ?? verb) + predicate.slice(head[0].length));
+      const spoken = spokenPunctuation(head[1] + (secondPerson.get(verb) ?? verb) + predicate.slice(head[0].length))
+        .replace(/\b(in|during) (?:his|her|their) ((?:spare|free) time)\b/giu, '$1 your $2');
       return direct ? `${address}, you ${spoken} leh.` :
         `${address}, this source credits someone who ${spokenPunctuation(predicate)}.`;
     }
