@@ -8,12 +8,12 @@ export function namedPreview(hit, name) {
   return containsFullName(hit.title ?? '', name) || containsFullName(hit.text ?? '', name);
 }
 
-function prioritiseNamedPreviews(groups, name) {
+function prioritiseNamedPreviews(groups, names) {
   const named = groups.map(() => []);
   const other = groups.map(() => []);
   groups.forEach((group, index) => {
     for (const item of group) {
-      const tier = namedPreview(item.hit, name) ? named : other;
+      const tier = names.some(name => namedPreview(item.hit, name)) ? named : other;
       tier[index].push(item);
     }
   });
@@ -72,12 +72,22 @@ function selectDiverse(groups, limit, publisherCounts) {
   return selected;
 }
 
-export function createRetrieval({ identity, search, now, initialSearches = initialQueries(identity) }) {
+export function createRetrieval({ identity, search, now, initialSearches = initialQueries(identity), namePlan }) {
   const searches = [], candidates = [], selectedKeys = new Set(), publisherCounts = new Map();
+  const names = namePlan ? [...namePlan.full, ...namePlan.leads] : [identity.name];
+  const topics = initialSearches.length ? initialSearches : initialQueries(identity);
+  const opening = !namePlan ? initialSearches : Array.from({ length: Math.max(topics.length, names.length) }, (_, i) => {
+    const topic = topics[i % topics.length];
+    const searchedName = names[i % names.length];
+    const primary = '"' + identity.name + '"', chosen = '"' + searchedName + '"';
+    const query = topic.query.includes(primary) ? topic.query.replace(primary, () => chosen) : chosen + ' ' + topic.query;
+    return { ...topic, query, searchedName, leadOnly: namePlan.leads.includes(searchedName) };
+  });
 
   async function run(spec, signal) {
     const started = now();
     const trace = { started, label: spec.label, query: spec.displayQuery ?? spec.query, status: 'pending', returned: null, elapsedMs: 0 };
+    if (spec.searchedName) Object.assign(trace, { searchedName: spec.searchedName, leadOnly: spec.leadOnly });
     searches.push(trace);
     try {
       const options = { signal, objective: spec.objective, numResults: 8 };
@@ -103,11 +113,15 @@ export function createRetrieval({ identity, search, now, initialSearches = initi
   }
 
   async function retrieve(followUpQuery, { signal }, followUpDisplay = {}) {
-    const plan = !followUpQuery ? initialSearches : [{
+    const plan = !followUpQuery ? opening : [{
       label: followUpQuery === independentQuery(identity.name) ? 'Independent follow-up' : 'Evidence-guided follow-up',
       query: followUpQuery, objective: 'Find additional original writing or first-person audio and video transcripts on the topic. Include an author’s own reflections on mistakes, previous posts, or lessons learned when relevant. Prefer independent and archival publications.',
       ...followUpDisplay }];
-    const groups = await Promise.all(plan.map(spec => run(spec, signal)));
+    const groups = [];
+    for (let index = 0; index < plan.length; index += 4) {
+      signal.throwIfAborted();
+      groups.push(...await Promise.all(plan.slice(index, index + 4).map(spec => run(spec, signal))));
+    }
     signal.throwIfAborted();
     const roundKeys = new Set(selectedKeys);
     function eligible({ hit, candidate }) {
@@ -123,9 +137,23 @@ export function createRetrieval({ identity, search, now, initialSearches = initi
       roundKeys.add(key);
       return [{ key, host: publisher(key), hit, candidate }];
     }
-    const tiers = prioritiseNamedPreviews(groups, identity.name);
     const selection = [];
     const limit = followUpQuery ? 4 : 12;
+    // Read one distinct original per non-empty spelling query before another
+    // query consumes the remaining slots. The same URL is read only once.
+    if (namePlan && !followUpQuery) {
+      for (const [i, group] of groups.entries()) {
+        group.sort((a, b) => Number(namedPreview(b.hit, plan[i].searchedName)) - Number(namedPreview(a.hit, plan[i].searchedName)));
+        while (group.length && selection.length < limit) {
+          const [choice] = eligible(group.shift());
+          if (!choice) continue;
+          selection.push(choice);
+          publisherCounts.set(choice.host, (publisherCounts.get(choice.host) ?? 0) + 1);
+          break;
+        }
+      }
+    }
+    const tiers = prioritiseNamedPreviews(groups, namePlan?.full ?? [identity.name]);
     for (const tier of tiers) {
       const distinct = tier.map(group => group.flatMap(eligible));
       selection.push(...selectDiverse(distinct, limit - selection.length, publisherCounts));

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { askGemma } from './adaption.mjs';
-import { discoveryName } from './full-name.mjs';
+import { discoveryName, discoverySearchNames, matchedFullName } from './full-name.mjs';
 import { exaAccountFailure, fetchExaPage, searchExa } from './exa.mjs';
 import { createFixedProvider as createEvidenceProvider, urlKey } from './provider.mjs';
 import { scopedReviewCredits } from './review-passage.mjs';
@@ -16,10 +16,13 @@ export function createGuidedDiscovery(input, {
   sessionId = randomUUID(), identityMode = 'profile', onQuestion, shouldClarify = () => true, initialSearches,
 } = {}) {
   const name = discoveryName(input);
+  const namePlan = input.firstName !== undefined ? discoverySearchNames(input) : undefined;
+  const nameVariants = namePlan?.full ?? [name];
+  const multipleForms = nameVariants.length > 1 || Boolean(namePlan?.leads.length);
   const { profileUrl } = input;
   const identity = { name, profileUrl };
-  const identify = identityMode === 'name-only' ? createIdentification(name, onQuestion) : null;
-  const { searches, candidates, retrieve, recordStatus } = createRetrieval({ identity, search, now, initialSearches });
+  const identify = identityMode === 'name-only' ? createIdentification(name, onQuestion, 'live', multipleForms ? nameVariants : undefined) : null;
+  const { searches, candidates, retrieve, recordStatus } = createRetrieval({ identity, search, now, initialSearches, namePlan });
   const publishersRead = new Set();
   const originalMentions = new Map();
   let startedAt, stoppedAt, firstVerifiedMs = null, completion;
@@ -29,10 +32,11 @@ export function createGuidedDiscovery(input, {
   let followUpDisplay;
   const elapsed = () => startedAt === undefined ? 0 : Math.round((stoppedAt ?? now()) - startedAt);
 
-  const mentionKey = (url, credit) => identify ? JSON.stringify([urlKey(url), credit.passage, credit.profileLinks ?? []]) : urlKey(url);
+  const mentionKey = (url, credit) => identify ? JSON.stringify([urlKey(url), credit.passage, credit.profileLinks ?? [], credit.matchedName]) : urlKey(url);
   function matchesForReview(findings) {
     const attributed = new Set(findings.flatMap(finding => finding.sources.flatMap(source => identify
-      ? scopedReviewCredits(source.passage, identity).map(credit => mentionKey(source.url, credit)) : [urlKey(source.url)])));
+      ? scopedReviewCredits(source.passage, { name: source.matchedName ?? name, profileUrl }).map(credit =>
+        mentionKey(source.url, { ...credit, matchedName: source.matchedName })) : [urlKey(source.url)])));
     return [...originalMentions].filter(([key]) => !attributed.has(key)).map(([, credit]) => ({ ...credit }));
   }
 
@@ -47,6 +51,7 @@ export function createGuidedDiscovery(input, {
     const findings = state?.findings ?? [];
     return {
       status, reason, findings, firstVerifiedMs, elapsedMs: elapsed(),
+      ...(multipleForms && { nameVariants: [...nameVariants] }),
       matchesForReview: status === 'pending' ? [] : matchesForReview(findings),
       ...(identify?.decisions.length && { decisions: identify.decisions }),
       pendingClarification: identify ? identify.prompt : state?.pendingClarification ?? null,
@@ -71,39 +76,47 @@ export function createGuidedDiscovery(input, {
       inferenceCalls++;
       return ask(instruction, data, { signal });
     };
-    const provider = createEvidenceProvider({
-      evidence: new Map(),
-      broad: true, pageLimit: 12, identityMode, ask: infer,
-      matchContext: identify ? () => identify.context : undefined,
-      reviewNamedCandidates: Boolean(identify),
-      async read(url, options) {
+    const originalCache = new Map();
+    async function readOriginal(url, options) {
+      if (originalCache.has(url)) return originalCache.get(url);
+      signal.throwIfAborted();
+      pageReads++;
+      try {
+        const original = await read(url, options);
         signal.throwIfAborted();
-        pageReads++;
-        try {
-          const original = await read(url, options);
-          signal.throwIfAborted();
-          publishersRead.add(publisher(url));
-          return original;
-        } catch (error) {
-          signal.throwIfAborted();
-          readAccountFailure ??= exaAccountFailure(error);
-          throw new OriginalUnavailable('Original unavailable.');
-        }
-      },
+        publishersRead.add(publisher(url));
+        if (multipleForms) originalCache.set(url, original);
+        return original;
+      } catch (error) {
+        signal.throwIfAborted();
+        readAccountFailure ??= exaAccountFailure(error);
+        throw new OriginalUnavailable('Original unavailable.');
+      }
+    }
+    const provider = createEvidenceProvider({
+      evidence: new Map(), broad: true, pageLimit: 12, identityMode, ask: infer,
+      matchContext: identify ? () => identify.context : undefined,
+      reviewNamedCandidates: Boolean(identify), read: readOriginal,
       search: (_query, options) => retrieve(followUpQuery, options, followUpDisplay),
     });
-    const events = {
+    const eventsFor = (subject, searchHits) => ({
       ...callbacks,
+      searchHits,
       onReviewableOriginal(url, text) {
         if (signal.aborted) return;
-        const credits = scopedReviewCredits(text, bound, Boolean(identify));
+        const credits = scopedReviewCredits(text, subject, Boolean(identify));
         for (const credit of identify ? credits : credits.slice(0, 1)) {
-          originalMentions.set(mentionKey(url, credit), { url, ...credit });
+          const matchedName = multipleForms && matchedFullName(credit.passage, subject.name);
+          const original = { url, ...credit, ...(matchedName && { matchedName }) };
+          originalMentions.set(mentionKey(url, original), original);
         }
       },
       onAssessmentFailure: identify ? () => { assessmentFailed = true; } : undefined,
       onFinding(finding) {
         signal.throwIfAborted();
+        if (multipleForms) {
+          for (const source of finding.sources) source.matchedName = matchedFullName(source.passage, subject.name);
+        }
         callbacks.onFinding(finding);
         for (const source of finding.sources) recordStatus(source.url, 'verified');
         if (session.snapshot().findings.length) firstVerifiedMs ??= elapsed();
@@ -111,19 +124,44 @@ export function createGuidedDiscovery(input, {
       onCandidate(candidate) {
         if (!signal.aborted) recordStatus(candidate.url, candidate.status);
       },
-    };
-    async function runPass() {
-      try { await provider(bound, events); }
+    });
+    async function assess(subject, hits) {
+      try { await provider(subject, eventsFor(subject, hits)); }
       catch (error) {
         if (!(error instanceof OriginalUnavailable)) throw error;
         missingOriginal = true;
+      }
+    }
+    async function runPass() {
+      if (!multipleForms) return assess(bound);
+      const hits = await retrieve(followUpQuery, { signal }, followUpDisplay);
+      const matches = new Map(nameVariants.map(form => [form, []]));
+      for (const hit of hits) {
+        let text;
+        try { text = await readOriginal(hit.url, { signal }); }
+        catch (error) {
+          if (!(error instanceof OriginalUnavailable)) throw error;
+          recordStatus(hit.url, 'unavailable');
+          missingOriginal = true;
+          continue;
+        }
+        const forms = nameVariants.filter(form => matchedFullName(text, form));
+        for (const form of forms) matches.get(form).push(hit);
+        if (!forms.length) {
+          const shortened = namePlan.leads.some(form => matchedFullName(text, form));
+          recordStatus(hit.url, shortened ? 'shortened-name-only' : 'name-mismatch');
+        }
+      }
+      for (const [form, matchedHits] of matches) {
+        if (matchedHits.length) await assess({ ...bound, name: form }, matchedHits);
       }
     }
     await runPass();
     signal.throwIfAborted();
     const firstPass = session.snapshot();
     if (identify) {
-      const baseline = { findings: firstPass.findings, matchesForReview: matchesForReview(firstPass.findings) };
+      const baseline = { findings: firstPass.findings, matchesForReview: matchesForReview(firstPass.findings),
+        ...(multipleForms && { nameVariants: [...nameVariants] }) };
       if (shouldClarify(baseline)) {
         for (let turn = 0; turn < 2; turn++) {
           if (!await identify.askNext(baseline, infer, signal)) break;

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createGuidedDiscovery } from './guided.mjs';
+import { discoverySearchNames } from './full-name.mjs';
 
 test('guided discovery keeps searching when the model returns no usable title for a personal anecdote', async () => {
   const queries = [];
@@ -597,4 +598,71 @@ test('a large multilingual result set stays within the hosted planner budget and
   assert.ok(planningBytes > 0 && planningBytes <= 12288);
   assert.equal(guided.findings.length, 24);
   assert.equal(guided.status, 'complete');
+});
+
+test('each full spelling and shortened lead gets its own bounded search and original-page assessment', async () => {
+  const input = { firstName: 'Mira', middleName: 'Jade', lastName: 'de Vale', profileUrl: '' };
+  const plan = discoverySearchNames(input), all = [...plan.full, ...plan.leads];
+  const pages = new Map(), reads = new Set(), queries = [];
+  let pending = 0, mostPending = 0;
+  const run = createGuidedDiscovery(input, { identityMode: 'name-only', shouldClarify: () => false,
+    search: async query => {
+      const phrase = /^"([^"]+)"/u.exec(query)[1];
+      const i = all.indexOf(phrase);
+      assert.notEqual(i, -1);
+      queries.push(phrase);
+      mostPending = Math.max(mostPending, ++pending);
+      await new Promise(resolve => setImmediate(resolve));
+      pending--;
+      // The first shortened-name query turns up a real full-name byline.
+      // The second returns only the shortened name despite a full-name preview.
+      const actual = i === 6 ? plan.full[2].toUpperCase() : phrase;
+      return [0, 1, 2].map(j => {
+        const url = 'https://festival.example/' + i + '/' + j;
+        pages.set(url, actual + ' presented a lantern project for programme ' + i + '.');
+        return { url, title: phrase, text: plan.full[0] + ' event programme.' };
+      });
+    },
+    read: async url => {
+      assert.ok(!reads.has(url), 'An original URL should be read once.');
+      reads.add(url);
+      return pages.get(url);
+    },
+    ask: async (_instruction, data) => data.pages ? { selections: [{ page: 0, excerpt: 0, category: 'project' }] } :
+      { supportedIds: data.findings.map(finding => finding.id) },
+  });
+  const result = await run.start();
+  assert.equal(result.status, 'complete');
+  assert.deepEqual(queries, all);
+  assert.ok(mostPending <= 4);
+  assert.equal(reads.size, 12);
+  assert.deepEqual(result.nameVariants, plan.full);
+  assert.deepEqual(result.searches.map(s => [s.searchedName, s.leadOnly, s.returned]), all.map((s, i) => [s, i >= 6, 3]));
+  assert.ok(all.every((_, i) => reads.has('https://festival.example/' + i + '/0')));
+  assert.equal(result.candidates.find(c => c.url.endsWith('/7/0')).status, 'shortened-name-only');
+  const supported = result.findings.flatMap(finding => finding.sources);
+  assert.ok(supported.length >= 7);
+  assert.equal(supported.find(s => s.url.endsWith('/6/0')).matchedName, plan.full[2].toUpperCase());
+  assert.ok(supported.every(source => source.passage === pages.get(source.url) && source.passage.startsWith(source.matchedName)));
+  assert.ok(![...supported, ...result.matchesForReview].some(source => source.url.includes('/7/')));
+});
+
+test('one programme can credit two byline orders without mixing their member links', async () => {
+  const input = { firstName: 'Mira', lastName: 'Vale', profileUrl: '' };
+  const url = 'https://arts.example/showcase';
+  let reads = 0;
+  const run = createGuidedDiscovery(input, { identityMode: 'name-only', shouldClarify: () => false,
+    search: async () => [{ url, title: 'Showcase participants' }],
+    read: async () => {
+      reads++;
+      return '[Mira Vale](https://github.com/mira-light) built Lantern Loop.\n\n' +
+        '[Vale Mira](https://github.com/vale-paper) presented Paper Atlas.';
+    },
+    ask: async (_instruction, data) => data.pages ? { selections: [] } : { supportedIds: [] },
+  });
+  const result = await run.start();
+  assert.equal(reads, 1);
+  assert.deepEqual(result.matchesForReview.map(row => [row.matchedName, row.profileLinks]), [
+    ['Mira Vale', ['https://github.com/mira-light']], ['Vale Mira', ['https://github.com/vale-paper']],
+  ]);
 });

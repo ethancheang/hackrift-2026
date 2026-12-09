@@ -31,13 +31,13 @@ export function createFixedProvider({ search = searchExa, read = fetchExaPage,
   ask = askGemma, reviewedSources = [], evidence, broad = false, pageLimit = 5, identityMode = 'profile', matchContext,
   reviewNamedCandidates = false } = {}) {
   if (!Number.isInteger(pageLimit) || pageLimit < 1 || pageLimit > 40) throw new RangeError('Page limit must be between 1 and 40.');
-  return async function fixedDiscovery(identity, { signal, onFinding, clarify, onCandidate, onReviewableOriginal, onAssessmentFailure }) {
+  return async function fixedDiscovery(identity, { signal, onFinding, clarify, onCandidate, onReviewableOriginal, onAssessmentFailure, searchHits }) {
     signal.throwIfAborted();
     const { name, profileUrl } = identity;
     if (!validDiscoveryProfile(profileUrl, identityMode) || typeof name !== 'string' || !name.trim()) throw new Error('Invalid discovery identity.');
     const nameOnly = identityMode === 'name-only';
     const query = [`"${name}"`, profileUrl, 'public projects, presentations, and publications'].filter(Boolean).join(' ');
-    const hits = await search(query, { signal });
+    const hits = searchHits ?? await search(query, { signal });
     const useAnswer = broad && nameOnly && typeof matchContext === 'function';
     const candidateReview = useAnswer && reviewNamedCandidates;
     const clue = useAnswer ? publicClue(matchContext(), name) : '';
