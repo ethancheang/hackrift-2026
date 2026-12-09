@@ -19,7 +19,7 @@
 
 ---
 
-A tagged photo, a running route, a workplace on a profile. In the AI era, a stranger can join scattered public details in seconds and use them for scams, impersonation or stalking. This game is for every Singaporean: see what your own trail reveals, learn how to remove it, and choose what stays public. The aim is a safer online Singapore.
+A tagged photo, a running route, a workplace on a profile. In the AI era, a stranger can join scattered public details in seconds and use them for scams, impersonation or stalking. This is not hypothetical: Singapore lost about **S$913 million to scams in 2025** across 37,308 cases, and government impersonation scams more than doubled ([SPF Annual Scam and Cybercrime Brief 2025](https://www.police.gov.sg/-/media/SPF/Advisories/Scams/Annual-Scam-and-Cybercrime-Brief-2025.pdf)). This game is for every Singaporean: see what your own trail reveals, learn how to remove it, and choose what stays public. The aim is a safer online Singapore.
 
 **Demo status:** the game uses a fictional sample profile. The Exa and Gemma self-search pipeline is built on its own branch, but is not yet wired into the game. No live search runs in this demo.
 
