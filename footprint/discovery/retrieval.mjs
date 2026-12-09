@@ -72,7 +72,7 @@ function selectDiverse(groups, limit, publisherCounts) {
   return selected;
 }
 
-export function createRetrieval({ identity, search, now }) {
+export function createRetrieval({ identity, search, now, initialSearches = initialQueries(identity) }) {
   const searches = [], candidates = [], selectedKeys = new Set(), publisherCounts = new Map();
 
   async function run(spec, signal) {
@@ -103,7 +103,7 @@ export function createRetrieval({ identity, search, now }) {
   }
 
   async function retrieve(followUpQuery, { signal }, followUpDisplay = {}) {
-    const plan = !followUpQuery ? initialQueries(identity) : [{
+    const plan = !followUpQuery ? initialSearches : [{
       label: followUpQuery === independentQuery(identity.name) ? 'Independent follow-up' : 'Evidence-guided follow-up',
       query: followUpQuery, objective: 'Find additional original writing or first-person audio and video transcripts on the topic. Include an author’s own reflections on mistakes, previous posts, or lessons learned when relevant. Prefer independent and archival publications.',
       ...followUpDisplay }];

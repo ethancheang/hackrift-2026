@@ -13,11 +13,11 @@ class OriginalUnavailable extends Error {}
 
 export function createGuidedDiscovery({ name, profileUrl }, {
   search = searchExa, read = fetchExaPage, ask = askGemma, now = () => performance.now(),
-  sessionId = randomUUID(), identityMode = 'profile', onQuestion, shouldClarify = result => shouldClarifyResult(result, name),
+  sessionId = randomUUID(), identityMode = 'profile', onQuestion, shouldClarify = result => shouldClarifyResult(result, name), initialSearches,
 } = {}) {
   const identity = { name, profileUrl };
   const identify = identityMode === 'name-only' ? createIdentification(name, onQuestion) : null;
-  const { searches, candidates, retrieve, recordStatus } = createRetrieval({ identity, search, now });
+  const { searches, candidates, retrieve, recordStatus } = createRetrieval({ identity, search, now, initialSearches });
   const publishersRead = new Set();
   const originalMentions = new Map();
   let startedAt, stoppedAt, firstVerifiedMs = null, completion;
