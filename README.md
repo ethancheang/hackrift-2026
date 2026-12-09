@@ -63,7 +63,7 @@ flowchart LR
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/encounter.png" alt="A stranger asks if the player runs along Punggol Waterway, with Yes and No buttons"><br><sub>A stranger brings up your routine. Is it really you?</sub></td>
+    <td width="50%"><img src="docs/images/encounter.png" alt="A stranger outside SIT W3 says the player's birthday out loud"><br><sub>A stranger outside SIT W3 knows your birthday.</sub></td>
     <td width="50%"><img src="docs/images/debrief.png" alt="Debrief with an exposure score of 58 and findings ranked by harm"><br><sub>The debrief: score, source, why and fix. Choose what to change.</sub></td>
   </tr>
 </table>
