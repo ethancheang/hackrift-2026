@@ -26,25 +26,21 @@ A tagged photo, a running route, a workplace on a profile. In the AI era, a stra
 ## How a run works
 
 ```mermaid
-flowchart TD
-  A([Enter name and LinkedIn]) --> B{Consent:<br/>search yourself only?}
-  B -- No --> X([Nothing runs])
-  B -- Yes --> C[Search public sources]
-  C --> D[Rank findings by harm]
-  D --> E[Three strangers reveal<br/>findings, worst last]
-  E --> F{Is this you?}
-  F -- Not me --> G[Dropped, not counted]
-  F -- Yes or unsure --> H[Exposure meter rises]
-  G --> I[Debrief: score, source,<br/>why and fix]
-  H --> I
-  I --> J{Keep or change?}
-  J -- Change --> K[Replay with changes]
-  K --> E
-  J -- Keep --> L([Done])
-  classDef red fill:#b3261e,stroke:#7a1f17,color:#fff
-  classDef gold fill:#f2a93b,stroke:#7a3f12,color:#17202a
-  class E,H red
-  class I,K gold
+flowchart LR
+    subgraph S1["Before you play"]
+        A["Your name<br/>and LinkedIn"] --> B{"Search<br/>yourself only?"}
+    end
+    subgraph S2["On campus"]
+        C["Search and rank<br/>public findings"] --> D["Three strangers<br/>say them, worst last"]
+        D --> E{"Is this you?"}
+    end
+    subgraph S3["Debrief"]
+        F["Score, source,<br/>why and fix"] --> G{"Keep or<br/>change?"}
+    end
+    B -- "yes" --> C
+    E -- "yes · meter rises" --> F
+    E -. "not me · dropped" .-> F
+    G -- "change · replay" --> D
 ```
 
 <table>
@@ -65,25 +61,19 @@ Replay simulates removing the findings you chose to change. It does not change y
 ## How scoring works
 
 ```mermaid
-flowchart TD
-  F[Finding: category, source URL, confidence] --> V{Valid finding and<br/>confidence at least 0.5?}
-  V -- No --> R([Rejected, counts for nothing])
-  V -- Yes --> B["Base = category severity (1-10)<br/>x confidence x 10"]
-  B --> C{Risky combination<br/>present?}
-  C -- "Home area + routine" --> P1["+20 · stalking"]
-  C -- "Full name + date of birth" --> P2["+20 · identity theft"]
-  C -- "Employer + full name" --> P3["+15 · targeted phishing"]
-  C -- None --> S
-  P1 --> S["Vulnerability = base + bonus<br/>capped at 100"]
-  P2 --> S
-  P3 --> S
-  S --> T["Tier: high 70+ · medium 40+ · low"]
-  S --> SUM["Exposure score =<br/>sum of vulnerabilities / 600 x 100, capped at 100"]
-  SUM --> BAND["Band: high 60+ · medium 30+ · low"]
-  classDef red fill:#b3261e,stroke:#7a1f17,color:#fff
-  classDef gold fill:#f2a93b,stroke:#7a3f12,color:#17202a
-  class P1,P2,P3 red
-  class SUM,BAND gold
+flowchart LR
+    subgraph CHECK["1 · Check"]
+        F["Finding<br/>category · source · confidence"]
+    end
+    subgraph EACH["2 · Score each finding"]
+        B["Severity 1–10<br/>× confidence × 10"] --> P["+ combo bonus<br/>capped at 100"]
+    end
+    subgraph ALL["3 · Exposure score"]
+        S["Sum ÷ 600 × 100<br/>capped at 100"] --> BAND["Band<br/>high 60+ · medium 30+ · low"]
+    end
+    F -- "valid and confidence ≥ 0.5" --> B
+    F -. "otherwise rejected" .-> X(["Not counted"])
+    P --> S
 ```
 
 [`logic/rank.js`](footprint/logic/rank.js) calculates each finding's vulnerability as **category severity × confidence × 10, plus combination bonuses**, rounded and capped at 100. Invalid findings and those below the default confidence floor of 0.5 do not count.
@@ -100,19 +90,22 @@ The overall exposure score scales the sum of accepted vulnerability points again
 
 ```mermaid
 flowchart LR
-  P([Consenting player]) --> S1["Search<br/>Exa finds public pages"]
-  S1 --> S2["Verify<br/>Gemma checks: really you<br/>or a namesake?"]
-  S2 --> S3["Write<br/>NPC lines grounded<br/>in each source"]
-  S3 --> RK["Rank<br/>logic/rank.js"]
-  RK --> SP["Speak<br/>ElevenLabs Singaporean voices<br/>via the server"]
-  SP --> G([Strangers on campus])
-  classDef wip fill:#f6f4f1,stroke:#5b6470,stroke-dasharray:5 4,color:#17202a
-  classDef red fill:#b3261e,stroke:#7a1f17,color:#fff
-  class S1,S2,S3 wip
-  class RK,SP red
+    subgraph WEB["Public web · public pages only"]
+        S1["Exa search<br/>finds public pages"] --> S2["Gemma checks<br/>you or a namesake?"]
+    end
+    subgraph SRV["Our server · no data stored"]
+        RK["Rank<br/>logic/rank.js"] --> SP["ElevenLabs voices<br/>key stays here"]
+    end
+    subgraph DEV["Your browser"]
+        P["Consent<br/>search yourself only"]
+        G["Strangers on campus<br/>debrief and replay"]
+    end
+    P -- "your name only" --> S1
+    S2 -- "findings with sources" --> RK
+    SP -- "audio and ranked findings" --> G
 ```
 
-<sub>Dashed steps run on their own branch and are not yet wired into the game. The demo starts from a fictional sample profile at Rank.</sub>
+Only the consenting player is searched, and only public pages. Every finding keeps its source, and nothing is stored on a server. The public-web steps are built on their own branch and not yet wired into the game, so the demo starts at Rank with a fictional sample profile.
 
 ## Two maps
 
