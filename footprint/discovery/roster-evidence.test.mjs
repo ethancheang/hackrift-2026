@@ -75,3 +75,30 @@ test('reviewed named biographies connect previously credited public roles across
   past.sources[0].memberUrl = 'https://github.com/another-mira';
   assert.equal(rosterCandidateGroups({ findings: [now, past, linked] }, name).length, 3);
 });
+test('the reviewed summary owns its matching automatic passage without importing a neighbouring credit', () => {
+  const headline = 'Our team showcased a robotics project at the Harbour Festival. | ' + name;
+  const neighbouring = name + ' built a different project for Paper Mill.';
+  const summary = name + ' wrote about a team robotics project at the Harbour Festival.';
+  const reviewed = { reviewedOriginal: true, category: 'project', claim: summary, sources: [{
+    ...source(headline), memberUrl: 'https://github.com/mira-robotics',
+  }] };
+  const data = { matchesForReview: [source(headline), source(neighbouring)], findings: [reviewed] };
+  const groups = rosterCandidateGroups(data, name, [name]);
+  const known = groups.find(group => group.profile === reviewed.sources[0].memberUrl);
+  assert.deepEqual(known.rows.map(row => row.passage), [summary]);
+  assert.deepEqual(known.rows[0].sources.map(s => [s.passage, s.matchedName, s.url]), [[headline, name, url]]);
+  assert.deepEqual(groups.filter(group => !group.profile).flatMap(group => group.rows.map(row => row.passage)), [neighbouring]);
+});
+
+test('an automatic named link survives review, and conflicting member links cannot transfer the citation', () => {
+  const passage = name + ' built a robotics project at the Harbour Festival.';
+  const claim = name + ' built a robotics project for a festival.';
+  const member = 'https://github.com/mira-festival';
+  const verified = { reviewedOriginal: true, category: 'project', claim, sources: [source(passage)] };
+  const raw = { ...source(passage), profileLinks: [member] };
+  const groups = rosterCandidateGroups({ matchesForReview: [raw], findings: [verified] }, name);
+  assert.deepEqual(groups.map(group => [group.profile, group.rows.map(row => row.passage)]), [[member, [claim]]]);
+  const conflict = { ...verified, sources: [{ ...source(passage), memberUrl: 'https://github.com/another-mira' }] };
+  const separate = rosterCandidateGroups({ matchesForReview: [raw], findings: [conflict] }, name);
+  assert.deepEqual(separate.map(group => [group.profile, group.rows.length]), [[member, 1], [conflict.sources[0].memberUrl, 1]]);
+});

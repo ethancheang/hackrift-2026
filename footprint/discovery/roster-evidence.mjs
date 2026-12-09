@@ -70,6 +70,20 @@ export function rosterEvidence(evidence, name, nameVariants = [name]) {
   };
 }
 
+export function originalSliceKey(source) {
+  return JSON.stringify([source.url, source.passage, source.matchedName?.normalize('NFC').toLowerCase() ?? '']);
+}
+
+function indexOriginals(groups) {
+  const originals = new Map();
+  for (const group of groups) for (const row of group.rows) for (const source of row.sources) {
+    const key = originalSliceKey(source);
+    if (!originals.has(key)) originals.set(key, []);
+    originals.get(key).push({ group, row, source });
+  }
+  return originals;
+}
+
 // Only the local roster reviewer supplies reviewedOriginal and memberUrl. The
 // claim is the reviewer's reading of the source; citations keep the exact text.
 export function rosterCandidateGroups(evidence, name, nameVariants, approvedAlias) {
@@ -83,6 +97,7 @@ export function rosterCandidateGroups(evidence, name, nameVariants, approvedAlia
       else groups.push(group);
     }
   }
+  const automatic = indexOriginals(groups);
   const proofs = new Map();
   for (const finding of accepted.findings.filter(f => f.reviewedOriginal)) {
     const bylines = nameVariants?.map(form => matchedFullName(finding.claim, form)).filter(Boolean);
@@ -98,7 +113,9 @@ export function rosterCandidateGroups(evidence, name, nameVariants, approvedAlia
     });
     const members = [...new Set(finding.sources.map(s => publicMemberUrl(s.memberUrl ?? s.url)).filter(Boolean))];
     if (members.length > 1) continue;
-    const profile = members[0] ?? null;
+    const sameSlices = sources.flatMap(source => automatic.get(originalSliceKey(source)) ?? []);
+    const linked = new Set(sameSlices.map(copy => copy.group.profile).filter(Boolean));
+    const profile = members[0] ?? (linked.size === 1 ? [...linked][0] : null);
     let group = groups.find(g => profile ? g.profile === profile : !g.profile &&
       g.rows.some(row => (!byline || row.matchedName?.toLowerCase() === byline.toLowerCase()) &&
         row.sources.some(s => sources.some(source => source.url === s.url))));
@@ -116,13 +133,26 @@ export function rosterCandidateGroups(evidence, name, nameVariants, approvedAlia
     const key = normaliseClaim(finding.claim);
     const row = group.rows.find(item => normaliseClaim(item.passage) === key);
     if (row) {
+      row.category = finding.category;
+      row.verified = true;
+      if (byline && profile) row.memberUrl = profile;
       for (const source of sources) {
-        if (!row.sources.some(s => s.url === source.url && s.passage === source.passage)) row.sources.push(source);
+        const existing = row.sources.find(s => originalSliceKey(s) === originalSliceKey(source));
+        if (existing) Object.assign(existing, source);
+        else row.sources.push(source);
       }
     } else {
       group.rows.push({ passage: finding.claim, category: finding.category, verified: true, sources,
         ...(byline && { matchedName: byline }), ...(byline && profile && { memberUrl: profile }) });
     }
+    // A reviewed summary can express the same quoted credit in different words.
+    // Transfer only the matching citation; other excerpts on that page might
+    // refer to a namesake. Conflicting member links retain their separate credits.
+    for (const copy of sameSlices) {
+      if (row === copy.row || linked.size > 1 || (copy.group.profile && copy.group.profile !== profile)) continue;
+      copy.row.sources = copy.row.sources.filter(source => source !== copy.source);
+      if (!copy.row.sources.length) copy.group.rows = copy.group.rows.filter(other => other !== copy.row);
+    }
   }
-  return linkReviewedBiographies(groups, proofs);
+  return linkReviewedBiographies(groups.filter(group => group.rows.length), proofs);
 }
