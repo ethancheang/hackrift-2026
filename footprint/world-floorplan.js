@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import layout from './data/campus-layout.json' with { type: 'json' };
 
 // Both plots, built from data/campus-layout.json.
@@ -8,6 +10,70 @@ import layout from './data/campus-layout.json' with { type: 'json' };
 // Heart L5 (file y 13.5) and Court L5 (file y 18) stay 4.5 m apart. They never
 // join. The plots meet on the L2 landbridge (game y 8).
 const SHIFT = 8;
+
+const modelCache = new Map();
+const modelLoader = new GLTFLoader();
+function loadModel(kit, name) {
+  const url = `assets/${kit}/${name}.glb`;
+  if (!modelCache.has(url)) modelCache.set(url, modelLoader.loadAsync(url).then(({ scene }) => {
+    scene.updateMatrixWorld(true);
+    const bounds = new THREE.Box3().setFromObject(scene), size = bounds.getSize(new THREE.Vector3());
+    const center = bounds.getCenter(new THREE.Vector3());
+    const origin = new THREE.Matrix4().makeTranslation(-center.x, -bounds.min.y, -center.z);
+    const materials = new Map();
+    scene.traverse(node => {
+      if (!node.isMesh) return;
+      // GLTFLoader emits one mesh per primitive/material for these self-contained kits.
+      const geometry = node.geometry.clone().applyMatrix4(node.matrixWorld).applyMatrix4(origin);
+      const pieces = materials.get(node.material) || [];
+      pieces.push(geometry); materials.set(node.material, pieces);
+    });
+    // glTF defaults metalness to 1; with no environment map that renders black, so make every part matte.
+    for (const material of materials.keys()) if (material.isMeshStandardMaterial) { material.metalness = 0; material.roughness = Math.max(material.roughness, .8); }
+    // Kenney's leaves are mint teal; Punggol's planting is a deeper tropical green.
+    const GREENS = { leafsGreen: '#4a8a3c', grass: '#6aa34a' };
+    for (const material of materials.keys()) if (GREENS[material.name]) material.color.set(GREENS[material.name]);
+    const parts = [...materials].map(([material, pieces]) => {
+      const geometry = mergeGeometries(pieces, false);
+      pieces.forEach(piece => piece.dispose());
+      if (!geometry) throw new Error(`Cannot merge ${url}`);
+      return { geometry, material };
+    });
+    return { size, parts };
+  }));
+  return modelCache.get(url);
+}
+
+// Placements are synchronous; each group owns its instances, including floor visibility.
+function instanceModels(parent, placements) {
+  const batches = new Map();
+  for (const p of placements) {
+    const key = `${p.kit || 'furniture'}/${p.model}`;
+    if (!batches.has(key)) batches.set(key, []);
+    batches.get(key).push(p);
+  }
+  parent.userData.modelsReady = Promise.all([...batches].map(async ([key, list]) => {
+    const [kit, name] = key.split('/');
+    const { size, parts } = await loadModel(kit, name);
+    const dummy = new THREE.Object3D();
+    const matrices = list.map(p => {
+      const scale = p.h / size.y;
+      let sx = p.w ? p.w / size.x : scale, sz = p.d ? p.d / size.z : scale;
+      // Keep the entire rotated crown inside the existing clearance disk.
+      if (p.radius) { const fit = Math.min(1, p.radius / Math.hypot(size.x * sx / 2, size.z * sz / 2)); sx *= fit; sz *= fit; }
+      dummy.position.set(p.x, p.y || 0, p.z); dummy.rotation.set(0, p.rotation || 0, 0);
+      dummy.scale.set(sx, scale, sz); dummy.updateMatrix(); return dummy.matrix.clone();
+    });
+    for (const { geometry, material } of parts) {
+      const mesh = new THREE.InstancedMesh(geometry, material, list.length);
+      mesh.name = `Kenney ${key}`;
+      matrices.forEach((matrix, i) => mesh.setMatrixAt(i, matrix));
+      mesh.instanceMatrix.needsUpdate = true; mesh.castShadow = mesh.receiveShadow = true;
+      parent.add(mesh);
+    }
+  }));
+  parent.userData.modelsReady.catch(error => console.error('Kenney model loading failed', error));
+}
 
 const LEVEL_Y = { 2: 0, 9: 2.3, 3: 8, 4: 12.5, 5: 17, 6: 21.5, 7: 26, 8: 30.5 };
 export const FLOORS = [2, 3, 4, 5, 6, 7, 8, 9];
@@ -121,6 +187,35 @@ function clipX(pts, minX, maxX) {
   });
   return out;
 }
+function outsidePieces(subject, opening) {
+  let remaining = subject;
+  const pieces = [], sign = Math.sign(polygonArea(opening));
+  for (let i = 0; i < opening.length && remaining.length >= 3; i++) {
+    const a = opening[i], b = opening[(i + 1) % opening.length];
+    const side = p => sign * ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]));
+    const hit = (p, q) => segmentPoint(p, q, side(p) / (side(p) - side(q)));
+    const outside = clipHalf(remaining, p => side(p) <= 0, hit);
+    if (outside.length >= 3 && Math.abs(polygonArea(outside)) > 0.1) pieces.push(outside);
+    remaining = clipHalf(remaining, p => side(p) >= 0, hit);
+  }
+  return pieces;
+}
+function openWallPieces(pieces, opening, keepInside = false) {
+  return pieces.flatMap(([a, b]) => {
+    const cuts = [0, 1], dx = b[0] - a[0], dz = b[1] - a[1];
+    for (let i = 0; i < opening.length; i++) {
+      const p = opening[i], q = opening[(i + 1) % opening.length];
+      const ex = q[0] - p[0], ez = q[1] - p[1], cross = dx * ez - dz * ex;
+      if (Math.abs(cross) < 1e-8) continue;
+      const t = ((p[0] - a[0]) * ez - (p[1] - a[1]) * ex) / cross;
+      const u = ((p[0] - a[0]) * dz - (p[1] - a[1]) * dx) / cross;
+      if (t > 0 && t < 1 && u >= 0 && u <= 1) cuts.push(t);
+    }
+    cuts.sort((a, b) => a - b);
+    return cuts.slice(1).flatMap((t, i) => inside(segmentPoint(a, b, (cuts[i] + t) / 2), opening) !== keepInside
+      ? [] : [[segmentPoint(a, b, cuts[i]), segmentPoint(a, b, t)]]);
+  });
+}
 function coverStep(pts, step, span) {
   const xs = pts.map(p => p[0]), zs = pts.map(p => p[1]);
   const x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
@@ -190,13 +285,13 @@ function doorsOn(pts, targets, count) {
   }
   return picked;
 }
-function wallPieces(pts, doors) {
+function wallPieces(pts, doors, doorWidth = 14) {
   const pieces = [];
   for (let i = 0; i < pts.length; i++) {
     const a = pts[i], b = pts[(i + 1) % pts.length];
     const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
     if (len < 0.4) continue;
-    const gaps = doors.filter(d => d.edge === i).map(d => [Math.max(0, d.u * len - 7), Math.min(len, d.u * len + 7)]).sort((p, q) => p[0] - q[0]);
+    const gaps = doors.filter(d => d.edge === i).map(d => [Math.max(0, d.u * len - doorWidth / 2), Math.min(len, d.u * len + doorWidth / 2)]).sort((p, q) => p[0] - q[0]);
     let cursor = 0;
     const ranges = [];
     for (const [g0, g1] of gaps) {
@@ -319,6 +414,9 @@ export const FOOTPRINTS = buildings.map(b => ({
   pts: b.footprint
 }));
 const spaceOf = id => layout.outdoor.open_spaces.find(s => s.id === id);
+const nodePoly = dedupe(spaceOf('node-plaza').polygon);
+const courtPoly = dedupe(spaceOf('court-plaza').polygon);
+const parkPoly = dedupe(spaceOf('community-park').polygon);
 const greenPoly = dedupe(spaceOf('campus-green').polygon.map(p => [p[0], p[1]]));
 const lawnPoly = dedupe(spaceOf('court-lawn').polygon.map(p => [p[0], p[1]]));
 const pondPoly = dedupe(spaceOf('court-pond').polygon.map(p => [p[0], p[1]]));
@@ -365,8 +463,17 @@ for (const b of buildings) {
   if (b.id === 'W1') {
     const tall = clipX(b.footprint, 94, null), low = clipX(b.footprint, null, 94);
     if (tall.length >= 3) shellDefs.push({ id: 'W1', pts: tall, y0: 0.12, y1: topOf(b), label: 'W1' });
-    if (low.length >= 3) shellDefs.push({ id: 'W1', pts: low, y0: 0.12, y1: 11.2, label: 'The Node' });
-  } else if (b.id === 'E4') shellDefs.push({ id: 'E4', pts: b.footprint, y0: 0.12, y1: 5.2, label: 'Foodgle' });
+    if (low.length >= 3) shellDefs.push({ id: 'W1', pts: low, y0: 0.12, y1: 12.8, open: true, base: 8, label: 'The Node' });
+  } else if (b.id === 'E4') shellDefs.push({ id: 'E4', pts: b.footprint, y0: 0.12, y1: 5.2, open: true, base: 0, label: 'Foodgle' });
+  else if (b.id === 'E1') {
+    shellDefs.push({ id: 'E1', pts: clipX(b.footprint, null, 235), y0: 0.12, y1: topOf(b), label: 'E1' });
+    shellDefs.push({ id: 'E1', pts: clipX(b.footprint, 235, null), y0: 8, y1: topOf(b), open: true, base: 0, label: 'Court entrance' });
+  }
+  else if (b.id === 'E6') {
+    // The explicit outdoor forecourt takes precedence over the coarse E6 envelope.
+    for (const pts of outsidePieces(b.footprint, courtPoly)) shellDefs.push({ id: 'E6', pts, y0: 0.12, y1: 8, label: '' });
+    shellDefs.push({ id: 'E6', pts: b.footprint, y0: 8, y1: topOf(b), label: 'E6' });
+  }
   else shellDefs.push({ id: b.id, pts: b.footprint, y0: 0.12, y1: topOf(b), label: b.id });
 }
 
@@ -412,6 +519,7 @@ for (const level of FLOORS) {
   }
 }
 
+addWalk(3, nodePoly, true);
 addWalk(3, greenPoly, true);
 visuals.push({ level: 3, quads: [greenPoly], style: 'green' });
 const podium = { level: 3, quads: [greenPoly], style: 'podium' };
@@ -480,7 +588,7 @@ for (const plate of plates) {
     const center = s.center ? [s.center[0], s.center[1]] : (poly.length ? centroid(poly) : null);
     if (!center) continue;
     const area = poly.length >= 3 ? poly : rect(center[0], center[1], s.size?.[0] || 8, s.size?.[1] || 8);
-    ROOMS.push({ id: s.id, level: plate.level, name: shortName(s.name), x: center[0], z: center[1], area, kind: s.kind || 'room' });
+    ROOMS.push({ id: s.id, building: plate.id, level: plate.level, name: shortName(s.name), x: center[0], z: center[1], area, kind: s.kind || 'room' });
     const roomArea = Math.abs(polygonArea(area));
     if (plate.level !== 2 && convex(area) && roomArea > 6 && roomArea < 4000) addWalk(plate.level, area, false);
   }
@@ -516,6 +624,37 @@ addShaft('F', 'E6', [295.8, -87.8], [3, 5, 6, 7, 8], {
 addShaft('H', 'E5', [380.6, -32.8], [2, 3, 5, 6, 7, 8], {
   2: 'L1 · E5 labs', 3: 'L2 · E5', 5: 'L3 · E5', 6: 'L4 · E5', 7: 'L5 · E5 bridge', 8: 'L6 · E5'
 });
+
+// Keep the continuous floor underneath; room partitions leave the mapped circulation open.
+for (const plate of plates) {
+  plate.partitions = []; plate.routes = [];
+  if (plate.y < 8 || (plate.id === 'W1' && plate.level === 3)) continue;
+  for (const spine of plate.corridors) {
+    const line = spine.polyline || [];
+    for (let i = 1; i < line.length; i++) {
+      const route = corridor(line[i - 1], line[i], Math.max(6, spine.width || 6));
+      if (route) plate.routes.push(route);
+    }
+  }
+  const lift = LIFTS.find(d => d.building === plate.id && d.level === plate.level);
+  const center = interiorPoint(plate.pts);
+  if (lift) {
+    const route = corridor(lift.p, center, 6);
+    if (route) plate.routes.push(route);
+    plate.routes.push(rect(lift.p[0], lift.p[1], 9, 9));
+  }
+  for (const room of ROOMS.filter(r => r.building === plate.id && r.level === plate.level)) {
+    if (['plaza_indoor', 'event_plaza', 'terrace'].includes(room.kind)) continue;
+    const at = pullInto([room.x, room.z], plate.pts, 2);
+    const route = corridor(center, at, 6);
+    if (route) plate.routes.push(route);
+    let walls = wallPieces(room.area, room.area.map((_, edge) => ({ edge, u: 0.5 })), 3.6);
+    walls = openWallPieces(walls, plate.pts, true);
+    plate.partitions.push(...walls);
+  }
+  for (const route of plate.routes) plate.partitions = openWallPieces(plate.partitions, route);
+  FLOOR_OBSTACLES[plate.level].push(...plate.partitions.map(([a, b]) => thicken(a, b, 1.4)));
+}
 
 const safeList = {};
 const buckets = {};
@@ -622,9 +761,11 @@ for (const b of buildings) {
     return s + Math.hypot(c[0] - a[0], c[1] - a[1]);
   }, 0);
   const doors = doorsOn(b.footprint, [SPAWN, waterCenter], peri > 260 ? 2 : 1);
-  for (const [a, c] of wallPieces(b.footprint, doors)) groundColliders.push(thicken(a, c, 0.55));
+  let walls = wallPieces(b.footprint, doors).filter(([a, c]) => b.id !== 'E4' && (b.id !== 'E1' || (a[0] < 235 && c[0] < 235)));
+  if (b.id === 'E6') walls = openWallPieces(walls, courtPoly);
+  for (const [a, c] of walls) groundColliders.push(thicken(a, c, 0.55));
   const plate = plates.find(p => p.id === b.id && p.level === 2);
-  if (plate) plate.walls = wallPieces(b.footprint, doors);
+  if (plate) plate.walls = walls;
   for (const d of doors) groundDoors.push(d);
 }
 for (const plate of plates) {
@@ -645,10 +786,11 @@ for (const plate of plates) {
     }
     if (best && !doors.some(d => d.edge === best.edge)) doors.push(best);
   }
-  plate.walls = wallPieces(plate.pts, doors);
+  plate.walls = wallPieces(plate.pts, doors).filter(([a, b]) => !(plate.id === 'W1' && [3, 9].includes(plate.level) && (a[0] < 94 || b[0] < 94)));
 }
 
 export function buildingAt(x, z) {
+  if (inside([x, z], nodePoly)) return 'W1';
   return FOOTPRINTS.find(f => inside([x, z], f.pts))?.name ?? null;
 }
 
@@ -657,12 +799,13 @@ const interiors = {};
 const bridgeRoofs = [];
 
 export function setViewLevel(level, building = null) {
-  for (const shell of shells) shell.visible = !(building && shell.userData.name === building);
+  for (const shell of shells) shell.visible = !(building && shell.userData.name === building
+    && (!shell.userData.floorDeck || floorY(level) < floorY(shell.userData.floorDeck)));
   for (const [id, group] of Object.entries(interiors)) {
     const open = id === building;
     group.visible = open;
     if (!open) continue;
-    for (const [lv, g] of Object.entries(group.userData.levels)) g.visible = Number(lv) <= level;
+    for (const [lv, g] of Object.entries(group.userData.levels)) g.visible = floorY(Number(lv)) <= floorY(level);
   }
   for (const roof of bridgeRoofs) roof.visible = !(roof.userData.level === level && !building);
 }
@@ -678,7 +821,7 @@ function extrude(pts, height, material, y = 0) {
   return mesh;
 }
 function lambert(color) {
-  return new THREE.MeshLambertMaterial({ color });
+  return new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide });
 }
 function labelSprite(text, x, y, z, scale = 16) {
   if (typeof document === 'undefined') return null;
@@ -689,6 +832,8 @@ function labelSprite(text, x, y, z, scale = 16) {
   g.fillRect(12, 24, 488, 80);
   g.fillStyle = '#fff';
   g.font = 'bold 52px sans-serif';
+  const textWidth = g.measureText(text).width;
+  if (textWidth > 460) g.font = `bold ${Math.floor(52 * 460 / textWidth)}px sans-serif`;
   g.textAlign = 'center';
   g.textBaseline = 'middle';
   g.fillText(text, 256, 64);
@@ -720,6 +865,8 @@ function wallItems(pieces, y, h, t) {
 }
 
 export function buildWorld(scene) {
+  const colliders = groundColliders.slice();
+  const models = [];
   shells.length = 0;
   bridgeRoofs.length = 0;
   for (const key of Object.keys(interiors)) delete interiors[key];
@@ -731,8 +878,15 @@ export function buildWorld(scene) {
   scene.add(terrain);
 
   const courtShape = rect((MAP_BOUNDS.x1 + MAP_BOUNDS.x2) / 2, (MAP_BOUNDS.z1 + MAP_BOUNDS.z2) / 2, MAP_BOUNDS.x2 - MAP_BOUNDS.x1, MAP_BOUNDS.z2 - MAP_BOUNDS.z1);
-  const court = extrude(courtShape, 0.04, lambert('#d4cdc2'), -0.02);
+  const court = extrude(courtShape, 0.04, pavingMaterial(), -0.02);
   if (court) { court.receiveShadow = true; scene.add(court); }
+  for (const [poly, y, mat] of [[parkPoly, 0.01, lambert('#789263')], [courtPoly, 0.07, pavingMaterial()], [nodePoly, 8.08, pavingMaterial()]]) {
+    const surface = extrude(poly, 0.08, mat, y - 0.08);
+    if (surface) {
+      if (y > 1) { surface.userData = { name: 'W1', building: true, floorDeck: 3 }; shells.push(surface); }
+      surface.receiveShadow = true; scene.add(surface);
+    }
+  }
   const lawn = extrude(lawnPoly, 0.06, lambert('#7da86a'), 0.02);
   if (lawn) { lawn.receiveShadow = true; scene.add(lawn); }
   const water = extrude(pondPoly, 0.08, lambert('#6ea3b4'), 0.01);
@@ -770,7 +924,32 @@ export function buildWorld(scene) {
   const shellMat = {};
   for (const def of shellDefs) {
     shellMat[def.id] ||= lambert(SHELL_COLOR[def.id] || '#ddd6cc');
-    const mesh = extrude(def.pts, def.y1 - def.y0, shellMat[def.id], def.y0);
+    // Open frontages keep their canopy/upper block in the same building cutaway.
+    const bottom = def.open ? (def.id === 'E1' ? def.y0 : def.y1 - 0.35) : def.y0;
+    const mesh = extrude(def.pts, def.y1 - bottom, shellMat[def.id], bottom);
+    if (def.open) {
+      const columns = [];
+      const edge = inset(def.pts, 1.8);
+      for (let i = 0; i < edge.length; i++) {
+        const a = edge[i], b = edge[(i + 1) % edge.length];
+        const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 14));
+        for (let j = 0; j < n; j++) {
+          const [x, z] = segmentPoint(a, b, j / n);
+          if (def.id === 'E1' && x < 237) continue;
+          if (LIFTS.some(d => d.building === def.id && Math.hypot(x - d.p[0], z - d.p[1]) < 4)) continue;
+          columns.push({ x, z, y: (bottom + def.base) / 2, sx: 0.55, sy: bottom - def.base, sz: 0.55 });
+          if (def.base === 0) colliders.push(rect(x, z, 0.65, 0.65));
+        }
+      }
+      const columnHost = def.base > 1 ? new THREE.Group() : scene;
+      if (columnHost !== scene) { columnHost.userData = { name: def.id, floorDeck: 3 }; shells.push(columnHost); scene.add(columnHost); }
+      instancedBoxes(columnHost, columns, lambert('#dad2bf'), false);
+      const base = extrude(def.pts, 0.12, pavingMaterial(), def.base + 0.02);
+      if (base) {
+        if (def.base > 1) { base.userData = { name: def.id, building: true, floorDeck: 3 }; shells.push(base); }
+        base.receiveShadow = true; scene.add(base);
+      }
+    }
     if (!mesh) continue;
     mesh.userData.name = def.id;
     mesh.userData.building = true;
@@ -778,11 +957,11 @@ export function buildWorld(scene) {
     shells.push(mesh);
     scene.add(mesh);
     const at = interiorPoint(def.pts);
-    const sprite = labelSprite(def.label, at[0], def.y1 + 3.5, at[1], def.label.length > 6 ? 18 : 12);
+    const sprite = def.label && labelSprite(def.label, at[0], def.y1 + 3.5, at[1], def.label.length > 6 ? 18 : 12);
     if (sprite) scene.add(sprite);
   }
 
-  const floorMat = {}, wallMat = lambert('#c9c1b4'), roomMat = {};
+  const floorMat = {}, wallMat = lambert('#c9c1b4'), roomMat = {}, corridorMat = lambert('#f6f0df');
   function levelGroup(id, level) {
     if (!interiors[id]) {
       const g = new THREE.Group();
@@ -807,18 +986,42 @@ export function buildWorld(scene) {
     const slab = extrude(plate.pts, 0.28, floorMat[plate.id], top - 0.28);
     if (slab) { slab.userData.building = true; slab.receiveShadow = true; host.add(slab); }
     instancedBoxes(host, wallItems(plate.walls, top, 1.15, 0.4), wallMat, true);
+    instancedBoxes(host, wallItems(plate.partitions, top, 1.15, 0.3), wallMat, true);
     const pole = LIFTS.filter(d => d.building === plate.id && d.level === plate.level);
-    instancedBoxes(host, pole.map(d => ({ x: d.p[0], y: top + 1.6, z: d.p[1], sx: 0.35, sy: 3.2, sz: 0.35 })), railMat, false);
+    for (const d of pole) {
+      const ring = new THREE.Mesh(new THREE.RingGeometry(2.8, 3.25, 48), lambert('#397d8a'));
+      ring.rotation.x = -Math.PI / 2; ring.position.set(d.p[0], top + 0.19, d.p[1]); host.add(ring);
+      const sign = labelSprite('LIFT ' + d.group, d.p[0], top + 2.8, d.p[1], 3.5);
+      if (sign) host.add(sign);
+    }
   }
+  const roomLayers = new Map();
   for (const room of ROOMS) {
-    const plate = plates.find(p => p.level === room.level && inside([room.x, room.z], p.pts));
+    const plate = plates.find(p => p.level === room.level && p.id === room.building);
     if (!plate) continue;
     const group = levelGroup(plate.id, plate.level);
     const key = room.kind || 'room';
     roomMat[key] ||= lambert(ROOM_COLOR[key] || ROOM_COLOR.room);
-    const top = plate.level === 2 ? 0.08 : plate.y + 0.02;
-    const decal = extrude(room.area, 0.05, roomMat[key], top);
-    if (decal) { decal.userData.building = false; group.add(decal); }
+    const layerKey = `${plate.id}:${plate.level}`, layer = roomLayers.get(layerKey) || 0;
+    roomLayers.set(layerKey, layer + 1);
+    const top = (plate.level === 2 ? 0.08 : plate.y + 0.02) + layer * 0.003;
+    if (['W1-node', 'E4-foodgle', 'E1-lobby'].includes(room.id)) continue;
+    for (const piece of clippedFloor(room.area, plate.pts)) {
+      const decal = extrude(piece, 0.035, roomMat[key], top);
+      if (decal) group.add(decal);
+    }
+    if (plate.y >= 8 && !(plate.id === 'W1' && plate.level === 3)) {
+      const at = pullInto([room.x, room.z], plate.pts, 2);
+      const sign = labelSprite(room.name, at[0], plate.y + 1.8, at[1], 10);
+      if (sign) group.add(sign);
+    }
+  }
+
+  for (const plate of plates) for (const route of plate.routes) {
+    for (const piece of clippedFloor(route, plate.pts)) {
+      const strip = extrude(piece, 0.015, corridorMat, plate.y + 0.10);
+      if (strip) { strip.receiveShadow = true; levelGroup(plate.id, plate.level).add(strip); }
+    }
   }
 
   instancedBoxes(scene, groundDoors.flatMap(door => {
@@ -840,10 +1043,23 @@ export function buildWorld(scene) {
     if (sprite) scene.add(sprite);
   }
 
-  plant(scene, greenPoly, 8, 18, 0x51a7c0de);
-  plant(scene, lawnPoly, 0, 8, 0x0e5a11);
+  plazaFurniture(scene, models, colliders, courtPoly, 0, null);
+  const nodeFurniture = new THREE.Group(), nodeModels = [];
+  nodeFurniture.userData = { name: 'W1', floorDeck: 3 };
+  shells.push(nodeFurniture); scene.add(nodeFurniture);
+  plazaFurniture(nodeFurniture, nodeModels, colliders, nodePoly, 8.16, 'W1');
+  instanceModels(nodeFurniture, nodeModels);
+  plazaFurniture(scene, models, colliders, byId.E4.footprint, 0.16, 'E4');
+  plazaFurniture(scene, models, colliders, clipX(byId.E1.footprint, 235, null), 0.16, 'E1');
+  plant(models, colliders, greenPoly, 8, 18, 0x51a7c0de);
+  plant(models, colliders, lawnPoly, 0, 8, 0x0e5a11);
+  const furniture = new THREE.Group();
+  scene.add(furniture);
+  instanceModels(furniture, models);
+  scene.userData.modelsReady = Promise.all([furniture.userData.modelsReady, nodeFurniture.userData.modelsReady]);
+  scene.userData.modelsReady.catch(error => console.error('Campus furniture loading failed', error));
 
-  return { colliders: groundColliders, inside };
+  return { colliders, inside };
 }
 
 function addRibbonVisual(scene, line, width, y, color) {
@@ -854,29 +1070,96 @@ function addRibbonVisual(scene, line, width, y, color) {
     if (mesh) { mesh.receiveShadow = true; scene.add(mesh); }
   }
 }
-function plant(scene, poly, y, count, seedStart) {
-  const xs = poly.map(p => p[0]), zs = poly.map(p => p[1]);
-  const x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
+function clippedFloor(poly, footprint) {
+  const contour = footprint.map(([x, z]) => new THREE.Vector2(x, z));
+  return THREE.ShapeUtils.triangulateShape(contour, []).flatMap(indices => {
+    let piece = poly;
+    const triangle = indices.map(i => footprint[i]), sign = Math.sign(polygonArea(triangle));
+    for (let i = 0; i < 3 && piece.length >= 3; i++) {
+      const a = triangle[i], b = triangle[(i + 1) % 3];
+      const side = p => sign * ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]));
+      piece = clipHalf(piece, p => side(p) >= 0, (p, q) => segmentPoint(p, q, side(p) / (side(p) - side(q))));
+    }
+    return piece.length >= 3 && Math.abs(polygonArea(piece)) > 0.05 ? [piece] : [];
+  });
+}
+
+function pavingMaterial() {
+  if (typeof document === 'undefined') return lambert('#c8bba5');
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 256;
+  const g = canvas.getContext('2d');
+  g.fillStyle = '#a69c8e'; g.fillRect(0, 0, 256, 256);
+  const colors = ['#d1c5ae', '#c4b9a4', '#d9cdb7', '#cbbfa9'];
+  for (let row = 0; row < 4; row++) for (let col = -1; col < 4; col++) {
+    g.fillStyle = colors[(row * 3 + col + 4) % colors.length];
+    g.fillRect(col * 128 + (row % 2) * 64 + 1, row * 64 + 1, 126, 62);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  // Extruded horizontal faces use world metres as UVs: one repeat is four metres.
+  texture.repeat.set(0.25, 0.25);
+  texture.anisotropy = 4;
+  return new THREE.MeshLambertMaterial({ map: texture, side: THREE.DoubleSide });
+}
+
+function plazaFurniture(scene, models, colliders, poly, y, building) {
+  const bounds = boundsOf(poly), center = interiorPoint(poly);
+  let n = 0;
+  for (let z = bounds.z1 + 6; z < bounds.z2 - 4; z += 11) {
+    for (let x = bounds.x1 + 6; x < bounds.x2 - 4; x += 11) {
+      if (!rect(x, z, 6, 6).every(p => inside(p, poly))) continue;
+      if (!building && (FOOTPRINTS.some(f => f.name !== 'E6' && inside([x, z], f.pts)) || inside([x, z], pondPoly))) continue;
+      if (LIFTS.some(d => Math.abs(floorY(d.level) - y) < 1 && Math.hypot(x - d.p[0], z - d.p[1]) < 6)) continue;
+      // Leave an uninterrupted central route and room around the spawn.
+      if (Math.abs(x - center[0]) < 3 || Math.hypot(x - SPAWN[0], z - SPAWN[1]) < 7) continue;
+      const type = n++ % 4;
+      let w = 1, d = 1;
+      if (type === 0) {
+        models.push({ model: 'tableRound', x, y, z, h: 0.8, w: 1.4, d: 1.4 });
+        for (const [dx, dz] of [[1.2, 0], [-1.2, 0], [0, 1.2], [0, -1.2]]) {
+          models.push({ model: 'chair', x: x + dx, y, z: z + dz, h: 0.85, w: 0.5, d: 0.5, rotation: Math.atan2(-dx, -dz) });
+        }
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 2.8, 8), lambert('#65594b'));
+        pole.position.set(x, y + 1.4, z); scene.add(pole);
+        const umbrella = new THREE.Mesh(new THREE.ConeGeometry(2.1, 0.55, 8), lambert(n % 2 ? '#b66a48' : '#e0d8bb'));
+        umbrella.position.set(x, y + 2.8, z); umbrella.castShadow = true;
+        umbrella.userData.name = building;
+        // Small parasols follow the building cutaway, but never pull the camera toward the head.
+        if (building) shells.push(umbrella);
+        scene.add(umbrella); w = d = 3.2;
+      } else if (type === 1) {
+        models.push({ model: 'bench', x, y, z, h: 0.9, w: 2.4, d: 0.65 });
+        models.push({ kit: 'nature', model: 'plant_bushLarge', x, y, z: z + 1.1, h: 0.85, w: 2.4, d: 0.7 });
+        w = 2.6; d = 3;
+      } else if (type === 2) {
+        models.push({ model: 'lampRoundFloor', x, y, z, h: 4, w: 0.75, d: 0.75 });
+      } else {
+        models.push({ kit: 'nature', model: 'tree_oak', x, y, z, h: 4.8, radius: 2.4 });
+        const planter = extrude(rect(x, z, 2.4, 2.4), 0.35, lambert('#9a9781'), y);
+        if (planter) { planter.receiveShadow = true; scene.add(planter); }
+        w = d = 2.5;
+      }
+      if (y < 1) colliders.push(rect(x, z, w, d));
+    }
+  }
+}
+
+function plant(models, colliders, poly, y, count, seedStart) {
+  const { x1, x2, z1, z2 } = boundsOf(poly);
   let seed = seedStart;
   const rand = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
   const spots = [];
   for (let i = 0; i < count * 40 && spots.length < count; i++) {
-    const x = x0 + rand() * (x1 - x0), z = z0 + rand() * (z1 - z0);
-    if (!inside([x, z], poly)) continue;
-    if (FOOTPRINTS.some(f => inside([x, z], f.pts))) continue;
-    if (Math.hypot(x - SPAWN[0], z - SPAWN[1]) < 8) continue;
-    if (spots.some(s => Math.hypot(s[0] - x, s[1] - z) < 7)) continue;
-    spots.push([x, z, 0.85 + rand() * 0.5]);
+    const x = x1 + rand() * (x2 - x1), z = z1 + rand() * (z2 - z1);
+    if (!inside([x, z], poly) || FOOTPRINTS.some(f => inside([x, z], f.pts))) continue;
+    if (Math.hypot(x - SPAWN[0], z - SPAWN[1]) < 8 || spots.some(s => Math.hypot(s[0] - x, s[1] - z) < 7)) continue;
+    spots.push([x, z]);
+    models.push({ kit: 'nature', model: spots.length % 3 ? 'tree_detailed' : 'tree_palmTall', x, y, z, h: 4.5 + rand() * 2, radius: 2.4 });
+    models.push({ kit: 'nature', model: 'plant_bush', x: x + 1, y, z, h: 0.7, w: 1.1, d: 1.1 });
+    if (y < 1) colliders.push(rect(x + 0.4, z, 2, 1.3));
   }
-  if (!spots.length) return;
-  const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.22, 0.32, 1, 5), lambert('#6b4e32'), spots.length);
-  const crown = new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1, 6), lambert('#3f7a3a'), spots.length);
-  const m = new THREE.Matrix4();
-  spots.forEach(([x, z, s], i) => {
-    trunk.setMatrixAt(i, m.makeScale(s, 1.5 * s, s).setPosition(x, y + 0.75 * s, z));
-    crown.setMatrixAt(i, m.makeScale(1.7 * s, 2.6 * s, 1.7 * s).setPosition(x, y + 1.5 * s + 1.3 * s, z));
-  });
-  scene.add(trunk, crown);
 }
 
 export function collide(p, colliders, r = 0.6, bounds = true) {

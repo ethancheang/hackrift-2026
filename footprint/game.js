@@ -379,7 +379,7 @@ function finish() {
 }
 
 const keys=new Set(); let yaw=Math.PI, pitch=.42, zoom=10, dragging=false, dragDistance=0;
-if(useFloorplan){yaw=-2.36;pitch=.58;zoom=18;}
+if(useFloorplan) yaw=-2.36;
 addEventListener('keydown',e=>{
   if(awaitingStart && ['Enter','Space'].includes(e.code)) {
     e.preventDefault(); if(!e.repeat)begin(); return;
@@ -417,14 +417,35 @@ function step(n,dt,speed) {
 }
 const ray=new THREE.Raycaster(), focus=new THREE.Vector3(), desired=new THREE.Vector3(), direction=new THREE.Vector3();
 camera.position.copy(spawn).add(useFloorplan
-  ? new THREE.Vector3(Math.sin(yaw)*Math.cos(pitch)*zoom, Math.sin(pitch)*zoom+2, Math.cos(yaw)*Math.cos(pitch)*zoom)
+  ? new THREE.Vector3(Math.sin(yaw)*Math.cos(pitch)*zoom, Math.sin(pitch)*zoom+1.4, Math.cos(yaw)*Math.cos(pitch)*zoom)
   : new THREE.Vector3(0,7,-14));
+function constrainFloorplanCamera(position) {
+  direction.subVectors(position,focus);
+  const distance=direction.length();
+  if(distance<.001)return;
+  direction.normalize();
+  let safe=distance;
+  // Cover the near plane as well as the centre ray at corners and ceiling edges.
+  for(const [x,y,z] of [[0,0,0],[.25,0,0],[-.25,0,0],[0,.25,0],[0,-.25,0],[0,0,.25],[0,0,-.25]]) {
+    ray.set(new THREE.Vector3(focus.x+x,focus.y+y,focus.z+z),direction);ray.far=distance+.4;
+    const hit=ray.intersectObjects(buildings,false)[0];
+    if(hit)safe=Math.min(safe,Math.max(.2,hit.distance-.4));
+  }
+  position.copy(focus).addScaledVector(direction,safe);
+}
 function updateCamera(dt) {
   const inBuilding = level > 2 || useFloorplan ? buildingAt(player.position.x, player.position.z) : null;
   if (`${level}|${inBuilding}` !== viewKey) applyView(level, inBuilding);
   for(const n of npcs) n.mesh.visible = useFloorplan ? n.level===level : (level===2 || n.level<=level);
   focus.copy(player.position);focus.y+=1.4;
   desired.set(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch)).multiplyScalar(zoom).add(focus);
+  if(useFloorplan) {
+    constrainFloorplanCamera(desired);
+    camera.position.lerp(desired,1-Math.exp(-8*dt));
+    constrainFloorplanCamera(camera.position);
+    camera.lookAt(focus);
+    return;
+  }
   camera.position.lerp(desired,1-Math.exp(-8*dt));
   direction.subVectors(camera.position,focus);const distance=direction.length();direction.normalize();
   ray.set(focus,direction);ray.far=distance+.4;
@@ -495,7 +516,7 @@ const liftPanel=document.createElement('dialog');liftPanel.id='lift-panel';liftP
 const liftFade=document.createElement('div');liftFade.id='lift-fade';liftFade.setAttribute('aria-hidden','true');
 document.body.append(liftPrompt,liftPanel,liftFade);
 let liftOptions=[],liftTrip=null,chimeContext;
-function nearbyLift(){return LIFTS.filter(d=>d.level===level).find(d=>Math.hypot(player.position.x-d.p[0],player.position.z-d.p[1])<2);}
+function nearbyLift(){return LIFTS.filter(d=>d.level===level).find(d=>Math.hypot(player.position.x-d.p[0],player.position.z-d.p[1])<(useFloorplan?3.5:2));}
 function closeLift(){liftPanel.close();keys.clear();}
 liftPanel.addEventListener('cancel',e=>{e.preventDefault();closeLift();});
 function openLift(){
