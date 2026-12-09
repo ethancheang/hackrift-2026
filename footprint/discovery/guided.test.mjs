@@ -324,73 +324,69 @@ test('each initial search contributes to the final coverage status', async () =>
   }
 });
 
-test('every live name-only query sends the complete quoted name, including the public clue follow-up', async () => {
-  const name = 'Amélie Rose O’Dean-Smith';
-  const queries = [];
-  const trial = createGuidedDiscovery({ name, profileUrl: '' }, {
-    identityMode: 'name-only',
-    search: async query => { queries.push(query); return []; },
-    ask: async () => ({ question: 'Which public activity could help identify your work?' }),
+function namedTrial({ name = identity.name, pages = [], search, read, ask, ...options } = {}) {
+  const queries = [], reads = [], questions = [];
+  const run = createGuidedDiscovery({ name, profileUrl: '' }, {
+    identityMode: 'name-only', ...options,
+    search: async query => {
+      queries.push(query);
+      return search ? search(query, queries.length) : queries.length === 1 ? pages.map(({ url, title = '' }) => ({ url, title })) : [];
+    },
+    read: async url => {
+      reads.push(url);
+      return read ? read(url) : pages.find(page => page.url === url).original;
+    },
+    ask: async (instruction, data) => {
+      if (data.publicTopics) questions.push(data);
+      if (ask) return ask(instruction, data);
+      if (data.publicTopics) return { topic: 'project' };
+      if (data.pages) return { selections: data.pages[0].excerpts.slice(0, 2).map((_, excerpt) => ({ page: 0, excerpt, category: 'project' })) };
+      return { supportedIds: data.findings.map(f => f.id) };
+    },
   });
-  const completion = trial.start();
+  return { run, queries, reads, questions };
+}
+
+const namesakes = [
+  { url: first, original: 'Demo Speaker built the River Robot project.' },
+  { url: second, original: 'Demo Speaker built the Mountain Robot project.' },
+];
+
+test('the initial and clue-led queries quote the complete name, and traces omit the private answer', async () => {
+  const name = 'Amélie Rose O’Dean-Smith';
+  const pages = namesakes.map(page => ({ ...page, original: page.original.replace(identity.name, name) }));
+  const { run, queries, reads } = namedTrial({ name, pages });
+  const completion = run.start();
   await new Promise(resolve => setImmediate(resolve));
+  const prompt = run.snapshot().pendingClarification;
+  assert.ok(prompt);
   assert.equal(queries.length, 4);
-  assert.ok(trial.answer(trial.snapshot().pendingClarification.promptId, 'context', 'Paper Boat Club'));
-  const guided = await completion;
-  assert.equal(guided.status, 'complete');
+  assert.deepEqual(reads, [first, second]);
+  assert.ok(run.answer(prompt.promptId, 'context', 'Paper Boat Club'));
+  const result = await completion;
+  assert.equal(result.status, 'complete');
   assert.equal(queries.length, 5);
   assert.ok(queries.every(query => query.startsWith('"Amélie Rose O’Dean-Smith" ')));
-  assert.ok(queries[4].includes('"Paper Boat Club"'));
+  assert.ok(queries.at(-1).includes('"Paper Boat Club"'));
+  assert.ok(result.queries.every(query => !query.includes('Paper Boat Club')));
 });
 
-test('an initial search outage allows one clue-led recovery after a usable answer and records partial coverage', async () => {
-  for (const [choice, answer, outcome] of [['context', 'River Robot', 'answered'], ['skip', '', 'skipped'], ['context', 'None', 'inconclusive']]) {
-    const queries = [], reads = [];
-    const trial = createGuidedDiscovery({ name: identity.name, profileUrl: '' }, {
-      identityMode: 'name-only',
-      search: async query => {
-        queries.push(query);
-        if (queries.length <= 4) throw Error('Search temporarily unavailable');
-        return [{ url: first, title: 'Demo Speaker published River Robot' }];
-      },
-      read: async url => { reads.push(url); return 'Demo Speaker built the River Robot project.'; },
-      ask: async (_instruction, data) => data.pages ? { selections: [{ page: 0, excerpt: 0, category: 'project' }] }
-        : { supportedIds: data.findings.map(finding => finding.id) },
-    });
-    const done = trial.start();
-    await new Promise(resolve => setImmediate(resolve));
-    const prompt = trial.snapshot().pendingClarification;
-    assert.equal(prompt.mode, 'fallback');
-    assert.ok(trial.answer(prompt.promptId, choice, answer));
-    const guided = await done;
-    const { identityQuestion, pendingClarification } = guided;
-    assert.equal(identityQuestion.outcome, outcome);
-    assert.equal(pendingClarification, null);
-    assert.equal(guided.status, 'incomplete');
-    assert.equal(guided.searches.filter(s => s.status === 'failed').length, 4);
-    if (outcome === 'answered') {
-      assert.equal(queries.length, 5);
-      assert.ok(queries.at(-1).includes('"River Robot"'));
-      assert.deepEqual(reads, [first]);
-      assert.equal(guided.findings.length, 1);
-    } else {
-      assert.equal(queries.length, 4);
-      assert.deepEqual(reads, []);
-      assert.match(guided.note, outcome === 'skipped' ? /skipped/ : /did not identify/);
-    }
-  }
+test('an initial outage finishes with partial coverage and no identity question', async () => {
+  const { run, queries, questions } = namedTrial({ search: async () => { throw Error('Search temporarily unavailable'); } });
+  const result = await run.start();
+  assert.equal(result.status, 'incomplete');
+  assert.equal(result.searches.filter(search => search.status === 'failed').length, 4);
+  assert.deepEqual(result.findings, []);
+  assert.equal(queries.length, 4);
+  assert.equal(questions.length, 0);
+  assert.equal(result.identityQuestion, undefined);
 });
 
-test('exact-name previews get the first read slots and survive weaker duplicate hits', async () => {
-  let calls = 0;
-  const reads = [];
+test('exact-name previews get the first read slots, while originals decide whether a question is needed', async () => {
   const sharedUrl = 'https://publication.example/shared';
   const namedUrl = 'https://publication.example/named';
-  const trial = createGuidedDiscovery({ name: identity.name, profileUrl: '' }, {
-    identityMode: 'name-only',
-    search: async () => {
-      const lane = ++calls;
-      if (lane === 5) return [];
+  const { run, reads, questions } = namedTrial({
+    search: async (_query, lane) => {
       const hits = Array.from({ length: 8 }, (_, i) => ({ url: `https://site${lane}-${i}.example/feature`, title: 'Chess Festival' }));
       if (lane === 1) hits[0].url = sharedUrl;
       if (lane === 4) {
@@ -399,140 +395,116 @@ test('exact-name previews get the first read slots and survive weaker duplicate 
       }
       return hits;
     },
-    read: async url => { reads.push(url); return 'Unrelated original'; },
-    ask: async (_instruction, data) => {
-      assert.deepEqual(data, { publicTopics: { interview: 2 }, previewCount: 2 });
-      return { topic: 'interview' };
-    },
+    read: async () => 'Unrelated original',
   });
-  const completion = trial.start();
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(trial.snapshot().pendingClarification.mode, 'tailored');
-  assert.ok(trial.answer(trial.snapshot().pendingClarification.promptId, 'context', 'Paper Boat Club'));
-  const guided = await completion;
-  assert.equal(guided.status, 'complete');
+  const result = await run.start();
+  assert.equal(result.status, 'complete');
   assert.equal(reads.length, 12);
   assert.deepEqual(reads.slice(0, 2), [sharedUrl, namedUrl]);
   assert.equal(new Set(reads).size, reads.length);
-  assert.equal(guided.findings.length, 0);
+  assert.equal(result.findings.length, 0);
+  assert.equal(questions.length, 0);
+  assert.equal(result.identityQuestion, undefined);
 });
 
-test('name-only guided discovery asks one model question after searching and matches the answer against each original', async () => {
-  let requests = 0, questions = 0;
-  const reads = [];
-  const trial = createGuidedDiscovery({ name: identity.name, profileUrl: '' }, { identityMode: 'name-only',
-    search: async () => ++requests === 1 ? [
-      { url: first, title: 'Software project, Bad Namesake private@email.example', text: 'Demo Speaker wrote the report.' },
-      { url: second, title: 'Demo', text: 'Speaker at a festival' },
-    ] : [],
-    read: async url => {
-      reads.push(url);
-      return url === first ? 'Demo Speaker built the River Robot project.' : 'Demo Speaker built the Mountain Robot project.';
-    },
-    ask: async (_instruction, data) => {
-      if (data.publicTopics) {
-        questions++;
-        assert.equal(requests, 4);
-        assert.equal(data.publicTopics.project, 1);
-        assert.equal(data.publicTopics.event, undefined);
-        assert.ok(!JSON.stringify(data).includes('Namesake'));
-        assert.ok(!JSON.stringify(data).includes('private@'));
-        return '{"topic":"project"}';
-      }
-      if (Array.isArray(data)) return '{"clue":"River Robot"}';
-      return data.pages ? '{"selections":[{"page":0,"excerpt":0,"category":"project"}]}' :
-        JSON.stringify({ supportedIds: data.findings.map(f => f.id) });
-    },
+test('a single original returns a named credit without a question or an assertion of volunteer confirmation', async () => {
+  const page = { ...namesakes[0], title: 'Chess Festival | Demo' };
+  const { run, reads, questions, queries } = namedTrial({ pages: [page] });
+  const result = await run.start();
+  assert.equal(result.status, 'complete');
+  assert.equal(result.identityQuestion, undefined);
+  assert.equal(questions.length, 0);
+  assert.equal(queries.length, 4);
+  assert.deepEqual(reads, [first]);
+  assert.deepEqual(result.findings.map(f => f.claim), [page.original]);
+  assert.doesNotMatch(result.findings[0].sources[0].attribution, /volunteer confirmed/i);
+});
+
+test('name-only identification uses topic counts from originals and reuses baseline findings during the clue-led search', async () => {
+  const pages = namesakes.map(page => ({ ...page, title: 'Other Namesake at the festival, private@email.example' }));
+  const next = 'https://catalogue.example/community';
+  const { run, reads, questions, queries } = namedTrial({
+    search: async (_query, index) => index === 1 ? pages : index === 5 ? [pages[0], { url: next }] : [],
+    read: async url => pages.find(page => page.url === url)?.original ?? 'Demo Speaker presented the River Robot project.',
   });
-  const completion = trial.start();
+  const completion = run.start();
   await new Promise(resolve => setImmediate(resolve));
-  const prompt = trial.snapshot().pendingClarification;
+  const prompt = run.snapshot().pendingClarification;
   assert.equal(prompt.kind, 'identity');
   assert.equal(prompt.mode, 'tailored');
-  assert.match(prompt.question, /^Which public project,/);
-  assert.deepEqual(reads, []);
-  assert.equal(trial.answer('expired', 'context', 'River Robot'), false);
-  assert.ok(trial.answer(prompt.promptId, 'context', 'River Robot'));
-  assert.equal(trial.answer(prompt.promptId, 'context', 'Mountain Robot'), false);
+  assert.match(prompt.question, /^Which public project,/u);
+  assert.deepEqual(reads, [first, second]);
+  assert.deepEqual(questions, [{ publicTopics: { project: 2 }, creditCount: 2 }]);
+  assert.equal(run.answer('expired', 'context', 'River Robot'), false);
+  assert.ok(run.answer(prompt.promptId, 'context', 'I worked on the River Robot project.'));
+  assert.equal(run.answer(prompt.promptId, 'context', 'Mountain Robot'), false);
   const result = await completion;
-  assert.equal(questions, 1);
-  assert.equal(requests, 5);
-  assert.equal(result.findings.length, 1);
-  assert.equal(result.findings[0].claim, 'Demo Speaker built the River Robot project.');
-  assert.equal(result.findings[0].sources[0].url, first);
+  assert.equal(queries.length, 5);
+  assert.deepEqual(reads, [first, second, next]);
+  assert.equal(run.rankingClue, 'River Robot');
+  assert.deepEqual(result.findings.map(f => f.sources[0].url), [first, second, next]);
+  assert.equal(result.status, 'complete');
 });
 
-test('a missing topic or failed model offers one fallback; skipping never attributes a page', async () => {
-  for (const hasTopic of [false, true]) {
-    let questions = 0, reads = 0;
-    const trial = createGuidedDiscovery({ name: identity.name, profileUrl: '' }, { identityMode: 'name-only',
-      search: async () => hasTopic ? [{ url: first, title: 'Demo Speaker at the writing club' }] : [],
-      read: async () => { reads++; return ''; },
-      ask: async () => {
-        questions++;
-        throw Error('provider unavailable');
-      },
-    });
-    const done = trial.start();
+test('an inconclusive answer or a skipped question retains the named candidates without another search', async () => {
+  for (const [action, reply, outcome] of [
+    ['context', 'Not sure', 'inconclusive'],
+    ['context', 'I was born in 2005', 'inconclusive'],
+    ['skip', '', 'skipped'],
+  ]) {
+    const { run, queries, reads } = namedTrial({ pages: namesakes });
+    const done = run.start();
     await new Promise(resolve => setImmediate(resolve));
-    const prompt = trial.snapshot().pendingClarification;
-    assert.equal(prompt.mode, 'fallback');
-    assert.ok(trial.answer(prompt.promptId, 'skip'));
-    const guided = await done;
-    const { identityQuestion } = guided;
-    assert.deepEqual(identityQuestion, { mode: 'fallback', reason: hasTopic ? 'model-unavailable' : 'no-topic-evidence', outcome: 'skipped' });
-    assert.equal(questions, hasTopic ? 1 : 0);
-    assert.equal(reads, 0);
-    assert.equal(guided.findings.length, 0);
-    assert.equal(guided.status, 'complete');
-    assert.equal(trial.rankingClue, '');
+    assert.ok(run.answer(run.snapshot().pendingClarification.promptId, action, reply));
+    const result = await done;
+    assert.equal(result.status, 'complete');
+    assert.equal(result.identityQuestion.outcome, outcome);
+    assert.equal(run.rankingClue, '');
+    assert.equal(queries.length, 4);
+    assert.deepEqual(reads, [first, second]);
+    assert.deepEqual(result.findings.map(f => f.claim), namesakes.map(page => page.original));
+    assert.doesNotMatch(JSON.stringify(result), /Not sure|2005/iu);
   }
 });
 
-test('a partial preview gives a generic question and its original can still supply exact-name evidence', async () => {
-  let calls = 0;
-  const trial = createGuidedDiscovery({ name: identity.name, profileUrl: '' }, {
-    identityMode: 'name-only',
-    search: async () => ++calls === 1 ? [{ url: first, title: 'Chess Festival | Demo', text: 'Speaker interview' }] : [],
-    read: async () => 'Demo Speaker built the River Robot project.',
-    ask: async (_instruction, data) => {
-      if (Array.isArray(data)) return { clue: 'River Robot' };
-      if (data.pages) return { selections: [{ page: 0, excerpt: 0, category: 'project' }] };
-      return { supportedIds: data.findings.map(f => f.id) };
-    },
+test('a failed model still offers an identity question about competing named credits on one original', async () => {
+  const profiles = ['https://www.linkedin.com/in/demo-one', 'https://www.linkedin.com/in/demo-two'];
+  const credits = namesakes.map((page, index) => page.original.replace('Demo Speaker', `[Demo Speaker](${profiles[index]})`));
+  const { run, reads } = namedTrial({
+    pages: [{ url: first, original: credits.join('\n') }],
+    ask: async () => { throw Error('Unavailable'); },
   });
-  const completion = trial.start();
+  const done = run.start();
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(trial.snapshot().identityQuestion.reason, 'no-topic-evidence');
-  assert.ok(trial.answer(trial.snapshot().pendingClarification.promptId, 'context', 'I worked on the River Robot project.'));
-  const guided = await completion;
-  assert.equal(guided.status, 'complete');
-  assert.equal(trial.rankingClue, 'River Robot');
-  assert.ok(guided.queries.every(query => !query.includes('River Robot')));
-  assert.deepEqual(guided.findings.map(f => f.claim), ['Demo Speaker built the River Robot project.']);
+  const prompt = run.snapshot().pendingClarification;
+  assert.equal(prompt.mode, 'fallback');
+  assert.ok(run.answer(prompt.promptId, 'context', 'Not sure'));
+  const result = await done;
+  assert.equal(result.status, 'incomplete');
+  assert.deepEqual(reads, [first]);
+  assert.deepEqual(result.matchesForReview, namesakes.map((page, index) =>
+    ({ passage: page.original, url: first, profileLinks: [profiles[index]] })));
 });
 
-test('a fallback answer containing a birth year is never used as a public activity clue', async () => {
-  const queries = [];
-  const trial = createGuidedDiscovery({ name: identity.name, profileUrl: '' }, {
-    identityMode: 'name-only', search: async query => {
-      queries.push(query);
-      return [{ url: first, title: 'Demo Speaker wrote a project report.' }];
-    },
-    ask: async () => { throw Error('Unavailable'); },
-    read: async () => assert.fail('An inconclusive answer should leave the originals unopened'),
-  });
-  const done = trial.start();
-  await new Promise(resolve => setImmediate(resolve));
-  const prompt = trial.snapshot().pendingClarification;
-  assert.equal(prompt.mode, 'fallback');
-  assert.ok(trial.answer(prompt.promptId, 'context', 'I was born in 2005'));
-  const result = await done;
-  assert.equal(result.identityQuestion.outcome, 'inconclusive');
-  assert.equal(trial.rankingClue, '');
-  assert.equal(queries.length, 4);
-  assert.ok(!queries.join(' ').includes('2005'));
-  assert.ok(!JSON.stringify(result).includes('2005'));
+test('a member link belongs only to its own credit on a shared programme', async () => {
+  const name = 'Fable Quill';
+  const openCredit = name + ' designed Glass Harbour.';
+  const member = 'https://github.com/fable-solar';
+  const memberCredit = name + ' presented Solar Origami.';
+  const linked = memberCredit.replace(name, `[${name}](${member})`);
+  for (const separator of [' ', '\n']) {
+    const { run } = namedTrial({ name, pages: [{ url: first, original: openCredit + separator + linked }],
+      ask: async () => { throw Error('Unavailable'); } });
+    const completion = run.start();
+    await new Promise(resolve => setImmediate(resolve));
+    const prompt = run.snapshot().pendingClarification;
+    assert.ok(run.answer(prompt.promptId, 'context', 'Not sure'));
+    const result = await completion;
+    assert.deepEqual(result.matchesForReview, [
+      { url: first, passage: openCredit },
+      { url: first, passage: memberCredit, profileLinks: [member] },
+    ]);
+  }
 });
 
 test('manual review keeps only unclaimed exact mentions from eligible originals', async () => {
@@ -566,6 +538,7 @@ test('manual review keeps only unclaimed exact mentions from eligible originals'
   assert.deepEqual(trial.snapshot().matchesForReview, []);
   assert.ok(trial.answer(trial.snapshot().pendingClarification.promptId, 'context', 'River Robot'));
   const guided = await completion;
+  assert.equal(guided.status, 'incomplete');
   assert.equal(guided.findings.length, 1);
   assert.equal(guided.findings[0].sources[0].url, first);
   assert.deepEqual(guided.matchesForReview, [{ url: second, passage: mention }]);
@@ -583,10 +556,8 @@ test('manual review retains an eligible original when the model cannot verify it
       throw Error('Inference unavailable');
     },
   });
-  const completion = trial.start();
-  await new Promise(resolve => setImmediate(resolve));
-  assert.ok(trial.answer(trial.snapshot().pendingClarification.promptId, 'context', 'River Robot'));
-  const guided = await completion;
+  const guided = await trial.start();
+  assert.equal(guided.identityQuestion, undefined);
   assert.equal(guided.status, 'incomplete');
   assert.deepEqual(guided.findings, []);
   assert.deepEqual(guided.matchesForReview, [{ url: first, passage: original }]);
@@ -602,10 +573,8 @@ test('an unverified original retains the member link attached to the exact credi
       '[Another contributor](' + unrelated + ') built a boat.',
     ask: async () => { throw Error('Inference unavailable'); },
   });
-  const done = trial.start();
-  await new Promise(resolve => setImmediate(resolve));
-  assert.ok(trial.answer(trial.snapshot().pendingClarification.promptId, 'context', 'River Robot'));
-  const result = await done;
+  const result = await trial.start();
+  assert.equal(result.identityQuestion, undefined);
   assert.deepEqual(result.matchesForReview, [{ url: first, passage: 'Demo Speaker built the River Robot project.', profileLinks: [member] }]);
 });
 

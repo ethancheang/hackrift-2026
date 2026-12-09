@@ -25,29 +25,28 @@ test('only a named subject’s explicit employment or education relationship ear
 });
 
 test('the live workflow verifies named public affiliations and preserves historical wording and evidence', async () => {
-  for (const [category, claim, clue] of [
-    ['employer', name + ' previously worked for Bright Labs until 2019.', 'Bright Labs'],
-    ['school', name + ' graduated from North Harbour Polytechnic in 2018.', 'North Harbour Polytechnic'],
-    ['talk', name + ' gave a talk at North Harbour University.', 'North Harbour University'],
+  for (const [category, claim] of [
+    ['employer', name + ' previously worked for Bright Labs until 2019.'],
+    ['school', name + ' graduated from North Harbour Polytechnic in 2018.'],
+    ['talk', name + ' gave a talk at North Harbour University.'],
   ]) {
     let grounded = 0;
     const search = createSearchSession({ name, mode: 'live', consent: true,
       createDiscovery: (identity, options) => createGuidedDiscovery(identity, { ...options,
         search: async () => [{ url, title: name + ' in the public programme' }], read: async () => claim,
         ask: async (_instruction, data) => {
-          if (data.publicTopics) return { topic: 'event', question: 'Which public event did you attend?' };
           if (data.pages) return { selections: [{ page: 0, excerpt: 0, category }] };
           if (data.findings) { grounded++; return { supportedIds: data.findings.map(f => f.id) }; }
-          return { clue };
+          throw new Error('Unexpected model call for a single profile.');
         },
       }),
     });
     search.start();
-    const ready = await search.waitForInput();
-    assert.ok(search.answer(ready.prompt.id, clue));
     const result = await search.waitForInput();
+    assert.equal(result.status, 'complete');
+    assert.equal(result.prompt, null);
     assert.ok(grounded > 0);
-    assert.deepEqual(result.findings.map(f => [f.category, f.attribution, f.claim]), [[category, 'direct', claim]]);
+    assert.deepEqual(result.findings.map(f => [f.category, f.attribution, f.claim]), [[category, 'provisional', claim]]);
     assert.equal(result.findings[0].sources[0].passage, claim);
     search.end();
   }

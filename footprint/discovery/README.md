@@ -6,7 +6,7 @@ Start with the [live search notebook](../../live_search.ipynb). It is a client o
 
 1. Use Node.js 24.18.0 and a Python 3 Jupyter kernel with IPython. For a new Python environment, run `python -m pip install jupyterlab ipykernel`. Open the notebook from the checkout in VS Code or run `python -m jupyterlab live_search.ipynb` from the repository root.
 2. For live use, set `ADAPTION_API_KEY` in the environment or copy the adjacent `.env.example` to `.env.local` and enter your free-tier key there. Exa receives the quoted name and public search terms through its keyless hosted MCP endpoint. Adaption’s `gemma-4-26b-a4b-it` receives question-topic counts and the evidence needed for selection and grounding. Access and free allowances depend on the providers. Use an account with charging disabled for free-only runs.
-3. Choose `MODE = "live"`, select **Run All**, and enter your own name and consent when prompted. Give a short public event, project, or group title. A blank response skips the question. **mine**, **wrong**, and **unsure** record your verdict for each finding.
+3. Choose `MODE = "live"`, select **Run All**, and enter your own name and consent when prompted. If the originals point to one profile, review its findings straight away. Where the evidence leaves competing profiles, an NPC can ask up to two questions about a public event, project, or group. Reply **Not sure** or press Enter to finish the questions and review the leading profile’s provisional findings. For each finding, enter **mine**, **wrong**, or **unsure**.
 4. To rehearse offline, use `MODE = "fictional"`. Enter *Harbour Showcase* and then *Lantern Loop* to see two questions and three independently reviewable passages from the fictional programme. *Paper Atlas* as the first answer selects the other namesake in a single question.
 
 The workflow keeps the run in memory. Jupyter can save cell outputs. Use a working copy under the ignored `build/` directory to keep private results, or clear outputs and any personal input before saving the shared notebook. The automated tests run without credentials or network access.
@@ -50,7 +50,7 @@ Start the workflow in the background at game entry so the player can roam. Keep 
 | Value | Consumer behaviour |
 | --- | --- |
 | `status` | `idle` or `searching` allows play to continue. At `question`, present the current prompt. `complete` and `incomplete` both allow review of the available findings. A completed search can return zero. `ended` closes the session. |
-| `prompt` | `{id, number, question, origin}`. Render the supplied wording. Origin is `model`, `fallback`, or `fictional`. A second question is useful when the first clue leaves distinguishable candidates tied. |
+| `prompt` | `{id, number, question, origin}`. Render the supplied wording only when the state is `question`. Origin is `model`, `fallback`, or `fictional`. If the first clue still fits competing profiles, a second question can ask what distinguishes them. A reply of **Not sure** or a blank answer ends the interview. |
 | `findings[]` | Up to three distinct findings for the leading candidate. Each has `id`, `category`, `claim`, `line`, `attribution`, and `sources[]`. Every source carries a publisher label, a URL or fictional reference, and the supporting passage. Render the line as plain text and retain the source beside it. |
 | `attribution` | `direct` means the original supports the claim, the full name and clue align, and the leading candidate has stronger evidence. `provisional` means the NPC attributes the claim to the source and the person could be a namesake. |
 | `verdicts` | Map finding IDs to `mine`, `wrong-person`, or `unsure`. Missing verdicts remain `unreviewed`. Call `prepareHandoff` again after a correction. |
@@ -72,6 +72,8 @@ Only confirmed **live** findings enter `scoreInputs`. Fictional, unreviewed, rej
 
 ## Evidence and coverage
 
-Discovery searches several public source types, then makes a targeted follow-up. It checks retrieved originals for the complete input name and compares volunteered clues against the relevant credit. A search preview can suggest a question. A reveal requires an original passage. Distinct sources and unanswered namesake ties can limit how many findings qualify. A labelled fallback question keeps the interview usable when model wording is unavailable or unsuitable. Provider failures can leave the run incomplete with usable evidence.
+Discovery checks the original pages for credits containing the complete input name before deciding whether to ask a question. It uses volunteered clues to refine the search and rank competing profiles. If the player is unsure, it presents up to three distinct passages from the leading profile for individual review. Unresolved matches are provisional. If no original contains an eligible credit, the run returns zero findings. A labelled fallback question is available when model wording is unavailable or unsuitable. Provider failures can leave the run incomplete with usable evidence.
+
+When an answer cannot distinguish two candidates, the ranking considers corroborating originals, member links labelled with the full name, and grounded credits. An exact tie keeps the original search order. A provisional finding can still be reviewed and confirmed individually.
 
 The offline fixture tests the conversation and evidence flow. Accuracy for real names depends on source coverage and namesake ambiguity. When evaluating a live session, count the player’s verdicts and record incomplete coverage separately.

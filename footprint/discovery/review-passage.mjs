@@ -9,8 +9,8 @@ const markdownLink = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/giu;
 const boilerplate = /\b(?:search results? (?:for|about)|people (?:named|also search)|log in|sign in|forgot (?:your )?password|privacy policy|cookie settings)\b/i;
 const sensitive = /\b(?:private|password|passcode|medical|health|medication|diagnos\w*|religio\w*|sexual\w*|accus\w*|alleg\w*|criminal|arrest\w*|gossip|rumou?r\w*)\b|(?:\bwww\.|<[^>]+>)/iu;
 
-export function withholdOriginal(text, identity, title = '') {
-  return conflictingProfile(text, identity) || privateMaterial.test(title + '\n' + text);
+export function withholdOriginal(text, identity, title = '', allowSeparateProfiles = false) {
+  return privateMaterial.test(title + '\n' + text) || (!allowSeparateProfiles && conflictingProfile(text, identity));
 }
 
 const gitHubSitePages = new Set(('about account apps blog collections contact customer-stories dashboard enterprise ' +
@@ -29,13 +29,28 @@ export function publicMemberUrl(value) {
 
 const labelKey = text => text.normalize('NFC').trim().replace(/\s+/gu, ' ').toLowerCase();
 
+export function hasSeparateProfiles(text, identity) {
+  const members = new Set();
+  for (const [, label, url] of text.matchAll(markdownLink)) {
+    if (labelKey(label) !== labelKey(identity.name)) continue;
+    const member = publicMemberUrl(url);
+    if (member) members.add(member);
+  }
+  return members.size > 1;
+}
+
 // Keep only member links labelled with the input name inside the chosen
 // passage. A profile in a different paragraph cannot identify its subject.
-export function scopedReviewCredit(text, identity) {
-  if (!identity || !containsFullName(text, identity.name) || withholdOriginal(text, identity)) return null;
-  const credits = creditsFor(text, identity, true, true);
+export function scopedReviewCredits(text, identity, allowSeparateProfiles = false) {
+  if (!identity || !containsFullName(text, identity.name) || withholdOriginal(text, identity, '', allowSeparateProfiles)) return [];
+  const mixed = allowSeparateProfiles && hasSeparateProfiles(text, identity);
+  const passages = new Map();
   const nameWords = identity.name.match(/[\p{L}\p{M}\p{N}]+/gu)?.length ?? 0;
-  for (const original of [...credits.map(credit => credit.original), ...text.split(/\r?\n/u)]) {
+  const credits = creditsFor(text, identity, true, true).map(credit => credit.original);
+  // A whole programme line can contain more than one person's credit. Keep
+  // each parsed credit separate, including when only one of them has a link.
+  const unparsed = text.split(/\r?\n|(?<=[.!?])\s+/u).filter(fragment => !credits.some(credit => credit.includes(fragment)));
+  for (const original of [...credits, ...unparsed]) {
     const links = [...original.matchAll(markdownLink)];
     if (links.some(([, , url]) => !publicSourceUrl(url))) continue;
     const passage = original.replace(markdownLink, '$1').trim();
@@ -45,10 +60,15 @@ export function scopedReviewCredit(text, identity) {
     if ((passage.match(/[\p{L}\p{M}\p{N}]+/gu)?.length ?? 0) < nameWords + 2) continue;
     const profileLinks = [...new Set(links.filter(([, label]) => labelKey(label) === labelKey(identity.name))
       .map(([, , url]) => publicMemberUrl(url)).filter(Boolean))];
-    if (profileLinks.length > 1) continue;
-    return profileLinks.length ? { passage, profileLinks } : { passage };
+    if (profileLinks.length > 1 || (mixed && !profileLinks.length)) continue;
+    const credit = profileLinks.length ? { passage, profileLinks } : { passage };
+    passages.set(JSON.stringify(credit), credit);
   }
-  return null;
+  return [...passages.values()];
+}
+
+export function scopedReviewCredit(text, identity) {
+  return scopedReviewCredits(text, identity)[0] ?? null;
 }
 
 export function reviewPassage(text, identity) {

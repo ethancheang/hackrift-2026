@@ -31,26 +31,26 @@ const themes = {
   },
 };
 const genericQuestion = 'What public project, group, or event could help distinguish you from someone with the same name?';
-const instruction = 'Choose one supplied topic that distinguishes a subset of the exact-name previews. ' +
+const instruction = 'Choose one supplied topic that can distinguish between the original credits for people with the same name. ' +
   questionInstructions + ' Return only JSON {"topic":"one supplied key","question":"...?"}.';
 
-async function chooseQuestion(hits, infer, signal, name) {
+async function chooseQuestion(originals, infer, signal, name) {
   signal.throwIfAborted();
   const escapedName = name.trim().split(/\s+/u).map(part => part.replace(/[.*+?^$(){}|[\]\\]/gu, '\\$&')).join('\\s+');
   const subject = escapedName && new RegExp(escapedName, 'giu');
-  const previews = hits.map(hit => {
-    const text = visibleText(String(hit.title ?? '').slice(0, 250) + '\n' + String(hit.text ?? '').slice(0, 400));
+  const credits = originals.map(original => {
+    const text = visibleText(String(original.title ?? '').slice(0, 250) + '\n' + String(original.text ?? '').slice(0, 450));
     return subject ? text.replace(subject, '') : text;
   });
   const publicTopics = {};
   for (const [topic, { pattern }] of Object.entries(themes)) {
-    const count = previews.filter(preview => pattern.test(preview)).length;
+    const count = credits.filter(credit => pattern.test(credit)).length;
     if (count) publicTopics[topic] = count;
   }
   if (!Object.keys(publicTopics).length) return { mode: 'fallback', reason: 'no-topic-evidence' };
   let reply;
   try {
-    reply = await infer(instruction, { publicTopics, previewCount: previews.length });
+    reply = await infer(instruction, { publicTopics, creditCount: credits.length });
   } catch {
     signal.throwIfAborted();
     return { mode: 'fallback', reason: 'model-unavailable' };

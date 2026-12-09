@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { askGemma } from './adaption.mjs';
 import { publicClueTitle } from './context-credit.mjs';
-import { collectCandidates, followUpQuestion, rankCandidates, selectFindings } from './evidence-ranking.mjs';
+import { collectCandidates, followUpQuestion, rankCandidates, selectFindings, shouldClarifyResult } from './evidence-ranking.mjs';
 import { createExampleDiscovery, exampleName } from './fictional-discovery.mjs';
 import { createGuidedDiscovery } from './guided.mjs';
 import { secondQuestion } from './question.mjs';
@@ -22,7 +22,7 @@ export function createSearchSession({ name, consent, mode = 'live', ask = askGem
   const controller = new AbortController();
   const listeners = new Set();
   let status = 'idle', prompt = null, findings = [], reason = null;
-  let engine, groups = [], answers = [], topic, firstSkipped = false, dismissed = false;
+  let engine, groups = [], answers = [], topic, dismissed = false;
   let finishedStatus = 'complete';
 
   function notify() {
@@ -50,7 +50,7 @@ export function createSearchSession({ name, consent, mode = 'live', ask = askGem
 
   function finish(ranked) {
     findings = selectFindings(ranked, name);
-    if (!findings.length && !reason) reason = firstSkipped ? 'skipped' : 'no-supported-findings';
+    if (!findings.length && !reason) reason = 'no-supported-findings';
     status = finishedStatus;
     prompt = null;
     groups = [];
@@ -63,7 +63,7 @@ export function createSearchSession({ name, consent, mode = 'live', ask = askGem
     if (status === 'ended') return;
     finishedStatus = result?.status === 'complete' ? 'complete' : 'incomplete';
     if (finishedStatus === 'incomplete') reason = result?.reason || 'provider-failed';
-    groups = result && answers[0] ? collectCandidates(result, name, mode) : [];
+    groups = result ? collectCandidates(result, name, mode) : [];
     const ranked = rankCandidates(groups, name, answers);
     const followUp = answers[0] && followUpQuestion(ranked, name, answers[0], topic);
     if (followUp) {
@@ -84,7 +84,8 @@ export function createSearchSession({ name, consent, mode = 'live', ask = askGem
     status = 'searching';
     try {
       const create = createDiscovery ?? (mode === 'fictional' ? createExampleDiscovery : createGuidedDiscovery);
-      engine = create({ name, profileUrl: '' }, { identityMode: 'name-only', onQuestion: firstQuestion, ask, sessionId });
+      engine = create({ name, profileUrl: '' }, { identityMode: 'name-only', onQuestion: firstQuestion,
+        shouldClarify: result => shouldClarifyResult(result, name, mode), ask, sessionId });
       Promise.resolve(engine.start()).then(searchFinished).catch(() => searchFinished(null));
     } catch {
       searchFinished(null);
@@ -96,12 +97,12 @@ export function createSearchSession({ name, consent, mode = 'live', ask = askGem
     const clue = publicClueTitle(text.trim(), name);
     if (prompt.number === 1) {
       if (!engine.answer(id, clue ? 'context' : 'skip', clue)) return false;
-      firstSkipped = !text.trim();
-      if (!firstSkipped && !clue) reason = 'inconclusive-answer';
+      if (!clue) reason = 'inconclusive-answer';
       answers.push(clue);
       prompt = null;
       status = 'searching';
     } else {
+      if (!clue) reason ??= 'inconclusive-answer';
       answers.push(clue);
       finish(rankCandidates(groups, name, answers));
     }

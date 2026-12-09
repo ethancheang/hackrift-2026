@@ -14,7 +14,7 @@ test('Gemma can select a distinguishing theme without seeing or disclosing title
   let called = 0;
   const infer = async (_instruction, data) => {
     called++;
-    assert.deepEqual(data, { publicTopics: { publication: 1, club: 1, event: 1 }, previewCount: 2 });
+    assert.deepEqual(data, { publicTopics: { publication: 1, club: 1, event: 1 }, creditCount: 2 });
     return '{"topic":"club"}';
   };
   const done = id.askOnce(hits, infer, signal);
@@ -30,7 +30,7 @@ test('Gemma can select a distinguishing theme without seeing or disclosing title
   assert.equal(called, 1);
 });
 
-test('unrecognised topics, malformed replies, failed requests, and empty previews each deliver one open question', async () => {
+test('unrecognised topics, malformed replies, failed requests, and empty credits each deliver one open question', async () => {
   for (const [results, infer, reason] of [
     [hits, async () => ({ topic: 'project' }), 'invalid-selection'],
     [hits, async () => ({ topic: '__proto__', question: 'Is it Harbour Robotics Club?' }), 'invalid-selection'],
@@ -84,5 +84,19 @@ test('unsafe, leading, or malformed model wording falls back without leaking a s
     assert.doesNotMatch(id.prompt.question, /Paper Atlas|address|city/u);
     id.answer(id.prompt.promptId, 'skip', '');
     await done;
+  }
+});
+
+test('a second question about distinct roles stays on that topic after a shared event answer', async () => {
+  const guide = 'What activity or role were you involved in there?';
+  const signal = new AbortController().signal;
+  for (const [wording, expected] of [
+    ['Which role did you have there?', 'model'], ['Which event did you attend?', 'fallback'],
+  ]) {
+    const reply = await secondQuestion(guide, async (_instruction, input) => {
+      assert.deepEqual(input.topics, ['activity']);
+      return { question: wording };
+    }, signal);
+    assert.deepEqual(reply, { question: expected === 'model' ? wording : guide, origin: expected });
   }
 });

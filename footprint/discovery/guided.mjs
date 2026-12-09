@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { askGemma } from './adaption.mjs';
+import { shouldClarifyResult } from './evidence-ranking.mjs';
 import { fetchExaPage, searchExa } from './exa.mjs';
 import { createFixedProvider as createEvidenceProvider, urlKey } from './provider.mjs';
-import { scopedReviewCredit } from './review-passage.mjs';
+import { scopedReviewCredits } from './review-passage.mjs';
 import { createLiveDiscovery } from './session.mjs';
-import { createRetrieval, independentQuery, namedPreview, publisher } from './retrieval.mjs';
+import { createRetrieval, independentQuery, publisher } from './retrieval.mjs';
 import { createIdentification } from './identify.mjs';
 
 const planningInstruction = 'Select one distinctive public work, activity, event, club, or publication title named in the supplied verified passages. Copy the title verbatim. Omit contact details, locations of regular activities, people’s names, and private identifiers. Return only JSON {"clue":"exact title"}, or an empty clue if none qualifies.';
@@ -12,7 +13,7 @@ class OriginalUnavailable extends Error {}
 
 export function createGuidedDiscovery({ name, profileUrl }, {
   search = searchExa, read = fetchExaPage, ask = askGemma, now = () => performance.now(),
-  sessionId = randomUUID(), identityMode = 'profile', onQuestion,
+  sessionId = randomUUID(), identityMode = 'profile', onQuestion, shouldClarify = result => shouldClarifyResult(result, name),
 } = {}) {
   const identity = { name, profileUrl };
   const identify = identityMode === 'name-only' ? createIdentification(name, onQuestion) : null;
@@ -21,13 +22,15 @@ export function createGuidedDiscovery({ name, profileUrl }, {
   const originalMentions = new Map();
   let startedAt, stoppedAt, firstVerifiedMs = null, completion;
   let pageReads = 0, inferenceCalls = 0, note = '', followUpQuery;
-  let missingOriginal = false;
+  let missingOriginal = false, assessmentFailed = false;
   let followUpDisplay;
   const elapsed = () => startedAt === undefined ? 0 : Math.round((stoppedAt ?? now()) - startedAt);
 
+  const mentionKey = (url, credit) => identify ? JSON.stringify([urlKey(url), credit.passage, credit.profileLinks ?? []]) : urlKey(url);
   function matchesForReview(findings) {
-    const attributed = new Set(findings.flatMap(f => f.sources.map(source => urlKey(source.url))));
-    return [...originalMentions.values()].filter(match => !attributed.has(urlKey(match.url))).map(match => ({ ...match }));
+    const attributed = new Set(findings.flatMap(finding => finding.sources.flatMap(source => identify
+      ? scopedReviewCredits(source.passage, identity).map(credit => mentionKey(source.url, credit)) : [urlKey(source.url)])));
+    return [...originalMentions].filter(([key]) => !attributed.has(key)).map(([, credit]) => ({ ...credit }));
   }
 
   function snapshot() {
@@ -50,7 +53,8 @@ export function createGuidedDiscovery({ name, profileUrl }, {
       duplicates: candidates.filter(c => c.status === 'duplicate').length,
       unresolved: candidates.filter(c => c.status === 'unresolved').length,
       note: [note, failed && 'Some search requests failed.', missingOriginal && 'Some original pages could not be retrieved.',
-        !failed && !missingOriginal && state?.reason === 'provider-failed' && 'A provider could not complete the search or evidence check.'].filter(Boolean).join(' '),
+        assessmentFailed && 'Some original credits could not be checked by the model.',
+        !failed && !missingOriginal && !assessmentFailed && state?.reason === 'provider-failed' && 'A provider could not complete the search or evidence check.'].filter(Boolean).join(' '),
     };
   }
 
@@ -65,6 +69,7 @@ export function createGuidedDiscovery({ name, profileUrl }, {
       evidence: new Map(),
       broad: true, pageLimit: 12, identityMode, ask: infer,
       matchContext: identify ? () => identify.context : undefined,
+      reviewNamedCandidates: Boolean(identify),
       async read(url, options) {
         signal.throwIfAborted();
         pageReads++;
@@ -78,25 +83,18 @@ export function createGuidedDiscovery({ name, profileUrl }, {
           throw new OriginalUnavailable('Original unavailable.');
         }
       },
-      async search(_query, options) {
-        const hits = await retrieve(followUpQuery, options, followUpDisplay);
-        if (identify && !followUpQuery) {
-          await identify.askOnce(hits.filter(hit => namedPreview(hit, bound.name)), infer, signal);
-          if (!identify.context) {
-            for (const hit of hits) recordStatus(hit.url, 'unresolved');
-            return [];
-          }
-        }
-        return hits;
-      },
+      search: (_query, options) => retrieve(followUpQuery, options, followUpDisplay),
     });
     const events = {
       ...callbacks,
       onReviewableOriginal(url, text) {
         if (signal.aborted) return;
-        const credit = scopedReviewCredit(text, bound);
-        if (credit) originalMentions.set(urlKey(url), { url, ...credit });
+        const credits = scopedReviewCredits(text, bound, Boolean(identify));
+        for (const credit of identify ? credits : credits.slice(0, 1)) {
+          originalMentions.set(mentionKey(url, credit), { url, ...credit });
+        }
       },
+      onAssessmentFailure: identify ? () => { assessmentFailed = true; } : undefined,
       onFinding(finding) {
         signal.throwIfAborted();
         callbacks.onFinding(finding);
@@ -117,13 +115,21 @@ export function createGuidedDiscovery({ name, profileUrl }, {
     await runPass();
     signal.throwIfAborted();
     const firstPass = session.snapshot();
-    if (identify && !identify.context) {
-      note = identify.summary?.outcome === 'inconclusive' ? 'The answer did not identify a public clue. Possible matches remain unresolved.' :
-        'Identity question skipped. Possible matches remain unresolved.';
-      if (searches.some(s => s.status === 'failed')) throw new Error('Search coverage is incomplete.');
+    if (identify) {
+      const baseline = { findings: firstPass.findings, matchesForReview: matchesForReview(firstPass.findings) };
+      if (shouldClarify(baseline)) {
+        const topics = [...originalMentions.values()].map(credit => ({ text: credit.passage }));
+        await identify.askOnce(topics, infer, signal);
+        if (identify.context) {
+          followUpQuery = `"${bound.name}" "${identify.context}" original publication or event`;
+          followUpDisplay = { label: 'Public clue follow-up', displayQuery: `"${bound.name}" [your public clue] original publication or event` };
+          await runPass();
+        }
+      }
+      if (missingOriginal || assessmentFailed || searches.some(s => s.status === 'failed')) throw new Error('Search coverage is incomplete.');
       return;
     }
-    if (!identify && searches.every(s => s.status === 'failed')) throw new Error('Search unavailable.');
+    if (searches.every(s => s.status === 'failed')) throw new Error('Search unavailable.');
     // These verified excerpts contain readable credit text. Their original
     // Markdown also contains URLs, which are not project titles for a new query.
     const passages = [];
@@ -144,13 +150,6 @@ export function createGuidedDiscovery({ name, profileUrl }, {
     if (clue.trim().length >= 3 && clue.length <= 100 && !/[\r\n"]/u.test(clue) &&
         passages.some(p => p.includes(clue))) {
       followUpQuery = `"${bound.name}" "${clue}"`;
-      if (identify) {
-        followUpDisplay = { displayQuery: `"${bound.name}" [your public clue]` };
-      }
-    } else if (identify?.context) {
-      followUpQuery = `"${bound.name}" "${identify.context}" original publication or event`;
-      followUpDisplay = { label: 'Public clue follow-up', displayQuery: `"${bound.name}" [your public clue] original publication or event` };
-      note = 'The follow-up searched for the public clue from your answer.';
     } else {
       followUpQuery = independentQuery(bound.name);
       note = 'No usable verified clue. The guided search checked an independent publications query.';

@@ -1,14 +1,16 @@
 import { rankSources } from './ranking.mjs';
 import { affiliationCategory, isAffiliationCategory } from './affiliation.mjs';
 import { fictionalSource } from './fictional-discovery.mjs';
-import { clueWords } from './context-credit.mjs';
+import { clueWords, distinctiveClueWords, publicClue } from './context-credit.mjs';
 import { claimId, isPublicFindingCategory, normaliseClaim } from './discover.mjs';
 import { findingNamesSubject, visibleText } from './full-name.mjs';
 import { urlKey } from './provider.mjs';
 import { publicSourceUrl } from './public-source.mjs';
+import { publisher } from './retrieval.mjs';
 import { publicMemberUrl, scopedReviewCredit } from './review-passage.mjs';
 
-const strengths = { 'same-clause': 3, 'nearby-terms': 2, elsewhere: 1, 'name-only': 0, 'no-clue': 0 };
+// A clue elsewhere in a passage can describe someone else.
+const strengths = { 'same-clause': 3, 'nearby-terms': 2 };
 const publicActivity = /\b(?:project|talk|conference|exhibition|showcase|festival|competition|club|publication|author|workshop|volunteer|performance|performer|concert|programme|research|community|tournament|interview|podcast|speaker|organiser|presented|published|demonstrated|built|illustrated|designed|performed)\b/iu;
 const personalInformation = /\b(?:evict\w*|addict\w*|bankrupt\w*|custody|divorc\w*|dating|girlfriend|boyfriend|partner at home|dating profile|bereavement|pregnan\w*|hospitali[sz]\w*|therapy|psychiatr\w*|sexual\w*)\b/iu;
 
@@ -37,7 +39,8 @@ export function collectCandidates(arm, name, mode) {
     if (!verified && !relationship && !publicActivity.test(passage)) return;
     // Review-only originals already contain a safe, plain-text excerpt. Their
     // member links were extracted from that exact credit during original-page retrieval.
-    const links = credit.profileLinks ?? (!verified && Array.isArray(source.profileLinks) ? source.profileLinks : []);
+    const links = credit.profileLinks ?? (!verified && passage === source.passage && Array.isArray(source.profileLinks)
+      ? source.profileLinks : []);
     const profiles = [...new Set(links.map(publicMemberUrl).filter(Boolean))];
     if (profiles.length > 1) return;
     const profile = profiles[0] ?? null;
@@ -63,11 +66,31 @@ export function collectCandidates(arm, name, mode) {
   return [...groups.values()].map(({ profile, rows }) => ({ profile, rows: [...rows.values()] }));
 }
 
-// Count each distinct answer at most once per candidate, regardless of how many
-// excerpts or mirrors repeat it. Stable ties retain original discovery order.
+// A second publisher adds support only when it credits the same linked member
+// in different words. Additional copies of one credit add no weight.
+function corroborated(group) {
+  if (!group.profile || group.rows.length < 2) return false;
+  const publications = group.rows.map(row => new Set(row.sources.map(source => publisher(source.url))));
+  // If a single publisher carries every credit, reprints cannot elevate it.
+  return publications.reduce((shared, others) => shared.intersection(others)).size === 0;
+}
+
+function withoutReprints(groups) {
+  const credits = groups.map(group => new Set(group.rows.map(row => normaliseClaim(row.passage))));
+  return groups.filter((group, i) => {
+    if (group.profile) return true;
+    return !credits.some((other, j) => {
+      if (i === j || !credits[i].isSubsetOf(other)) return false;
+      return groups[j].profile || other.size > credits[i].size || j < i;
+    });
+  });
+}
+
+// Player clues take priority. With equal clue support, prefer corroboration,
+// an explicitly named member, and grounded credits, then the search order.
 export function rankCandidates(groups, name, answers) {
-  const clues = [...new Set(answers.map(clueWords).filter(Boolean))];
-  return groups.flatMap(group => separateCredits(group, name, clues[0] ?? '')).map(group => {
+  const clues = [...new Set(answers.map(answer => publicClue(answer, name)).filter(Boolean))];
+  const ranked = groups.flatMap(group => separateCredits(group, name)).map(group => {
     const rows = group.rows.map(row => {
       const scores = clues.map(clue => {
         const [match] = rankSources([row], name, clue);
@@ -89,15 +112,22 @@ export function rankCandidates(groups, name, answers) {
     // Both clues should co-occur in a single credit before a single page
     // containing several contributors earns credit for matching both of them.
     const best = rows[0];
-    return { ...group, rows, exact: best.exact, score: best.score };
-  }).sort((a, b) => b.exact - a.exact || b.score - a.score);
+    return { ...group, rows, exact: best.exact, score: best.score, corroborated: corroborated(group) };
+  }).sort((a, b) => b.exact - a.exact || b.score - a.score ||
+    Number(b.corroborated) - Number(a.corroborated) || Number(Boolean(b.profile)) - Number(Boolean(a.profile)) ||
+    Number(b.rows[0].verified) - Number(a.rows[0].verified));
+  return withoutReprints(ranked);
 }
 
-function distinctiveLabels(group, name, firstClue) {
+function distinctiveLabels(group, name, firstClue, forGrouping = false) {
   const known = new Set([...clueWords(name).split(' '), ...clueWords(firstClue).split(' ')]);
   const labels = new Set();
   for (const { passage } of group.rows) {
-    for (const [label] of visibleText(passage).matchAll(/(?<![\p{L}\p{N}])\p{Lu}[\p{L}\p{M}\d'’\-]*(?:\s+\p{Lu}[\p{L}\p{M}\d'’\-]*)*/gu)) {
+    const text = visibleText(passage);
+    for (const match of text.matchAll(/(?<![\p{L}\p{N}])\p{Lu}[\p{L}\p{M}\d'’\-]*(?:\s+\p{Lu}[\p{L}\p{M}\d'’\-]*)*/gu)) {
+      const label = match[0];
+      if (forGrouping && (/\b(?:at|during|in|near)\s+(?:the\s+)?$/iu.test(text.slice(0, match.index)) ||
+        /\b(?:showcase|festival|conference|tournament|campus|stadium|hall|theatre|auditorium|venue)\b/iu.test(label))) continue;
       const words = clueWords(label).split(' ').filter(word => word.length > 2 && !known.has(word));
       if (words.length) labels.add(words.join(' '));
     }
@@ -106,16 +136,15 @@ function distinctiveLabels(group, name, firstClue) {
 }
 
 // Two exhibitors on one programme can have identical names. Keep credits
-// together only if they retain another common named activity beyond the first
-// answer, or if a credit explicitly links to the same member profile.
-function separateCredits(group, name, firstClue) {
+// together when all remaining named labels match, or a credit explicitly links
+// to the same member. A shared venue alone cannot connect different projects.
+function separateCredits(group, name) {
   if (group.profile || group.rows.length === 1) return [group];
   const partitions = [];
   for (const row of group.rows) {
-    const labels = distinctiveLabels({ rows: [row] }, name, firstClue);
-    const same = partitions.find(part => [...labels].some(label => part.labels.has(label)));
+    const labels = distinctiveLabels({ rows: [row] }, name, '', true);
+    const same = labels.size && partitions.find(part => part.labels.size === labels.size && labels.isSubsetOf(part.labels));
     if (same) {
-      same.labels = new Set([...labels].filter(label => same.labels.has(label)));
       same.rows.push(row);
     } else {
       partitions.push({ labels, rows: [row] });
@@ -124,16 +153,31 @@ function separateCredits(group, name, firstClue) {
   return partitions.map(({ rows }) => ({ profile: null, rows }));
 }
 
+export function shouldClarifyResult(result, name, mode = 'live') {
+  const groups = rankCandidates(collectCandidates(result, name, mode), name, []);
+  return groups.length > 1;
+}
+
 export function followUpQuestion(ranked, name, firstClue, topic) {
   const [first, next] = ranked;
-  if (!next || first.exact > next.exact || first.score > next.score) return null;
+  if (!next || first.exact > next.exact || (first.exact && first.score > next.score)) return null;
   const firstLabels = distinctiveLabels(first, name, firstClue);
-  const competitors = ranked.slice(1).filter(candidate => candidate.score === first.score && candidate.exact === first.exact);
+  const competitors = ranked.slice(1).filter(candidate => candidate.exact === first.exact);
   const differs = competitors.some(group => {
     const other = distinctiveLabels(group, name, firstClue);
     return [...firstLabels].some(label => !other.has(label)) && [...other].some(label => !firstLabels.has(label));
   });
-  if (!differs) return null;
+  if (!differs) {
+    const known = new Set(clueWords(firstClue).split(' '));
+    const activities = group => new Set(group.rows.flatMap(row =>
+      distinctiveClueWords(clueWords(row.passage), name)).filter(word => !known.has(word)));
+    const leading = activities(first);
+    const differentActivities = competitors.some(group => {
+      const other = activities(group);
+      return !leading.isSubsetOf(other) && !other.isSubsetOf(leading);
+    });
+    return differentActivities ? 'What activity or role were you involved in there?' : null;
+  }
   return topic === 'event' || topic === 'performance'
     ? 'What was the name of the project or group you were there with?'
     : 'What other project, group, or event would I see alongside your name?';
@@ -148,8 +192,7 @@ export function selectFindings(ranked, name) {
   const best = winner.rows[0];
   const relevant = winner.rows.filter(row => row.exact >= best.exact &&
     best.scores.every((score, index) => row.scores[index] >= score));
-  const limit = !winner.profile && (!unique || !best.exact) ? 1 : 3;
-  return relevant.slice(0, limit).map((row, index) => {
+  return relevant.slice(0, 3).map((row, index) => {
     const direct = row.verified && unique && row.exact > 0 && row.exact === row.scores.length;
     const quote = '“' + row.passage + '”';
     const introductions = ['I spotted your name in the credits. ', 'This bit about your work caught my eye. ', 'Oh, and you got a mention here too. '];
