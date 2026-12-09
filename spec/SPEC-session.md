@@ -2,6 +2,10 @@
 
 **Status:** Approved for V1 on 8 December 2026. **Depends on:** None. See the [approved map and shared commands, structure, and conventions](capability-map.md).
 
+## Current implementation
+
+The campus game accepts a first name, an optional middle name, a last name, and consent to a live self-search. The API issues a temporary session ID and accepts yes/no replies to the current question. A finished receipt ends the session. Host-bound profile URLs, prepared modes, and skip controls below belong to the approved prototype specification. [Current session API](../breadcrumbs/server/discovery/README.md#game-session-api)
+
 ## Objective and interface
 
 Let a player knowingly choose between exploring their own public trail and experiencing a prepared demonstration. Live onboarding asks for their name and LinkedIn URL and describes the public search and how its results will be used in the game. Age and gender are unnecessary for this flow.

@@ -2,6 +2,10 @@
 
 **Status:** Approved for V1 on 8 December 2026. **Depends on:** [Session](SPEC-session.md). See the [approved map and shared commands, structure, and conventions](capability-map.md).
 
+## Current implementation
+
+The live workflow starts from a consented name. It checks original public pages and can use grounded work, education, and other public credits. Provisional claims can appear in source-attributed dialogue and the receipt. The campus workflow looks for three distinct sourced reveals and reports any shortfall. The earlier host-binding and skip requirements below document the approved prototype. [Current evidence and coverage](../breadcrumbs/server/discovery/README.md#evidence-and-coverage) · [Coverage decision](../docs/decisions/001-campus-reveal-coverage.md)
+
 ## Objective and interface
 
 Find public evidence about a consenting player beyond the profile they supplied. AI can connect details across sources where the evidence supports the connection. Each attributed finding carries a stable identity within the session, a supported claim, the exact supporting page or pages, and its live or prepared origin. Consumers must be able to distinguish pending, completed, and incomplete searches.
