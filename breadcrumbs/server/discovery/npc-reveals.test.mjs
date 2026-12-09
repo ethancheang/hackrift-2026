@@ -107,6 +107,23 @@ test('the standalone degree detail must omit its institution', () => {
   assert.equal(sourcedDegreeDetail({ url, passage, biographyClaim }, name.displayName), null);
 });
 
+test('a speaker roster cannot support dialogue claiming the person attended or presented', async () => {
+  const url = 'https://association.example/events/harbour-technology-forum';
+  const claim = 'Vale Mei Lin is listed as a speaker at Harbour Technology Forum.';
+  const passage = '## Harbour Technology Forum\n\nSPEAKERS\n\nVale Mei Lin Director, Research, Cedar Labs As a Technology leader, Ms Vale Mei Lin leads digital research.';
+  const tasks = [];
+  const [row] = await generateNpcReveals([credit('speaker', {
+    claim, category: 'talk', sources: [{ url, passage, cardClaim: claim }],
+  })], { ...name, ask: async (_, data) => {
+    tasks.push(data.task);
+    return { lines: [{ id: 0, line: 'I found someone with your name who presented at Harbour Technology Forum.' }] };
+  } });
+  assert.deepEqual(tasks, []);
+  assert.equal(row.dialogueStatus, 'source-fallback');
+  assert.equal(row.dialogueReason, 'programme-listing');
+  assert.match(row.line, /listed as a speaker at Harbour Technology Forum/u);
+});
+
 test('the verifier rejects an unsupported event and API errors preserve the original source', async () => {
   const ask = async (_, data) => data.task === 'write-reveals' ?
     { lines: [{ id: 0, line: 'Mei Lin, the programme lists an attendee at Singapore Robot Day.' }] } : { supported: [] };

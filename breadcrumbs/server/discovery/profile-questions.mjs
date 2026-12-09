@@ -1,15 +1,19 @@
 import { maxAdaptionInputBytes } from './adaption.mjs';
-import { namedAffiliation, signedAffiliation } from './affiliation.mjs';
+import { isAffiliationCategory, namedAffiliation, signedAffiliation } from './affiliation.mjs';
 import { publicClueTitle } from './context-credit.mjs';
 import { linkedInStatementFor } from './linkedin-fallback.mjs';
 import { normaliseClaim } from './discover.mjs';
+import { structuredCardCredits } from './review-passage.mjs';
 import { publishedWorkCredit } from './work-credit.mjs';
 
 const privateGroup = /\b(?:church|mosque|temple|synagogue|religious|recovery|support group|hospital|clinic|patient)\b/iu;
 export function profileProposition(row, canonicalName) {
   if (row.sources?.some(source => source.selfDisclosure)) return null;
   const name = row.matchedName ?? canonicalName;
-  let proof = namedAffiliation(row.passage, name);
+  const card = row.sources?.find(source => source.cardClaim === row.passage);
+  let proof = card
+    ? structuredCardCredits(card.passage, name, card.url).find(credit => credit.claim === row.passage && isAffiliationCategory(credit.category))
+    : namedAffiliation(row.passage, name);
   if (!proof && row.category === 'employer') {
     proof = row.sources?.map(source => publishedWorkCredit(source, name))
       .find(credit => credit?.category === 'employer' && credit.passage === row.passage);

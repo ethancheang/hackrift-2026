@@ -9,7 +9,7 @@ import { urlKey } from './provider.mjs';
 import { publicSourceUrl } from './public-source.mjs';
 import { mergeRoleCandidates } from './role-candidates.mjs';
 import { publisher } from './retrieval.mjs';
-import { biographyAffiliations, publicMemberUrl, scopedReviewCredit } from './review-passage.mjs';
+import { biographyAffiliations, publicMemberUrl, scopedReviewCredit, structuredCardCredits } from './review-passage.mjs';
 import { publishedWorkCredit, unsuitableWorkSource } from './work-credit.mjs';
 import { playerMemoryFinding } from './player-memory.mjs';
 import { athleteBioCredit, athleticsCredit, athleticsPerformanceCredit } from './athletics-credit.mjs';
@@ -19,6 +19,13 @@ import { assessCandidateRegion, mergeSingaporeGroups } from './singapore-evidenc
 // A clue elsewhere in a passage can describe someone else.
 const strengths = { 'same-clause': 3, 'nearby-terms': 2 };
 const publicActivity = /\b(?:project|talk|conference|exhibition|showcase|festival|competition|club|publication|author|workshop|volunteer|performance|performer|concert|programme|research|community|tournament|interview|podcast|speaker|organiser|presented|published|demonstrated|built|illustrated|designed|performed|participated|attended|contributed|co-authored)\b/iu;
+const nameFragment = /^[\p{Lu}][\p{L}\p{M}’'-]*(?: [\p{Lu}][\p{L}\p{M}’'.-]*){1,5}$/u;
+
+function unlabelledNames(passage, name) {
+  const fragments = passage.trim().split(/,\s+/u);
+  return fragments.length >= 2 && fragments.some(fragment => normaliseClaim(fragment) === normaliseClaim(name)) &&
+    fragments.every(fragment => nameFragment.test(fragment));
+}
 const personalInformation = /\b(?:evict\w*|addict\w*|bankrupt\w*|custody|divorc\w*|dating|girlfriend|boyfriend|partner at home|dating profile|bereavement|pregnan\w*|hospitali[sz]\w*|therapy|psychiatr\w*|sexual\w*)\b/iu;
 
 function sourceKey(url, mode) {
@@ -61,18 +68,24 @@ export function collectCandidates(arm, name, mode, nameVariants) {
     const biography = mode === 'live' && source.biographyClaim &&
       biographyAffiliations(source.passage, variant, source.url).find(fact => fact.claim === source.biographyClaim);
     if (source.biographyClaim && !biography) return;
+    const card = mode === 'live' && source.cardClaim &&
+      structuredCardCredits(source.passage, variant, source.url).find(fact => fact.claim === source.cardClaim);
+    if (source.cardClaim && (!card || (originalClaim !== undefined && originalClaim !== card.claim) ||
+        (category && category !== card.category))) return;
     const extracted = memory || athlete || linkedIn;
-    const published = mode === 'live' && !extracted && !biography && publishedWorkCredit(source, variant);
-    const evidenceClaim = extracted || biography;
+    const evidenceClaim = extracted || biography || card;
+    const published = mode === 'live' && !evidenceClaim && publishedWorkCredit(source, variant);
     const credit = evidenceClaim ? { passage: evidenceClaim.claim } : published || scopedReviewCredit(source.passage, { name: variant, profileUrl: '' });
-    if (!credit || personalInformation.test(credit.passage)) return;
-    category ??= biography?.category ?? published?.category;
+    if (!credit || personalInformation.test(credit.passage) ||
+        (!evidenceClaim && !published && unlabelledNames(credit.passage, variant))) return;
+    category ??= biography?.category ?? card?.category ?? published?.category;
     const verified = Boolean(category);
     const { passage } = credit;
     const byline = enhanced ? matchedFullName(passage, variant) : null;
     if (enhanced && (!byline || variants.some(other => other !== variant && containsFullName(passage, other)))) return;
     const affiliation = namedAffiliation(passage, variant);
-    const relationship = biography?.category ?? (isAffiliationCategory(published?.category) ? published.category : affiliation?.category);
+    const relationship = biography?.category ?? card?.category ??
+      (isAffiliationCategory(published?.category) ? published.category : affiliation?.category);
     if (isAffiliationCategory(category) && category !== relationship) return;
     if (!verified && !relationship && !publicActivity.test(passage)) return;
     // Review-only originals already contain a safe, plain-text excerpt. Their
@@ -97,7 +110,8 @@ export function collectCandidates(arm, name, mode, nameVariants) {
     if (!row.sources.some(existing => sourceKey(existing.url, mode) === page)) {
       const publisher = mode === 'fictional' ? fictionalSource(page.slice('fixture:'.length)).title : new URL(page).hostname;
       row.sources.push(extracted ? extracted.sources[0] : { url: source.url, source: publisher,
-        passage: biography?.passage ?? passage, ...(biography && { biographyClaim: biography.claim }), ...(byline && { matchedName: byline }) });
+        passage: biography?.passage ?? card?.passage ?? passage, ...(biography && { biographyClaim: biography.claim }),
+        ...(card && { cardClaim: card.claim }), ...(byline && { matchedName: byline }) });
     }
   }
   for (const finding of arm.findings ?? []) {
@@ -170,7 +184,7 @@ export function rankCandidates(groups, name, answers, unlinkedCopies = []) {
     // containing several contributors earns credit for matching both of them.
     const best = rows[0];
     const scopedBiography = Boolean(group.reviewedBiography && rows.filter(row => isAffiliationCategory(row.category) &&
-      row.sources.some(source => source.biographyClaim === row.passage)).length >= 2);
+      row.sources.some(source => (source.biographyClaim ?? source.cardClaim) === row.passage)).length >= 2);
     return { ...group, rows, exact: best.exact, score: best.score, corroborated: corroborated(group), scopedBiography };
   }).sort((a, b) => b.exact - a.exact || b.score - a.score ||
     Number(b.corroborated) - Number(a.corroborated) || Number(Boolean(b.profile)) - Number(Boolean(a.profile)) ||

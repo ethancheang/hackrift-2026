@@ -142,3 +142,18 @@ test('a professional action belongs to the same subject and employer as its scop
     assert.ok(biographyAffiliations(unsafe, name, url).every(fact => fact.category !== 'contribution'));
   }
 });
+
+test('nested generic excerpts from a validated speaker card do not create another identity', () => {
+  const { name } = identity;
+  const url = 'https://design.example/events/civic-technology-forum';
+  const intro = name + ' Director, Innovation, Cedar Labs As a technology leader, Ms ' + name + ' leads public research.';
+  const past = 'Prior to Cedar Labs, she was Deputy Director of Digital Office in Harbour Corporation.';
+  const separate = name + ' organised a panel at Lantern Night.';
+  const explicitLink = '[Sky Lark](https://www.linkedin.com/in/sky-lark) was a panellist at Lantern Night.';
+  const page = ['## Civic Technology Forum', 'SPEAKERS', intro + ' ' + past, '## Other programmes', separate, explicitLink].join('\n\n');
+  const credits = scopedReviewCredits(page, identity, true, url);
+  assert.equal(credits.filter(row => row.cardClaim).length, 3);
+  assert.ok(credits.every(row => row.cardClaim || row.passage !== intro));
+  assert.ok(credits.some(row => row.passage === separate));
+  assert.ok(credits.some(row => row.profileLinks?.[0] === 'https://www.linkedin.com/in/sky-lark'));
+});

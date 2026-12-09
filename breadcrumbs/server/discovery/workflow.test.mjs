@@ -549,3 +549,65 @@ test('a single biography can support two jobs and distinct work done in one of t
     assert.equal(contribution.attribution, 'provisional');
   } finally { session.end(); }
 });
+
+test('structured university and event records can deliver three sourced facts without model dialogue', async () => {
+  const originals = [
+    {
+      url: 'https://education.example.edu/students/projects/lantern-loop',
+      text: ['Lantern Loop | Harbour Graduate School of Education', '# Lantern Loop', 'Project by Mira Vale',
+        '## LDT Student(s)', name, 'Class: 2025', 'Areas of interest: Design and Storytelling'].join('\n\n'),
+      categories: ['interest', 'project', 'school'],
+      line: /class of 2025/u,
+    },
+    {
+      url: 'https://association.example/events/harbour-technology-forum',
+      text: ['## Harbour Technology Forum', 'SPEAKERS',
+        'Mira Vale Director, Research, Cedar Labs As a Technology leader, Ms Mira Vale leads digital research. She manages several teams. Prior to Cedar Labs, she was Deputy Director of Innovation in Harbour Arts.'].join('\n\n'),
+      categories: ['employer', 'employer', 'talk'],
+      line: /listed as a speaker/u,
+    },
+  ];
+  for (const { url, text, categories, line } of originals) {
+    const matchesForReview = scopedReviewCredits(text, { name, profileUrl: '' }, true, url)
+      .map(credit => ({ ...credit, url }));
+    const original = { status: 'complete', matchesForReview };
+    const session = createSearchSession({ name, consent: true, extendRevealCoverage: true, ask: async () => ({}),
+      createDiscovery: (_, { needsRevealCoverage }) => ({
+        async start() {
+          assert.equal(needsRevealCoverage(original), false);
+          return original;
+        },
+      }),
+    });
+    try {
+      session.start();
+      const state = await session.waitForInput();
+      assert.equal(state.status, 'complete');
+      assert.deepEqual(state.findings.map(row => row.category).sort(), categories);
+      assert.ok(state.findings.some(row => line.test(row.line)));
+      assert.ok(state.findings.every(row => row.line && row.attribution === 'provisional' &&
+        row.sources[0].url === url && row.sources[0].cardClaim === row.claim));
+    } finally { session.end(); }
+  }
+});
+
+test('a negative past-study answer suppresses the matching academic project candidate', async () => {
+  const url = 'https://education.example.edu/students/projects/lantern-loop';
+  const text = ['Lantern Loop | Harbour Graduate School of Education', '# Lantern Loop', 'Project by Mira Vale',
+    '## LDT Student(s)', name, 'Class: 2025', 'Areas of interest: Design and Storytelling'].join('\n\n');
+  const matchesForReview = scopedReviewCredits(text, { name, profileUrl: '' }, true, url)
+    .map(credit => ({ ...credit, url }));
+  const proposition = { kind: 'profile', relation: 'study', text: 'Harbour Graduate School of Education', past: true };
+  const original = { status: 'complete', matchesForReview,
+    decisions: [{ proposition, question: 'Mira, you ever studied at Harbour Graduate School of Education before ah?', answer: 'no' }] };
+  const session = createSearchSession({ name, consent: true, extendRevealCoverage: true, ask: async () => ({}),
+    createDiscovery: () => ({ async start() { return original; } }),
+  });
+  try {
+    session.start();
+    const state = await session.waitForInput();
+    assert.equal(state.status, 'incomplete');
+    assert.equal(state.findings.length, 0);
+    assert.equal(session.reviewEvidence().filteredOut.length, 3);
+  } finally { session.end(); }
+});

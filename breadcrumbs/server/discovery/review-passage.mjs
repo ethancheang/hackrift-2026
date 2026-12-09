@@ -4,6 +4,12 @@ import { containsFullName } from './full-name.mjs';
 import { profileKey } from './profile.mjs';
 import { isPeopleDirectory, publicSourceUrl } from './public-source.mjs';
 import { athleticsProfileUrl } from './athletics-credit.mjs';
+import { academicProjectCredits } from './academic-project-credit.mjs';
+import { speakerCredits } from './speaker-credits.mjs';
+
+export function structuredCardCredits(text, name, url) {
+  return [...academicProjectCredits(text, name, url), ...speakerCredits(text, name, url)];
+}
 
 const privateMaterial = /\b(?:leaked|hacked|stolen) (?:private )?(?:messages?|recordings?|diar(?:y|ies)|footage|emails?|correspondence|documents?)\b/i;
 const markdownLink = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/giu;
@@ -211,6 +217,11 @@ export function scopedReviewCredits(text, identity, allowSeparateProfiles = fals
   const mixed = allowSeparateProfiles && hasSeparateProfiles(text, identity);
   const biography = !mixed && biographyScope(text, identity, originalUrl);
   const passages = new Map();
+  const structured = mixed ? [] : structuredCardCredits(text, identity.name, originalUrl);
+  for (const fact of structured) {
+    const credit = { passage: fact.passage, cardClaim: fact.claim, singleSubject: true };
+    passages.set(JSON.stringify(credit), credit);
+  }
   if (biography) {
     for (const fact of biographyAffiliations(text, identity.name, originalUrl)) {
       const credit = { passage: fact.passage, biographyClaim: fact.claim, singleSubject: true,
@@ -234,6 +245,9 @@ export function scopedReviewCredits(text, identity, allowSeparateProfiles = fals
     const profileLinks = [...new Set(links.filter(([, label]) => labelKey(label) === labelKey(identity.name))
       .map(([, , url]) => publicMemberUrl(url)).filter(Boolean))];
     if (profileLinks.length > 1 || (mixed && !profileLinks.length)) continue;
+    // The richer card already owns this exact snippet. No new candidate
+    // should be created from it unless the snippet carries a member link.
+    if (!profileLinks.length && structured.some(fact => fact.passage !== passage && fact.passage.includes(passage))) continue;
     const singleSubject = Boolean(biography && biography.text.includes(original) &&
       (!profileLinks.length || profileLinks[0] === biography.member));
     if (singleSubject && biography.member && !profileLinks.length) profileLinks.push(biography.member);
