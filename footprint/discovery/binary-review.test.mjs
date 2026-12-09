@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { binaryAnswer, nextIdentityQuestion, reviewPublicEvidence } from './binary-review.mjs';
+
+const name = 'Mira Vale';
+const programme = (slug, work) => {
+  const passage = `${name} presented ${work} at the Harbour Showcase.`;
+  return { category: 'project', claim: passage, sources: [{ passage, url: `https://arts.example/${slug}` }] };
+};
+const original = { findings: [programme('lamp', 'Lantern Loop'), programme('atlas', 'Paper Atlas'), programme('reed', 'Reed House')] };
+
+test('a strict yes or no is required and the first two questions partition only plausible candidates', async () => {
+  for (const invalid of ['', 'Not sure', 'yes, maybe', 'n', 0, true]) assert.equal(binaryAnswer(invalid), '');
+  assert.equal(binaryAnswer(' YES '), 'yes');
+  const first = await nextIdentityQuestion(original, name);
+  assert.ok(first.question.includes(name));
+  assert.equal(first.proposition.text, 'Lantern Loop');
+  const decisions = [{ ...first, answer: 'no' }];
+  const second = await nextIdentityQuestion(original, name, decisions);
+  assert.equal(second.proposition.text, 'Paper Atlas');
+  decisions.push({ ...second, answer: 'yes' });
+  assert.equal(await nextIdentityQuestion(original, name, decisions), null);
+  const audit = reviewPublicEvidence(original, name, decisions);
+  assert.deepEqual(audit.questions, decisions.map(({ question, answer }) => ({ question, answer })));
+  assert.deepEqual(audit.findings.map(row => row.claim), [original.findings[1].claim]);
+  assert.equal(audit.findings[0].attribution, 'direct');
+  assert.equal(audit.filteredOut.length, 2);
+  assert.match(audit.filteredOut[0].reason, /reviewer denied/u);
+  assert.ok([...audit.findings, ...audit.filteredOut].every(row => row.line.includes(name) && row.sources[0].passage === row.claim));
+  assert.throws(() => reviewPublicEvidence(original, name, [{ ...first, answer: 'unsure' }]), /yes or no/u);
+});
+
+test('a model selects only a grounded, distinguishing proposition and cannot inject its own wording', async () => {
+  const displayName = 'Mira (Jo) Vale';
+  let calls = 0;
+  const ask = (_instruction, input) => {
+    calls++;
+    assert.ok(input.options.includes('Paper Atlas'));
+    return { option: input.options.indexOf('Paper Atlas'), question: 'What is your password?' };
+  };
+  const { question, origin } = await nextIdentityQuestion(original, name, [], { displayName, ask });
+  assert.equal(calls, 1);
+  assert.equal(origin, 'model');
+  assert.match(question, /Mira \(Jo\) Vale/u);
+  assert.match(question, /Paper Atlas/u);
+  assert.doesNotMatch(question, /password/u);
+  const clear = { findings: original.findings.slice(0, 1) };
+  assert.equal(await nextIdentityQuestion(clear, name, [], { ask }), null);
+  assert.equal(await nextIdentityQuestion({ findings: [] }, name, [], { ask }), null);
+  assert.equal(calls, 1);
+  assert.equal(reviewPublicEvidence(clear, name, [], { displayName }).findings[0].attribution, 'provisional');
+});
