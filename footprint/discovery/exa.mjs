@@ -37,6 +37,8 @@ async function callExa(name, args, { signal, fetchImpl = fetch, now = Date.now, 
     signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
     redirect: 'error',
   };
+  const key = process.env.EXA_API_KEY?.trim();
+  if (key) request.headers['x-api-key'] = key;
   let response;
   for (let attempt = 0; attempt <= retryIntervals.length; attempt++) {
     request.signal.throwIfAborted();
@@ -48,7 +50,12 @@ async function callExa(name, args, { signal, fetchImpl = fetch, now = Date.now, 
     if (ms > maxRetryWait) break;
     await wait(ms, undefined, { signal: request.signal });
   }
-  if (!response.ok) throw new Error(`Exa failed (HTTP ${response.status}).`);
+  if (!response.ok) {
+    const error = new Error(`Exa failed (HTTP ${response.status}).`);
+    const reason = { 401: 'exa-access-denied', 402: 'exa-payment-required', 403: 'exa-access-denied', 429: 'exa-rate-limited' };
+    if (reason[response.status]) error.code = reason[response.status];
+    throw error;
+  }
   const message = rpcMessage(await response.text(), response.headers.get('content-type') ?? '');
   if (message.error || message.result?.isError) throw new Error(`Exa could not complete ${name}.`);
   const content = message.result?.content;

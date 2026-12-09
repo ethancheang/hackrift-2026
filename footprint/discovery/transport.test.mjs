@@ -1,10 +1,53 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fetchExaPage, searchExa } from './exa.mjs';
 import { askGemma } from './adaption.mjs';
+import { loadDiscoverySettings } from './settings.mjs';
 
 const mcp = (text, isError = false) =>
   Response.json({ id: 1, result: { isError, content: [{ type: 'text', text }] } });
+
+test('each provider key respects the environment independently', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'hackrift-settings-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const file = join(folder, 'test.env');
+  const fromFile = { EXA_API_KEY: 'exa-fixture', ADAPTION_API_KEY: 'adaption-fixture' };
+  await writeFile(file, 'EXA_API_KEY=exa-fixture\nADAPTION_API_KEY=adaption-fixture\nUNRELATED=ignored\n');
+  for (const existing of [{}, { EXA_API_KEY: 'from-shell' }, { ADAPTION_API_KEY: 'from-shell' }]) {
+    const env = { ...existing };
+    await loadDiscoverySettings(file, env);
+    assert.deepEqual(env, { ...fromFile, ...existing });
+  }
+  const missing = {};
+  await loadDiscoverySettings(join(folder, 'absent'), missing);
+  assert.deepEqual(missing, {});
+});
+
+test('search and page fetch send the configured key only in the Exa header', async t => {
+  const previous = process.env.EXA_API_KEY;
+  t.after(() => {
+    if (previous === undefined) delete process.env.EXA_API_KEY;
+    else process.env.EXA_API_KEY = previous;
+  });
+  for (const key of ['exa-test-key', '']) {
+    process.env.EXA_API_KEY = key;
+    const calls = [];
+    const fetchImpl = async (url, request) => {
+      calls.push(JSON.parse(request.body).params.name);
+      assert.equal(url, 'https://mcp.exa.ai/mcp');
+      assert.equal(request.redirect, 'error');
+      assert.equal(request.headers['x-api-key'], key || undefined);
+      assert.ok(!request.body.includes('exa-test-key'));
+      return calls.length === 1 ? mcp('No results') : mcp('# Example\nURL: https://example.org/\n\nPage body.');
+    };
+    await searchExa('example', { fetchImpl });
+    await fetchExaPage('https://example.org/', { fetchImpl });
+    assert.deepEqual(calls, ['web_search_exa', 'web_fetch_exa']);
+  }
+});
 
 test('search reads the hosted SSE result', async () => {
   const fetchImpl = async (url, options) => {
