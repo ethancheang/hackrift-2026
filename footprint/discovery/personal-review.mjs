@@ -1,4 +1,5 @@
 import { matchedFullName } from './full-name.mjs';
+import { publicSourceUrl } from './public-source.mjs';
 
 // Scope the claim being reviewed. An unrelated detail elsewhere on the page
 // cannot turn an employment credit into a personal finding.
@@ -11,6 +12,7 @@ const communityService = /\b(?:did|do|undertook|doing) (?:some )?(?:volunteering
 const distance = /\b\d{2,5}\s*(?:m|km|metres|kilometres)\b/iu;
 const professional = /\b(?:employer|client|professional|career|at work|for work|product launch|conference|hackathon|internship|sponsor(?:ed)?|as (?:a|an|the) (?:director|engineer|manager|founder|instructor|coach))\b/iu;
 const publicity = /\b(?:vote for|your vote|buy tickets|pre-order|buy now|register now|sign up (?:today|now)|check out my portfolio|portfolio showcases|official press release)\b/iu;
+const personalAccount = /^(?:(?:personally |also )?(?:enjoy(?:s|ed)?|collect(?:s|ed)?|took up|grew up playing|has a passion for|have a passion for|recalls? (?:my|their|his|her) first|learnt (?:how )?to|learned (?:how )?to)\b|(?:completed|ran|finished) (?:my |their |his |her |the |a |an )?(?:[\d.]+\s*km |first )?(?:half[- ]?marathon|marathon|triathlon|ultramarathon)\b)/iu;
 
 export function describesPersonalActivity(text) {
   if (/\b(?:did not|does not|never|didn['’]t|doesn['’]t|hopes? to|wants? to|might|could have|would have)\b/iu.test(text) ||
@@ -33,7 +35,10 @@ function personalScope(row, displayName) {
   const signedMemory = sources.some(source => source.selfDisclosure === true);
   const athlete = sources.some(source => /^https:\/\/(?:www\.)?worldathletics\.org\/athletes\//iu.test(source.url ?? '')) && distance.test(claim);
   const declaresSport = sportingRecord.test(subjectClause);
-  const explicit = describesPersonalActivity(subjectClause);
+  const attributedActivity = subject && ['interest', 'anecdote', 'community'].includes(row.category) &&
+    !professional.test(predicate) && personalAccount.test(subjectClause.trim().replace(/^I\s+/iu, '')) &&
+    sources.some(source => matchedFullName(source.passage, subject));
+  const explicit = describesPersonalActivity(subjectClause) || attributedActivity;
   if (!signedMemory && !athlete && !declaresSport && !explicit) {
     return { eligible: false, priority: 'audit-only', reason: 'The claim does not establish a personal activity or experience.' };
   }
@@ -47,8 +52,41 @@ function personalScope(row, displayName) {
     athlete || declaresSport ? 'The source records participation in a sport.' : 'The claim describes a personal pursuit.' };
 }
 
+const levelOrder = { high: 0, moderate: 1, low: 2 };
+
+function exposureForFinding(row) {
+  // A signed caption records what the author chose to share. Its subject can
+  // establish exposure without inferring how the author feels about the post.
+  if (row.sources?.some(source => source.selfDisclosure === true) &&
+      /\b(?:with family|family (?:photo|picture)|(?:old|throwback|awkward|embarrassing) (?:photo|picture))\b/iu.test(row.claim || '')) {
+    return { level: 'moderate', reason: 'The author connected a family experience or a personal photograph to their name.' };
+  }
+  return { level: 'low', reason: 'The source documents a public activity, interest, or profile fact.' };
+}
+
 export function prioritisePersonalFindings(rows, displayName) {
   const rank = { standard: 0, lower: 1, 'audit-only': 2 };
-  return rows.map(row => ({ ...row, personalReview: personalScope(row, displayName) }))
-    .sort((a, b) => rank[a.personalReview.priority] - rank[b.personalReview.priority]);
+  return rows.map(row => ({ ...row, personalReview: personalScope(row, displayName), exposureReview: exposureForFinding(row) }))
+    .sort((a, b) => levelOrder[a.exposureReview.level] - levelOrder[b.exposureReview.level] ||
+      rank[a.personalReview.priority] - rank[b.personalReview.priority]);
+}
+
+// Inputs already belong to the region-checked audit. Unresolved identities
+// stay visible at the end and never receive a privacy rating for the player.
+export function rankExposureInventory(rows, selfExposures = [], filteredOut = []) {
+  const exposures = selfExposures.filter(item => ['birthday', 'email'].includes(item.kind) && publicSourceUrl(item.url)).map(item => ({
+    kind: 'self-disclosure', label: item.kind === 'email' ? 'Signed email disclosure' : 'Signed birthday disclosure',
+    level: 'high', reason: item.kind === 'email' ? 'The signed original publishes a direct contact method.' :
+      'The signed original publishes a date used for personal identification.',
+    sources: [item.url],
+  }));
+  const findings = rows.map(row => ({
+    kind: row.identityQuestionNumber ? 'identity-question' : 'finding', id: row.id, label: row.claim,
+    ...(row.exposureReview ?? exposureForFinding(row)), sources: row.sources.map(source => source.url),
+  }));
+  const retained = [...exposures, ...findings].sort((a, b) => levelOrder[a.level] - levelOrder[b.level]);
+  return retained.concat(filteredOut.map(row => ({
+    kind: 'excluded', id: row.id, label: row.claim, level: null,
+    reason: row.reason ?? 'The evidence did not establish a match.', sources: row.sources.map(source => source.url),
+  })));
 }

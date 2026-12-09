@@ -31,9 +31,10 @@ test('the live workflow verifies named public affiliations and preserves histori
     ['talk', name + ' gave a talk at North Harbour University.'],
   ]) {
     let grounded = 0;
-    const search = createSearchSession({ name, mode: 'live', consent: true,
+    const search = createSearchSession({ name, mode: 'live', consent: true, reviewFocus: 'all',
       createDiscovery: (identity, options) => createGuidedDiscovery(identity, { ...options,
-        search: async () => [{ url, title: name + ' in the public programme' }], read: async () => claim,
+        search: async () => [{ url, title: name + ' in the public programme' }],
+        read: async () => '# ' + name + '\n' + claim + '\n' + name + ' is based in Singapore.',
         ask: async (_instruction, data) => {
           if (data.pages) return { selections: [{ page: 0, excerpt: 0, category }] };
           if (data.findings) { grounded++; return { supportedIds: data.findings.map(f => f.id) }; }

@@ -5,9 +5,10 @@ import { findingLine, npcVoice } from './npc-dialogue.mjs';
 import { playerMemoryFinding } from './player-memory.mjs';
 import { publicSourceUrl } from './public-source.mjs';
 import { answeredQuestionNumber, markAnsweredFindings } from './answered-credit.mjs';
+import { linkedInStatementFor } from './linkedin-fallback.mjs';
 
 export const NPC_DIALOGUE_MODEL = 'gemma-4-26b-a4b-it';
-export const NPC_DIALOGUE_REVISION = 3;
+export const NPC_DIALOGUE_REVISION = 4;
 
 const write = `Write one short spoken remark per public credit for a campus NPC. Return JSON {"lines":[{"id":0,"line":"..."}]}. Write ONLY the dialogue after the greeting. The caller adds the player's first name. Never repeat any personal name from the byline. Each remark needs a grammatical subject and one specific, grounded fact.
 For personal=false, speak about the original in the third person. Start with a subject such as "the bio", "the event programme", "the author's post", or "the results". Follow it with the actual achievement or role. Good: "the bio lists a former programme manager at Harbour Arts." Bad: "she was the programme manager", "says they were a manager", "you know", or any second-person pronoun. Do not guess it is the player.
@@ -75,6 +76,13 @@ function prepare(row, id, options, voice, personal, decisions) {
   const entry = { id, personal, claim: visibleText(row.claim).trim(), passages };
   if (passages.length > 1 && Buffer.byteLength(JSON.stringify(entry)) > 8500) passages.pop();
   const byline = row.matchedName ?? sources[0].matchedName ?? options.displayName;
+  if (row.revealBasis === 'linkedin-fallback' || sources.some(source => source.linkedInSelfStatement)) {
+    const statement = linkedInStatementFor({ ...row, sources }, byline);
+    if (statement) {
+      const line = voice.address + ', ' + (personal ? 'you wrote on LinkedIn' : 'the LinkedIn author wrote') + ', “' + statement + '”';
+      if (localCheck(line, entry, voice, decisions)) return { entry, line };
+    }
+  }
   for (const passage of passages) {
     const line = findingLine({ passage, category: row.category, sources }, byline, voice, personal);
     if (!generic.test(line) && localCheck(line, entry, voice, decisions)) return { entry, line };

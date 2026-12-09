@@ -20,6 +20,15 @@ test('only a named link to a specific social account can join separate original 
   assert.notEqual(publicMemberUrl('https://instagram.com/sam.lee'), publicMemberUrl('https://facebook.com/sam.lee'));
 });
 
+test('a tagged account at a social event supplies no activity credit on its own', () => {
+  const label = '[Mira Vale](https://www.instagram.com/mira.vale/)';
+  const identity = { name: 'Mira Vale' };
+  const tags = 'People tagged: ' + label + ', Riverside Chess Club';
+  const caption = label + ' won the Riverside Chess tournament.';
+  assert.equal(scopedReviewCredit(tags, identity), null);
+  assert.equal(scopedReviewCredit(tags + '\n' + caption, identity).passage, 'Mira Vale won the Riverside Chess tournament.');
+});
+
 test('personal channels use both name orders and shorter leads only when a middle name is supplied', () => {
   const names = discoverySearchNames({ firstName: 'Mira', middleName: 'Jade', lastName: 'Vale' });
   const publicPlan = personalSearchQueries(names.full[0], names);
@@ -49,7 +58,7 @@ test('the personal notebook checks a signed disclosure locally and excludes peop
         queries.push(query);
         return [{ url: 'https://www.spokeo.com/example' }, { url, title: 'Vale Mira | Blog' }];
       },
-      read: async source => { reads.push(source); return 'By Vale Mira\nMy email is ' + address + '.'; },
+      read: async source => { reads.push(source); return 'By Vale Mira\nMy email is ' + address + '.\nI am based in Singapore.'; },
     }),
   });
   try {
@@ -57,7 +66,7 @@ test('the personal notebook checks a signed disclosure locally and excludes peop
     const result = await session.waitForInput();
     assert.equal(result.status, 'complete');
     assert.deepEqual(reads, [url]);
-    assert.ok(queries.includes('"Vale Mira" Instagram'));
+    assert.ok(queries.includes('"Vale Mira" Instagram Singapore'));
     const audit = session.reviewEvidence();
     assert.deepEqual(audit.selfExposures, [{ kind: 'email', matchedName: 'Vale Mira', url, playerConfirmedSource: false }]);
     assert.deepEqual(result.findings, []);

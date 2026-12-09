@@ -8,13 +8,15 @@ import { fetchExaPage, searchExa } from './exa.mjs';
 import { containsFullName } from './full-name.mjs';
 import { checkClaims } from './grounding.mjs';
 import { profileKey, validDiscoveryProfile } from './profile.mjs';
+import { instagramPostUrl } from './public-source.mjs';
 import { hasSeparateProfiles, scopedReviewCredit, withholdOriginal } from './review-passage.mjs';
 
 export { attributedPassages } from './attribution.mjs';
 
 export function urlKey(value) {
   try {
-    const url = new URL(value);
+    const input = new URL(value);
+    const url = instagramPostUrl(input) ?? input;
     if (url.protocol !== 'https:' || url.username || url.password) return null;
     url.hash = '';
     for (const key of [...url.searchParams.keys()]) {

@@ -5,6 +5,7 @@ import { confirmedCandidateSources, isConfirmedSource } from './confirmed-source
 import { urlKey } from './provider.mjs';
 import { findingLine, npcVoice, questionLine } from './npc-dialogue.mjs';
 import { markAnsweredFindings } from './answered-credit.mjs';
+import { singaporeGroupEvidence } from './singapore-evidence.mjs';
 
 export function binaryAnswer(value) {
   const word = typeof value === 'string' ? value.trim().toLowerCase() : '';
@@ -88,7 +89,8 @@ function candidates(result, name, mode, decisions, groups, unlinkedCopies, nameV
   const confirmed = confirmedCandidateSources(ranked, result.confirmedSourceUrls);
   return ranked.map(group => {
     const mismatch = decisions.find(({ proposition, answer }) => carries(group, proposition, name) !== (answer === 'yes'));
-    return { group, mismatch, confirmedUrls: confirmed.get(group), outsideConfirmed: confirmed.size > 0 && !confirmed.has(group) };
+    const regionSources = result.requiredCountry === 'SG' ? singaporeGroupEvidence(group, result) : undefined;
+    return { group, mismatch, regionSources, confirmedUrls: confirmed.get(group), outsideConfirmed: confirmed.size > 0 && !confirmed.has(group) };
   });
 }
 
@@ -114,7 +116,7 @@ export function npcQuestion(proposition, options) {
 
 export async function nextIdentityQuestion(result, name, decisions = [], { displayName = name, firstName, mode = 'live', ask, signal, groups: suppliedGroups, nameVariants } = {}) {
   const groups = candidates(result, name, mode, decisions, suppliedGroups, undefined, nameVariants)
-    .filter(row => !row.mismatch && !row.outsideConfirmed).map(row => row.group);
+    .filter(row => !row.mismatch && !row.outsideConfirmed && row.regionSources?.length !== 0).map(row => row.group);
   if (decisions.length === 2 || groups.length < 2) return null;
   const voice = npcVoice({ firstName, displayName, nameVariants: [name, ...(nameVariants ?? []),
     ...groups.flatMap(group => group.rows.map(row => row.matchedName))] });
@@ -151,10 +153,10 @@ export function reviewPublicEvidence(result, name, decisions = [], { displayName
   const ranked = candidates(result, name, mode, decisions, groups, unlinkedCopies, nameVariants);
   const voice = npcVoice({ firstName, displayName, nameVariants: [name, ...(nameVariants ?? []),
     ...ranked.flatMap(({ group }) => group.rows.map(row => row.matchedName))] });
-  const remaining = ranked.filter(row => !row.mismatch && !row.outsideConfirmed);
+  const remaining = ranked.filter(row => !row.mismatch && !row.outsideConfirmed && row.regionSources?.length !== 0);
   const winner = remaining[0]?.group;
   const findings = [], filteredOut = [];
-  for (const { group, mismatch, confirmedUrls, outsideConfirmed } of ranked) {
+  for (const { group, mismatch, confirmedUrls, outsideConfirmed, regionSources } of ranked) {
     for (const row of group.rows) {
       const direct = group === winner && remaining.length === 1 && row.verified && permitsDirectAttribution(row, group, name) && decisions.some(decision =>
         decision.answer === 'yes' && carries({ rows: [row] }, decision.proposition, name));
@@ -165,7 +167,8 @@ export function reviewPublicEvidence(result, name, decisions = [], { displayName
       if (group === winner) findings.push(finding);
       else {
         const number = mismatch && decisions.indexOf(mismatch) + 1;
-        const reason = outsideConfirmed ? 'This candidate has no established link to the player-confirmed original.' :
+        const reason = regionSources?.length === 0 ? 'The originals do not establish a current Singapore base for this candidate.' :
+          outsideConfirmed ? 'This candidate has no established link to the player-confirmed original.' :
           !mismatch ? 'A different candidate ranked higher on the available evidence.' :
           mismatch.answer === 'no' ? `Question ${number}: the reviewer denied this candidate’s credit.` :
             `Question ${number}: the sources do not link this candidate to the confirmed credit.`;
@@ -186,5 +189,7 @@ export function reviewPublicEvidence(result, name, decisions = [], { displayName
   }
   const questions = decisions.map(({ proposition, answer }) => ({ question: questionLine(proposition, voice), answer }));
   return { findings: markAnsweredFindings(findings, decisions), filteredOut: markAnsweredFindings(filteredOut, decisions), questions,
+    ...(result.socialLinks?.length && { socialLinks: structuredClone(result.socialLinks) }),
+    ...(result.requiredCountry === 'SG' && { region: { country: 'SG', status: winner ? 'supported' : 'unverified', sources: remaining[0]?.regionSources ?? [] } }),
     ...(result.followUpEvidence?.length && { followUpEvidence: structuredClone(result.followUpEvidence) }) };
 }

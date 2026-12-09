@@ -25,6 +25,8 @@ async function reply(session, text) {
 }
 const finding = (passage, url) => ({ category: 'project', claim: passage, sources: [{ url, source: new URL(url).hostname, passage }] });
 const publicUrl = n => 'https://festival.example/credit-' + n;
+const localPage = (byline, claim) => '# ' + byline + '\n' + claim + '\n' + byline + ' is based in Singapore.';
+const localEvidence = url => [{ url, matchedName: name, state: 'supported', singleSubject: true, passage: name + ' is based in Singapore.' }];
 
 test('a binary encounter disambiguates fictional namesakes and links each reveal to its original', async () => {
   const play = demo();
@@ -85,8 +87,8 @@ test('no rejects the credited profile and keeps the remaining namesake provision
 });
 
 test('partial provider coverage without questions still returns eligible originals', async () => {
-  const play = createSearchSession({ name, consent: true, createDiscovery: () => ({
-    start: async () => ({ status: 'incomplete', reason: 'original-unavailable', matchesForReview: [
+  const play = createSearchSession({ name, consent: true, reviewFocus: 'all', createDiscovery: () => ({
+    start: async () => ({ status: 'incomplete', reason: 'original-unavailable', regionEvidence: localEvidence(publicUrl(1)), matchesForReview: [
       { url: publicUrl(1), passage: name + ' performed at the Harbour Showcase.' },
     ] }),
   }) });
@@ -183,10 +185,10 @@ test('a single live candidate goes straight from the named original to a sourced
   const source = publicUrl(1);
   const claim = name + ' built Lantern Loop for the Harbour Showcase.';
   let reads = 0;
-  const play = createSearchSession({ name, consent: true, createDiscovery: (identity, options) =>
+  const play = createSearchSession({ name, consent: true, reviewFocus: 'all', createDiscovery: (identity, options) =>
     createGuidedDiscovery(identity, { ...options,
       search: async () => [{ url: source, title: name + ' exhibition programme' }],
-      read: async () => { reads++; return claim; },
+      read: async () => { reads++; return localPage(name, claim); },
       ask: async (_instruction, data) => {
         assert.ok(!data.publicTopics);
         if (data.pages) return { selections: [{ page: 0, excerpt: 0, category: 'project' }] };
@@ -215,7 +217,7 @@ test('a matching search preview without a named original yields no question or r
   play.start();
   const state = await play.waitForInput();
   assert.deepEqual([state.status, state.prompt, state.reason, state.findings],
-    ['complete', null, 'no-supported-findings', []]);
+    ['complete', null, 'singapore-base-unverified', []]);
 });
 
 test('a legacy two-field search binds its name to every question and sourced reveal', async () => {
@@ -225,13 +227,13 @@ test('a legacy two-field search binds its name to every question and sourced rev
     [publicUrl(i + 1), expected + ' presented ' + activity + ' at the Harbour Showcase.']));
   sources.set(publicUrl(4), reverse + ' presented Glass Theatre at the Harbour Showcase.');
   const queries = [];
-  const play = createSearchSession({ givenName, familyName, consent: true,
+  const play = createSearchSession({ givenName, familyName, consent: true, reviewFocus: 'all',
     createDiscovery: (identity, options) => createGuidedDiscovery(identity, { ...options,
       search: async query => {
         queries.push(query);
         return [...sources.keys()].map(url => ({ url, title: expected + ' exhibition programme' }));
       },
-      read: async url => sources.get(url),
+      read: async url => localPage(url === publicUrl(4) ? reverse : expected, sources.get(url)),
       ask: async (_instruction, data) => {
         if (data.options) return { option: 0 };
         if (data.pages) return { selections: [{ page: 0, excerpt: 0, category: 'project' }] };
@@ -247,7 +249,7 @@ test('a legacy two-field search binds its name to every question and sourced rev
   assert.match(first.prompt.question, /Lantern Loop/u);
   assert.ok(play.answer(first.prompt.id, 'no'));
   const second = await play.waitForInput();
-  assert.equal(queries.length, 4);
+  assert.equal(queries.length, 5);
   assert.equal(second.prompt.number, 2);
   assert.ok(second.prompt.question.startsWith(givenName + ','));
   assert.ok(!second.prompt.question.includes(familyName));
@@ -255,7 +257,7 @@ test('a legacy two-field search binds its name to every question and sourced rev
   assert.ok(play.answer(second.prompt.id, 'yes'));
   const result = await play.waitForInput();
   assert.equal(result.status, 'complete');
-  assert.equal(queries.length, 5);
+  assert.equal(queries.length, 6);
   assert.ok(queries.every(query => query.includes('"' + expected + '"') && !query.includes(reverse)));
   assert.deepEqual(result.findings, []);
   assert.equal(result.reason, 'no-independent-reveals');
@@ -276,7 +278,7 @@ test('a permutation and a shortened query can surface the same full byline witho
   const credit = full + ' built Lantern Loop for the Harbour Showcase.';
   const urls = [publicUrl(1), publicUrl(2)];
   const play = createSearchSession({
-    firstName: 'Mira Kate', middleName: 'Jo', lastName: 'Vale', consent: true,
+    firstName: 'Mira Kate', middleName: 'Jo', lastName: 'Vale', consent: true, reviewFocus: 'all',
     createDiscovery: (identity, options) => createGuidedDiscovery(identity, {
       ...options,
       async search(query) {
@@ -284,7 +286,7 @@ test('a permutation and a shortened query can surface the same full byline witho
         if (query.includes('"' + short + '"')) return [{ url: urls[0], title: full }, { url: urls[1], title: short }];
         return [];
       },
-      read: async url => url === urls[0] ? credit : short + ' presented Paper Atlas at Harbour Arts.',
+      read: async url => url === urls[0] ? localPage(full, credit) : short + ' presented Paper Atlas at Harbour Arts.',
       ask: async (_, data) => data.pages ? { selections: [{ page: 0, excerpt: 0, category: 'project' }] } :
         { supportedIds: (data.findings ?? []).map(finding => finding.id) },
     }),
@@ -329,8 +331,8 @@ test('the live workflow publishes generated speech alongside its untouched claim
     return data.task === 'write-reveals' ? { lines: [{ id: 0, line: 'the programme lists an attendee at the Harbour Robotics Showcase.' }] } : { supported: [0] };
   };
   const followUpEvidence = [{ status: 'not-linked' }];
-  const play = createSearchSession({ name, consent: true, ask, createDiscovery: () => ({
-    start: async () => ({ status: 'complete', matchesForReview: [{ url, passage: claim }], followUpEvidence }),
+  const play = createSearchSession({ name, consent: true, ask, reviewFocus: 'all', createDiscovery: () => ({
+    start: async () => ({ status: 'complete', regionEvidence: localEvidence(url), matchesForReview: [{ url, passage: claim }], followUpEvidence }),
   }) });
   play.start();
   const state = await play.waitForInput();
@@ -343,12 +345,61 @@ test('the live workflow publishes generated speech alongside its untouched claim
   assert.deepEqual(play.reviewEvidence().followUpEvidence, followUpEvidence);
 });
 
+test('a Singapore-based player with no personal reveal gets up to two self-stated LinkedIn facts in the normal live workflow', async () => {
+  const url = 'https://sg.linkedin.com/in/mira-vale';
+  const original = '# Mira Vale | LinkedIn\nLocation: Singapore\nAbout\nI created a prototype for the Lantern project. I presented the Beacon prototype.\nRecommendations\nI founded a transit company.';
+  const queries = [];
+  const session = createSearchSession({ firstName: 'Mira', lastName: 'Vale', consent: true,
+    ask: async () => ({}),
+    createDiscovery: (identity, options) => createGuidedDiscovery(identity, { ...options,
+      search: async query => { queries.push(query); return /linkedin/iu.test(query) ? [{ url, title: name }] : []; },
+      read: async () => original,
+    }),
+  });
+  try {
+    session.start();
+    const result = await session.waitForInput();
+    const audit = session.reviewEvidence();
+    assert.ok(queries.some(query => /linkedin/iu.test(query)));
+    assert.equal(audit.region.status, 'supported');
+    assert.equal(audit.revealPathway, 'linkedin-fallback');
+    assert.equal(result.findings.length, 2);
+    for (const finding of result.findings) {
+      assert.equal(finding.revealBasis, audit.revealPathway);
+      assert.equal(finding.sources[0].url, url);
+      assert.match(finding.line, /^Mira, the LinkedIn author wrote, “I /u);
+      assert.equal(finding.dialogueStatus, 'source-fallback');
+      assert.doesNotMatch(finding.claim, /founded|transit company/iu);
+    }
+  } finally { session.end(); }
+});
+
+test('two grounded LinkedIn lines can replace an unvoiceable personal remark while preserving that finding in the audit', async () => {
+  const url = 'https://sg.linkedin.com/in/mira-vale';
+  const original = '# Mira Vale | LinkedIn\nLocation: Singapore\nAbout\nI enjoy chess as a hobby under the name Mira Vale. I developed paper sensors. I published the prototype report.';
+  const session = createSearchSession({ firstName: 'Mira', lastName: 'Vale', consent: true, ask: async () => ({}),
+    createDiscovery: (identity, options) => createGuidedDiscovery(identity, { ...options,
+      search: async () => [{ url, title: name }], read: async () => original,
+    }),
+  });
+  try {
+    session.start();
+    const result = await session.waitForInput();
+    const audit = session.reviewEvidence();
+    const personal = audit.findings.find(row => row.personalReview.eligible);
+    assert.equal(personal.dialogueStatus, 'withheld');
+    assert.equal(audit.revealPathway, 'linkedin-fallback');
+    assert.equal(result.findings.length, 2);
+    assert.ok(result.findings.every(row => row.line && row.id !== personal.id));
+  } finally { session.end(); }
+});
+
 test('ending a live session cancels pending dialogue and prevents reopening a completed audit', async () => {
   const credit = 'Mira Vale attended the Harbour Robotics Showcase.';
   const started = Promise.withResolvers(), pending = Promise.withResolvers();
-  const play = createSearchSession({ name, consent: true, ask: async (_, __, { signal }) => {
+  const play = createSearchSession({ name, consent: true, reviewFocus: 'all', ask: async (_, __, { signal }) => {
     started.resolve(signal); return pending.promise;
-  }, createDiscovery: () => ({ start: async () => ({ status: 'complete',
+  }, createDiscovery: () => ({ start: async () => ({ status: 'complete', regionEvidence: localEvidence(publicUrl(1)),
     matchesForReview: [{ url: publicUrl(1), passage: credit }] }) }) });
   play.start();
   const signal = await started.promise;

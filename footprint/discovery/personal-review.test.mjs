@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { prioritisePersonalFindings } from './personal-review.mjs';
+import { prioritisePersonalFindings, rankExposureInventory } from './personal-review.mjs';
 import { publishedWorkCredit } from './work-credit.mjs';
 
 const finding = (claim, passage = claim, url = 'https://example.org/author') => ({
@@ -38,4 +38,29 @@ test('a sporting result and personal volunteering qualify independently of profe
   const work = finding('Mira Vale presented her personal project at a conference.');
   const rows = prioritisePersonalFindings([work, athletics, talk, service]);
   assert.deepEqual(rows.map(row => row.personalReview.priority), ['standard', 'standard', 'lower', 'audit-only']);
+});
+
+test('a personally attributed pastime can qualify outside the fixed vocabulary', () => {
+  const hobby = finding('Mira Vale collects miniature lighthouses.');
+  const unrelated = finding('Mira Vale interviewed a neighbour who collects miniature lighthouses.');
+  const work = finding('Mira Vale enjoys working with a client at work.');
+  assert.deepEqual(prioritisePersonalFindings([unrelated, work, hobby], 'Mira Vale').map(row =>
+    [row.claim, row.personalReview.eligible]), [[hobby.claim, true], [unrelated.claim, false], [work.claim, false]]);
+});
+
+test('the review orders redacted exposures, personal photos, and public facts, preserving excluded originals separately', () => {
+  const ordinary = { ...finding('Mira Vale collects pottery.'), id: 'activity' };
+  const photo = { ...finding('Mira Vale wrote that they shared an old photo from their first race.'), id: 'photo' };
+  photo.sources[0].selfDisclosure = true;
+  const match = { ...finding('Mira Vale presented a concert.'), id: 'other', reason: 'Different profile.' };
+  const ranked = prioritisePersonalFindings([ordinary, photo], 'Mira Vale');
+  const inventory = rankExposureInventory(ranked, [
+    { kind: 'email', url: 'https://example.org/blog', value: 'private@example.org' },
+    { kind: 'other', url: 'https://example.org/unrelated' },
+  ], [match]);
+  assert.deepEqual(ranked.map(row => row.id), ['photo', 'activity']);
+  assert.deepEqual(inventory.map(row => [row.kind, row.level]), [
+    ['self-disclosure', 'high'], ['finding', 'moderate'], ['finding', 'low'], ['excluded', null],
+  ]);
+  assert.doesNotMatch(JSON.stringify(inventory), /private@example|unrelated/u);
 });

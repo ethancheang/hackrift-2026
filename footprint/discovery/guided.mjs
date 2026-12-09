@@ -9,16 +9,19 @@ import { createRetrieval, independentQuery, publisher } from './retrieval.mjs';
 import { createIdentification } from './identify.mjs';
 import { publishedWorkCredit } from './work-credit.mjs';
 import { athleteBioCredit, athleticsCredit } from './athletics-credit.mjs';
-import { isConfirmedSource, validateConfirmedSourceUrls } from './confirmed-sources.mjs';
+import { isConfirmedSource, validateConfirmedSourceUrls, validateReferenceSourceUrls } from './confirmed-sources.mjs';
 import { independentlyLinked, planEvidenceHop } from './evidence-hop.mjs';
 import { playerMemoryFinding, signedExposure } from './player-memory.mjs';
+import { extractSingaporeEvidence } from './singapore-evidence.mjs';
+import { ownedSocialLinks, socialOriginalBody, socialOriginalStatus, socialTarget } from './social-links.mjs';
+import { linkedInStatements } from './linkedin-fallback.mjs';
 
 const planningInstruction = 'Select one distinctive public work, activity, event, club, or publication title named in the supplied verified passages. Copy the title verbatim. Omit contact details, locations of regular activities, people’s names, and private identifiers. Return only JSON {"clue":"exact title"}, or an empty clue if none qualifies.';
 class OriginalUnavailable extends Error {}
 
 export function createGuidedDiscovery(input, {
   search = searchExa, read = fetchExaPage, ask = askGemma, now = () => performance.now(),
-  sessionId = randomUUID(), identityMode = 'profile', onQuestion, shouldClarify = () => true, initialSearches, selfSearch = false, reviewFocus = 'all',
+  sessionId = randomUUID(), identityMode = 'profile', onQuestion, shouldClarify = () => true, initialSearches, selfSearch = false, reviewFocus = 'all', requiredCountry,
 } = {}) {
   const name = discoveryName(input);
   const namePlan = input.firstName !== undefined ? discoverySearchNames(input) : undefined;
@@ -30,9 +33,14 @@ export function createGuidedDiscovery(input, {
     ? createIdentification(name, onQuestion, 'live', multipleForms ? nameVariants : undefined, discoveryFirstName(input)) : null;
   const confirmedUrls = validateConfirmedSourceUrls(input.confirmedSourceUrls);
   const { searches, candidates, retrieve, recordStatus } = createRetrieval({ identity, search, now, initialSearches, namePlan,
-    confirmedSourceUrls: confirmedUrls, allowMemberPages: selfSearch, reviewFocus });
+    confirmedSourceUrls: confirmedUrls, referenceSourceUrls: validateReferenceSourceUrls(input.referenceSourceUrls),
+    allowMemberPages: selfSearch, reviewFocus, requiredCountry });
   const recognised = new Set();
   const selfExposures = new Map();
+  const regionalOriginals = new Map();
+  const socialLinks = [];
+  const region = () => requiredCountry === 'SG'
+    ? { requiredCountry, regionEvidence: [...regionalOriginals.values()].flat(), ...(socialLinks.length && { socialLinks: structuredClone(socialLinks) }) } : {};
   const followUpEvidence = [], unlinkedFollowUp = { findings: [], matchesForReview: [] };
   const unlinkedUrls = new Set(), acceptedUrls = new Set();
   let activeHop;
@@ -63,7 +71,7 @@ export function createGuidedDiscovery(input, {
     const reason = state?.reason === 'provider-failed' ? coverageIssue ?? state.reason : state?.reason ?? coverageIssue;
     const findings = state?.findings ?? [];
     return {
-      status, reason, findings, firstVerifiedMs, elapsedMs: elapsed(),
+      status, reason, findings, firstVerifiedMs, elapsedMs: elapsed(), ...region(),
       ...(recognised.size > 0 && { confirmedSourceUrls: [...recognised] }),
       ...(selfExposures.size && { selfExposures: [...selfExposures.values()].map(row => ({ ...row })) }),
       ...(followUpEvidence.length && { followUpEvidence: structuredClone(followUpEvidence), unlinkedFollowUp: structuredClone(unlinkedFollowUp) }),
@@ -93,14 +101,31 @@ export function createGuidedDiscovery(input, {
       return ask(instruction, data, { signal });
     };
     const originalCache = new Map();
+    const ownedLinks = new Map();
+    const assessedOriginals = new Set();
+    let collectSocialLinks = Boolean(identify && requiredCountry === 'SG' && reviewFocus === 'personal');
     async function readOriginal(url, options) {
-      if (originalCache.has(url)) return originalCache.get(url);
+      const key = urlKey(url) + new URL(url).hash;
+      if (originalCache.has(key)) return originalCache.get(key);
       signal.throwIfAborted();
       pageReads++;
       try {
         let original = await read(url, options);
         signal.throwIfAborted();
         publishersRead.add(publisher(url));
+        if (socialTarget(url)) original = socialOriginalBody(original);
+        if (requiredCountry === 'SG') {
+          const proofs = extractSingaporeEvidence(original, nameVariants, url);
+          regionalOriginals.set(url, proofs);
+          if (proofs.length && isConfirmedSource(url, confirmedUrls)) recognised.add(url);
+          if (collectSocialLinks) for (const link of ownedSocialLinks(original, proofs)) {
+            const target = urlKey(link.targetUrl);
+            if (target === key) continue;
+            const previous = ownedLinks.get(target);
+            if (!previous) ownedLinks.set(target, link);
+            else if (urlKey(previous.sourceUrl) !== key) previous.status = 'ambiguous-owner';
+          }
+        }
         if (selfSearch && reviewFocus === 'personal') {
           const exposure = signedExposure(original, nameVariants, url);
           if (exposure) {
@@ -108,7 +133,7 @@ export function createGuidedDiscovery(input, {
             original = 'By ' + exposure.matchedName;
           }
         }
-        if (multipleForms) originalCache.set(url, original);
+        if (multipleForms || requiredCountry === 'SG') originalCache.set(key, original);
         return original;
       } catch (error) {
         signal.throwIfAborted();
@@ -145,6 +170,10 @@ export function createGuidedDiscovery(input, {
       ...callbacks, searchHits,
       onReviewableOriginal(url, text) {
         if (signal.aborted) return;
+        assessedOriginals.add(JSON.stringify([urlKey(url), subject.name]));
+        if (reviewFocus === 'personal') {
+          for (const statement of linkedInStatements(text, subject.name, url)) acceptFinding(statement, subject);
+        }
         const athlete = athleticsCredit(text, subject.name, url) || (selfSearch && athleteBioCredit(text, subject.name, url));
         if (athlete) acceptFinding(athlete, subject);
         const memory = selfSearch && playerMemoryFinding(text, subject, url);
@@ -209,10 +238,28 @@ export function createGuidedDiscovery(input, {
     }
     await runPass();
     signal.throwIfAborted();
+    if (collectSocialLinks) {
+      collectSocialLinks = false;
+      for (const link of [...ownedLinks.values()].filter(link => !link.status).slice(0, 2)) {
+        socialLinks.push(link);
+        try {
+          const text = await readOriginal(link.targetUrl, { signal });
+          link.status = socialOriginalStatus(text, link.matchedName, link.targetUrl);
+          if (link.status === 'matched' && !assessedOriginals.has(JSON.stringify([urlKey(link.targetUrl), link.matchedName]))) {
+            await assess({ ...bound, name: link.matchedName }, [{ url: link.targetUrl }]);
+          }
+          else if (link.status === 'unavailable') missingOriginal = true;
+        } catch (error) {
+          if (!(error instanceof OriginalUnavailable)) throw error;
+          link.status = 'unavailable';
+          missingOriginal = true;
+        }
+      }
+    }
     const firstPass = session.snapshot();
     if (identify) {
       const baseline = { findings: firstPass.findings, matchesForReview: matchesForReview(firstPass.findings),
-        confirmedSourceUrls: [...recognised],
+        confirmedSourceUrls: [...recognised], ...region(),
         ...(multipleForms && { nameVariants: [...nameVariants] }) };
       if (shouldClarify(baseline)) {
         for (let turn = 0; turn < 2; turn++) {

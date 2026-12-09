@@ -22,10 +22,37 @@ test('the new roster collection uses hobby and social channels in both orders wi
   assert.deepEqual(evidence.bylineSearches.map(row => row.query), queries);
   assert.equal(evidence.reviewFocus, 'personal');
   for (const name of ['Mira Vale', 'Vale Mira']) {
-    assert.ok(queries.includes('"' + name + '" Instagram'));
-    assert.ok(queries.includes('"' + name + '" Facebook'));
+    assert.ok(queries.includes('"' + name + '" Instagram Singapore'));
+    assert.ok(queries.includes('"' + name + '" Facebook Singapore'));
+    assert.ok(queries.some(query => query.includes('"' + name + '" LinkedIn')));
   }
-  assert.ok(queries.every(query => !/birthday|family|email|employer|LinkedIn/iu.test(query)));
+  assert.ok(queries.every(query => query.endsWith('Singapore') && !/birthday|family|email|employer/iu.test(query)));
+});
+
+test('reviewer-supplied Instagram examples are checked even with zero search hits, and cannot supply a missing credit', async t => {
+  const firstPost = 'https://www.instagram.com/p/Example_A';
+  const secondPost = 'https://www.instagram.com/p/Example_B';
+  const person = { firstName: 'Mira', lastName: 'Vale', referenceSourceUrls: [firstPost, secondPost] };
+  const reads = [];
+  const evidence = await collectPublicWork(person, { reviewFocus: 'personal', search: async () => [],
+    read: async url => {
+      reads.push(url);
+      if (url === firstPost) throw new Error('Original unavailable');
+      return 'A different author wrote about an exhibition.';
+    }, ask: async () => assert.fail('No named original supports a model call'),
+  });
+  assert.deepEqual(reads, [firstPost, secondPost]);
+  assert.deepEqual(evidence.referenceReads, [
+    { searchedAs: 'Mira Vale', url: firstPost, status: 'unavailable' },
+    { searchedAs: 'Mira Vale', url: secondPost, status: 'name-mismatch' },
+  ]);
+  assert.deepEqual(evidence.findings, []);
+  assert.deepEqual(evidence.matchesForReview, []);
+  const folder = await mkdtemp(join(tmpdir(), 'roster-instagram-examples-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  await writeFile(join(folder, 'subject-1.json'), JSON.stringify({ person, evidence, decisions: [] }));
+  const { report } = await updateReview(folder, [person]);
+  assert.match(await readFile(report, 'utf8'), /Reviewer-supplied originals[\s\S]+Example_A[\s\S]+unavailable[\s\S]+Example_B[\s\S]+name-mismatch/u);
 });
 
 test('roster searches fetch public work with the exact supplied name and report a failed reference', async () => {
@@ -41,6 +68,31 @@ test('roster searches fetch public work with the exact supplied name and report 
   assert.equal(evidence.status, 'incomplete');
   assert.equal(evidence.seedStatus, 'original unavailable');
   assert.equal(evidence.pageReads, 1);
+});
+
+test('the Singapore roster reports two self-stated fallback facts and keeps a recognised source without country evidence in the exclusions', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'singapore-roster-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const url = 'https://www.linkedin.com/in/mira-vale';
+  const entry = { firstName: 'Mira', lastName: 'Vale', confirmedSourceUrls: [url] };
+  const original = '# Mira Vale | LinkedIn\nSingapore\nAbout\nI built the Beacon console. I developed paper sensors.';
+  const ask = async () => ({ selections: [], supportedIds: [] });
+  const evidence = await collectPublicWork(entry, { reviewFocus: 'personal', ask,
+    search: async () => [{ url, title: 'Mira Vale | LinkedIn' }], read: async () => original });
+  const path = join(folder, 'subject-1.json');
+  const record = { person: { ...entry, name: 'Mira Vale' }, evidence, decisions: [] };
+  await writeFile(path, JSON.stringify(record));
+  const first = await updateReview(folder, [entry], undefined, undefined, undefined, ask);
+  const report = await readFile(first.report, 'utf8');
+  assert.match(report, /Singapore base · supported/);
+  assert.match(report, /NPC uses self-stated LinkedIn facts/);
+  assert.match(report, /Privacy exposure/);
+  evidence.regionEvidence = [];
+  await writeFile(path, JSON.stringify(record));
+  const second = await updateReview(folder, [entry], undefined, undefined, undefined, ask);
+  assert.match(await readFile(second.report, 'utf8'), /Singapore base · unverified/);
+  assert.equal(second.stats.retained, 0);
+  assert.ok(second.stats.filtered >= 2);
 });
 
 test('roster fields search both name directions and replay a historical family-first interview', async t => {

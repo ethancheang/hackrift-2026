@@ -13,6 +13,8 @@ import { publicMemberUrl, scopedReviewCredit } from './review-passage.mjs';
 import { publishedWorkCredit, unsuitableWorkSource } from './work-credit.mjs';
 import { playerMemoryFinding } from './player-memory.mjs';
 import { athleteBioCredit, athleticsCredit } from './athletics-credit.mjs';
+import { linkedInStatements } from './linkedin-fallback.mjs';
+import { mergeSingaporeGroups } from './singapore-evidence.mjs';
 
 // A clue elsewhere in a passage can describe someone else.
 const strengths = { 'same-clause': 3, 'nearby-terms': 2 };
@@ -52,7 +54,10 @@ export function collectCandidates(arm, name, mode, nameVariants) {
     const athlete = mode === 'live' && category === 'community' &&
       (athleticsCredit(source.passage, variant, source.url) || athleteBioCredit(source.passage, variant, source.url));
     if (athlete && athlete.claim !== originalClaim) return;
-    const extracted = memory || athlete;
+    const linkedIn = mode === 'live' && source.linkedInSelfStatement === true &&
+      linkedInStatements(source.passage, variant, source.url).find(item => item.claim === originalClaim);
+    if (source.linkedInSelfStatement && !linkedIn) return;
+    const extracted = memory || athlete || linkedIn;
     const published = mode === 'live' && !extracted && publishedWorkCredit(source, variant);
     const credit = extracted ? { passage: extracted.claim } : published || scopedReviewCredit(source.passage, { name: variant, profileUrl: '' });
     if (!credit || personalInformation.test(credit.passage)) return;
@@ -70,7 +75,7 @@ export function collectCandidates(arm, name, mode, nameVariants) {
       ? source.profileLinks : []);
     const profiles = [...new Set(links.map(publicMemberUrl).filter(Boolean))];
     if (profiles.length > 1) return;
-    const profile = athlete ? publicMemberUrl(source.url) : profiles[0] ?? null;
+    const profile = athlete ? publicMemberUrl(source.url) : linkedIn?.sources?.[0].memberUrl ?? profiles[0] ?? null;
     // Different sections of a programme may credit different namesakes.
     const location = mode === 'fictional' ? page : page + new URL(source.url).hash;
     const group = profile ?? (byline ? JSON.stringify([location, byline.toLowerCase()]) : location);
@@ -199,7 +204,7 @@ function separateCredits(group, name) {
 
 export function rankIdentityCandidates(result, name, mode, groups, unlinkedCopies, nameVariants) {
   const ranked = rankCandidates(groups ?? collectCandidates(result, name, mode, nameVariants), name, [], unlinkedCopies);
-  return mode === 'live' ? mergeRoleCandidates(ranked, name) : ranked;
+  return mode === 'live' ? mergeSingaporeGroups(mergeRoleCandidates(ranked, name), result) : ranked;
 }
 
 export function shouldClarifyResult(result, name, mode = 'live', nameVariants) {

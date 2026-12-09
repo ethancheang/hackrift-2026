@@ -112,6 +112,20 @@ test('page fetch binds the source URL and strips Exa metadata', async () => {
   }
 });
 
+test('Instagram original reads accept a sharing alias while rejecting another post, login page, or slide', async () => {
+  const shared = 'https://instagram.com/p/Story_9/?igshid=share123&img_index=2';
+  const original = 'https://www.instagram.com/p/Story_9/?img_index=2';
+  const fetchImpl = returned => async (_, options) => {
+    assert.deepEqual(JSON.parse(options.body).params.arguments.urls, [original]);
+    return mcp('# Caption\nURL: ' + returned + '\n\nBy Mira Vale\nI enjoy playing chess.');
+  };
+  assert.match(await fetchExaPage(shared, { fetchImpl: fetchImpl(original) }), /I enjoy playing chess/);
+  for (const different of [original.replace('Story_', 'story_'), original.replace('index=2', 'index=1'),
+    'https://www.instagram.com/accounts/login/']) {
+    await assert.rejects(fetchExaPage(shared, { fetchImpl: fetchImpl(different) }), /requested page/);
+  }
+});
+
 const limited = header => new Response(null, { status: 429, headers: header ? { 'Retry-After': header } : {} });
 
 test('hosted MCP account errors inside HTTP 200 use the same diagnostics and retries', async () => {

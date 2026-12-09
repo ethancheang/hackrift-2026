@@ -8,6 +8,7 @@ import { athleticsProfileUrl } from './athletics-credit.mjs';
 const privateMaterial = /\b(?:leaked|hacked|stolen) (?:private )?(?:messages?|recordings?|diar(?:y|ies)|footage|emails?|correspondence|documents?)\b/i;
 const markdownLink = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/giu;
 const boilerplate = /\b(?:search results? (?:for|about)|people (?:named|also search)|log in|sign in|forgot (?:your )?password|privacy policy|cookie settings)\b/i;
+const tagList = /^(?:#{1,6}\s+)?(?:people tagged|tagged people|tagged accounts|tags?|tagged)(?:\s*[:|]|\s*$)/iu;
 const sensitive = /\b(?:private|password|passcode|medical|health|medication|diagnos\w*|religio\w*|sexual\w*|accus\w*|alleg\w*|criminal|arrest\w*|gossip|rumou?r\w*)\b|(?:\bwww\.|<[^>]+>)/iu;
 
 export function withholdOriginal(text, identity, title = '', allowSeparateProfiles = false) {
@@ -76,7 +77,7 @@ export function scopedReviewCredits(text, identity, allowSeparateProfiles = fals
     const links = [...original.matchAll(markdownLink)];
     if (links.some(([, , url]) => !publicSourceUrl(url))) continue;
     const passage = original.replace(markdownLink, '$1').trim();
-    if (!eligiblePublicPassage(passage) || !containsFullName(passage, identity.name) ||
+    if (tagList.test(passage) || !eligiblePublicPassage(passage) || !containsFullName(passage, identity.name) ||
         boilerplate.test(passage) || sensitive.test(passage) || /\[[^\]]*\]\s*[(\[]/u.test(passage)) continue;
     if (/^(?:#{1,6}\s*)?by\s+/iu.test(passage) && !/[\r\n]/u.test(passage)) continue;
     if ((passage.match(/[\p{L}\p{M}\p{N}]+/gu)?.length ?? 0) < nameWords + 2) continue;

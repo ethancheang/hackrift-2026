@@ -6,7 +6,10 @@ import { createGuidedDiscovery } from './guided.mjs';
 import { fetchExaPage } from './exa.mjs';
 import { askGemma } from './adaption.mjs';
 import { markAnsweredFindings } from './answered-credit.mjs';
+import { extractSingaporeEvidence } from './singapore-evidence.mjs';
+import { linkedInStatements } from './linkedin-fallback.mjs';
 import { prioritisePersonalFindings } from './personal-review.mjs';
+import { selectNpcFindings } from './linkedin-fallback.mjs';
 import { isPeopleDirectory, publicSourceUrl } from './public-source.mjs';
 import { scopedReviewCredits } from './review-passage.mjs';
 import { binaryAnswer, nextIdentityQuestion, npcQuestion, reviewPublicEvidence, supportsProposition } from './binary-review.mjs';
@@ -56,6 +59,7 @@ export async function collectPublicWork(entry, providers = {}) {
   const person = rosterPerson(entry);
   const { primary, variants, alias } = rosterBylines(person);
   const personal = providers.reviewFocus === 'personal';
+  const requiredCountry = personal ? 'SG' : providers.requiredCountry;
   if (person.searchName && !validName(person.searchName)) throw new Error('Supply a full public byline.');
   const topics = [
     'staff biography employer alumni profile',
@@ -70,8 +74,8 @@ export async function collectPublicWork(entry, providers = {}) {
       query: '"' + name + '" ' + topic,
       objective: 'Find original public work and professional credits. Prefer explicit full names, organisations, and attributed activities.',
     }));
-    const discovery = createGuidedDiscovery({ ...input, profileUrl: '' }, {
-      ...providers, identityMode: 'name-only', initialSearches, selfSearch: false, shouldClarify: () => false,
+    const discovery = createGuidedDiscovery({ ...input, profileUrl: '', referenceSourceUrls: person.referenceSourceUrls }, {
+      ...providers, identityMode: 'name-only', initialSearches, requiredCountry, selfSearch: false, shouldClarify: () => false,
     });
     const result = await discovery.start();
     const searches = result.searches.filter(search => search.searchedName || input.name === alias).map(search => ({
@@ -79,7 +83,7 @@ export async function collectPublicWork(entry, providers = {}) {
       ...(search.relaxedResultsDiscarded && { relaxedResultsDiscarded: true }),
       urls: [...new Set(result.candidates.filter(c => c.query === search.query && publicSourceUrl(c.url)).map(c => c.url))],
     }));
-    return { result, searches };
+    return { name, result, searches };
   }
   const runs = [await collectByline(primary, topics)];
   if (alias) runs.push(await collectByline({ name: alias }, [topics[0]]));
@@ -90,6 +94,12 @@ export async function collectPublicWork(entry, providers = {}) {
   const matchesForReview = results.flatMap(result => result.matchesForReview);
   const evidence = { status, reason, note, ...(personal && { reviewFocus: 'personal' }), requests: results.reduce((n, r) => n + r.requests, 0),
     pageReads: results.reduce((n, r) => n + r.pageReads, 0), findings, matchesForReview };
+  if (requiredCountry === 'SG') Object.assign(evidence, { requiredCountry, regionEvidence: results.flatMap(result => result.regionEvidence ?? []) });
+  const socialLinks = results.flatMap(result => result.socialLinks ?? []);
+  if (socialLinks.length) evidence.socialLinks = socialLinks;
+  if (person.referenceSourceUrls?.length) evidence.referenceReads = runs.flatMap(({ name, result }) =>
+    result.candidates.filter(candidate => candidate.origin === 'reference')
+      .map(({ url, status }) => ({ searchedAs: name, url, status })));
   if (person.firstName !== undefined) {
     evidence.nameVariants = variants;
     evidence.bylineSearches = runs.flatMap(run => run.searches);
@@ -103,6 +113,13 @@ export async function collectPublicWork(entry, providers = {}) {
     evidence.pageReads++;
     try {
       const original = await (providers.read ?? fetchExaPage)(person.profileUrl);
+      if (requiredCountry === 'SG') evidence.regionEvidence.push(...extractSingaporeEvidence(original, variants, person.profileUrl));
+      if (personal) {
+        const known = new Set(findings.map(finding => finding.id));
+        for (const byline of variants) for (const statement of linkedInStatements(original, byline, person.profileUrl)) {
+          if (!known.has(statement.id)) { known.add(statement.id); findings.push(statement); }
+        }
+      }
       const credits = variants.flatMap(byline => scopedReviewCredits(original, { name: byline, profileUrl: person.profileUrl })
         .map(credit => ({ url: person.profileUrl, ...credit,
           ...(person.firstName !== undefined && { matchedName: matchedFullName(credit.passage, byline) }) })));
@@ -222,8 +239,9 @@ function sourceLinks(row) {
 }
 
 function findingTable(rows, label, filtered = false) {
+  const showExposure = !filtered && rows.some(row => row.exposureReview);
   const headings = filtered ? ['Sourced finding', 'Original source and byline', 'Exclusion reason', 'Extraction'] :
-    ['Sourced finding', 'NPC dialogue', 'Original source and byline', 'Match and dialogue status', 'Extraction'];
+    ['Sourced finding', 'NPC dialogue', 'Original source and byline', 'Match and dialogue status', 'Extraction', ...(showExposure ? ['Privacy exposure'] : [])];
   const cells = rows.map(row => {
     const claim = printable(row.claim), sources = sourceLinks(row), origin = printable(label(row));
     if (filtered) return [claim, sources, printable(row.reason), origin];
@@ -235,7 +253,9 @@ function findingTable(rows, label, filtered = false) {
       status === 'generated' ? 'Generated by ' + printable(row.dialogueModel) :
       (status === 'withheld' ? 'Withheld' : 'Source-only') + (row.dialogueReason ? ' · ' + printable(reasons[row.dialogueReason] || row.dialogueReason) : '');
     const identity = row.confirmedSource ? 'Reviewer-confirmed source' : row.attribution === 'direct' ? 'Confirmed credit' : 'Provisional';
-    return [claim, row.line && status !== 'withheld' ? printable(row.line) : 'No NPC dialogue', sources, identity + '<br>' + rendering, origin];
+    const exposure = row.exposureReview;
+    return [claim, row.line && status !== 'withheld' ? printable(row.line) : 'No NPC dialogue', sources, identity + '<br>' + rendering, origin,
+      ...(showExposure ? [exposure ? printable(exposure.level + ' · ' + exposure.reason) : ''] : [])];
   });
   if (!cells.length) cells.push([filtered ? 'None' : 'No eligible finding', ...headings.slice(1).map(() => '')]);
   return markdownTable(headings, cells);
@@ -262,6 +282,7 @@ function confirmReviewedSources(review, confirmedUrls, groups) {
   };
   const findings = review.findings.map(confirm), filteredOut = [];
   for (const row of review.filteredOut) {
+    if (review.region) { filteredOut.push(row); continue; }
     const sources = row.sources.filter(accepted);
     if (!sources.length) { filteredOut.push(row); continue; }
     const { reason, ...finding } = row;
@@ -283,7 +304,7 @@ async function generatedFindings(folder, index, rows, options, engine) {
     answeredCredits: decisions.map(d => [d.proposition, d.answer]),
   })).digest('hex'));
   const missing = rows.flatMap((row, i) => {
-    if (row.identityQuestionNumber || row.personalReview?.eligible === false) return [];
+    if (row.identityQuestionNumber || row.dialogueReason === 'outside-npc-selection') return [];
     const saved = cache[keys[i]];
     return !saved || ['model-unavailable', 'verification-unavailable'].includes(saved.dialogueReason) ? [{ row, key: keys[i] }] : [];
   });
@@ -302,7 +323,7 @@ async function generatedFindings(folder, index, rows, options, engine) {
     }
     await save(path, JSON.stringify(cache, null, 2) + '\n');
   }
-  return rows.map((row, i) => row.identityQuestionNumber || row.personalReview?.eligible === false ? row : { ...row, ...cache[keys[i]] });
+  return rows.map((row, i) => row.identityQuestionNumber || row.dialogueReason === 'outside-npc-selection' ? row : { ...row, ...cache[keys[i]] });
 }
 
 function searchLines(searches, findings) {
@@ -438,6 +459,9 @@ export async function updateReview(folder, roster, selected, number, response, a
     const evidence = { ...original, findings: [...original.findings, ...(supplement.findings || [])],
       matchesForReview: [...original.matchesForReview, ...(supplement.matchesForReview || [])],
       requests: original.requests + (supplement.requests || 0), pageReads: original.pageReads + (supplement.pageReads || 0) };
+    if (original.requiredCountry === 'SG' && person.confirmedSourceUrls?.length) {
+      evidence.confirmedSourceUrls = validateConfirmedSourceUrls(person.confirmedSourceUrls);
+    }
     const { decisions } = saved;
     const name = original.nameVariants?.[0] ?? discoveryName(rosterBylines(person).primary);
     const label = extractionLabels(evidence, supplement, person, name);
@@ -448,9 +472,18 @@ export async function updateReview(folder, roster, selected, number, response, a
     const review = confirmReviewedSources(reviewPublicEvidence(evidence, name, decisions, options), person.confirmedSourceUrls,
       person.confirmedSourceUrls?.length ? rankIdentityCandidates(evidence, name, 'live', groups, undefined, dialogue.nameVariants) : []);
     let retainedEvidence = markAnsweredFindings(review.findings, decisions);
+    if (review.region) {
+      output.push('Singapore base · ' + review.region.status + '.', '');
+      for (const source of review.region.sources) output.push('- ' + printable(source.passage) + ' · [Original](<' + source.url + '>)');
+      if (review.region.sources.length) output.push('');
+    }
     if (evidence.reviewFocus === 'personal') {
-      retainedEvidence = prioritisePersonalFindings(retainedEvidence, name).map(row =>
-        row.personalReview.eligible || row.identityQuestionNumber ? row : { ...row, line: '', dialogueStatus: 'withheld', dialogueReason: 'career or context only' });
+      const ordered = prioritisePersonalFindings(retainedEvidence, name);
+      const selection = selectNpcFindings(ordered, name);
+      const selected = new Map(selection.findings.map(row => [row.id, row]));
+      retainedEvidence = ordered.map(row => selected.get(row.id) ?? (row.identityQuestionNumber ? row :
+        { ...row, line: '', dialogueStatus: 'withheld', dialogueReason: 'outside-npc-selection' }));
+      if (selection.pathway === 'linkedin-fallback') output.push('The NPC uses self-stated LinkedIn facts for this profile.', '');
     }
     if (name !== person.name) output.push('The exact name searched was **' + printable(name) + '**.', '');
     if (evidence.bylineSearches?.length) {
@@ -464,6 +497,9 @@ export async function updateReview(folder, roster, selected, number, response, a
       (evidence.note ? ' ' + printable(evidence.note) : ''), '');
     if (person.profileUrl && evidence.seedStatus !== 'directory excluded') output.push('Supplied [roster reference](<' + person.profileUrl + '>), ' +
       printable(evidence.seedStatus || 'provided as context only') + '.', '');
+    if (evidence.referenceReads?.length) output.push('**Reviewer-supplied originals**', '',
+      ...markdownTable(['Original', 'Name checked', 'Source check'], evidence.referenceReads.map(({ url, searchedAs, status }) =>
+        ['[Original](<' + url + '>)', printable(searchedAs), printable(status)])), '');
     output.push('**Questions and reviewer answers**', '');
     const changedQuestion = review.questions.some(({ question }, index) => decisions[index].question !== question);
     const questionRows = review.questions.map(({ question, answer }, index) => ['Q' + (index + 1), printable(question),

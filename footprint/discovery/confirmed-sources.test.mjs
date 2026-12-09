@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { confirmedCandidateSources, isConfirmedSource, validateConfirmedSourceUrls } from './confirmed-sources.mjs';
 import { createSearchSession } from './workflow.mjs';
+import { createGuidedDiscovery } from './guided.mjs';
 
 const url = 'https://festival.example/programme';
 const group = url => ({ rows: [{ sources: [{ url }] }] });
@@ -20,6 +21,31 @@ test('recognising a shared programme alone cannot identify either namesake', () 
   assert.equal(confirmedCandidateSources([a, b], [url]).size, 0);
   a.rows[0].sources.push({ url: url + '/own' });
   assert.deepEqual([...confirmedCandidateSources([a, b], [url, url + '/own'])], [[a, [url + '/own']]]);
+});
+
+test('Instagram share links match the exact post while preserving carousel slides and shortcode case', () => {
+  const clean = 'https://www.instagram.com/p/MiRa_12';
+  const shared = 'https://instagram.com/p/MiRa_12/?igsh=sharing&utm_source=post';
+  assert.deepEqual(validateConfirmedSourceUrls([clean, shared]), [clean]);
+  assert.equal(isConfirmedSource(shared, [clean]), true);
+  for (const different of [clean.toLowerCase(), clean + '?img_index=2', clean.replace('/p/', '/reel/'),
+    clean.replace('www.instagram.com', 'instagram.example.org')]) {
+    assert.equal(isConfirmedSource(different, [shared]), false);
+  }
+});
+
+test('a supplied reference can yield an original credit without confirming the player owns the post', async () => {
+  const url = 'https://www.instagram.com/p/Example_C';
+  const discovery = createGuidedDiscovery({ firstName: 'Mira', lastName: 'Vale', profileUrl: '', referenceSourceUrls: [url] }, {
+    identityMode: 'name-only', shouldClarify: () => false, search: async () => [],
+    read: async () => 'Mira Vale presented a chess project at the Riverside Showcase.',
+    ask: async (_instruction, data) => data.pages ? { selections: [{ page: 0, excerpt: 0, category: 'project' }] } :
+      { supportedIds: data.findings.map(row => row.id) },
+  });
+  const result = await discovery.start();
+  assert.equal(result.confirmedSourceUrls, undefined);
+  assert.ok(result.candidates.some(row => row.origin === 'reference' && row.url === url && row.status === 'verified'));
+  assert.ok(result.findings.some(row => row.sources.some(source => source.url === url)));
 });
 
 test('only a live session with consent can forward recognised originals for a self-search', async () => {

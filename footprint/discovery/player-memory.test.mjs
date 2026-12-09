@@ -59,7 +59,7 @@ test('the cited excerpt ends before names and locations in an explicitly shared 
 });
 
 test('ordinary self-search consent admits a signed family caption without a separate permission prompt', async () => {
-  const text = header + 'I shared a family photo from our concert.';
+  const text = header + 'I shared a family photo from our concert.\nI am based in Singapore.';
   const providers = { search: async () => [{ url, title: name + ' | Scrapbook' }], read: async () => text };
   const session = createSearchSession({ firstName: 'Mira', lastName: 'Vale', consent: true,
     ask: async () => ({ selections: [], supportedIds: [] }),

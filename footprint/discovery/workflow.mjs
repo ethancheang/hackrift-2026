@@ -4,7 +4,9 @@ import { binaryAnswer, reviewPublicEvidence } from './binary-review.mjs';
 import { createExampleDiscovery, exampleName } from './fictional-discovery.mjs';
 import { createGuidedDiscovery } from './guided.mjs';
 import { generateNpcReveals } from './npc-reveals.mjs';
-import { prioritisePersonalFindings } from './personal-review.mjs';
+import { prioritisePersonalFindings, rankExposureInventory } from './personal-review.mjs';
+import { selectNpcFindings } from './linkedin-fallback.mjs';
+import { singaporeExposureEvidence } from './singapore-evidence.mjs';
 import { discoveryFirstName, discoveryName, discoveryNameVariants } from './full-name.mjs';
 import { validateConfirmedSourceUrls } from './confirmed-sources.mjs';
 import { urlKey } from './provider.mjs';
@@ -31,7 +33,7 @@ function bylineSearches(result, audit) {
 }
 
 export function createSearchSession(input) {
-  const { consent, mode = 'live', ask = askGemma, createDiscovery, reviewFocus = 'all' } = input;
+  const { consent, mode = 'live', ask = askGemma, createDiscovery, reviewFocus = mode === 'live' ? 'personal' : 'all' } = input;
   if (!['live', 'fictional'].includes(mode)) throw new RangeError('Choose live or fictional mode.');
   if (!['all', 'personal'].includes(reviewFocus)) throw new RangeError('Choose all or personal for the review focus.');
   if (mode === 'live' && consent !== true) throw new Error('Consent to search your own public footprint is required.');
@@ -79,26 +81,45 @@ export function createSearchSession(input) {
 
   async function searchFinished(result) {
     if (status === 'ended') return;
-    const nextAudit = reviewPublicEvidence(result ?? {}, name, result?.decisions ?? [], { mode, nameVariants, firstName });
-    if (result?.selfExposures?.length) nextAudit.selfExposures = result.selfExposures;
+    const evidence = mode === 'live' ? { ...result, requiredCountry: 'SG' } : result ?? {};
+    const nextAudit = reviewPublicEvidence(evidence, name, evidence.decisions ?? [], { mode, nameVariants, firstName });
+    if (mode === 'live' && evidence.selfExposures?.length) {
+      const selfExposures = evidence.selfExposures.filter(item => singaporeExposureEvidence(item, evidence, nextAudit.region));
+      if (selfExposures.length) nextAudit.selfExposures = selfExposures;
+    }
     if (nameVariants) nextAudit.bylineSearches = bylineSearches(result, nextAudit);
     if (reviewFocus === 'personal') nextAudit.findings = prioritisePersonalFindings(nextAudit.findings, name);
-    const independent = nextAudit.findings.filter(row => !row.identityQuestionNumber);
-    const selected = independent.filter(row => reviewFocus !== 'personal' || row.personalReview.eligible).slice(0, 3);
-    const reveals = mode === 'live' ? await generateNpcReveals(selected, {
-      ask, signal: controller.signal, displayName: name, firstName, nameVariants,
-      decisions: result?.decisions ?? [],
-      confirmedIds: selected.filter(row => row.playerConfirmedSource).map(row => row.id),
-    }) : selected.map(row => ({ ...row, dialogueStatus: 'source-fallback', dialogueReason: 'offline-fixture' }));
+    let selection = selectNpcFindings(nextAudit.findings, name, reviewFocus);
+    const presented = new Map();
+    let reveals = [];
+    while (selection.findings.length) {
+      const selected = selection.findings;
+      reveals = mode === 'live' ? await generateNpcReveals(selected, {
+        ask, signal: controller.signal, displayName: name, firstName, nameVariants,
+        decisions: result?.decisions ?? [],
+        confirmedIds: selected.filter(row => row.playerConfirmedSource).map(row => row.id),
+      }) : selected.map(row => ({ ...row, dialogueStatus: 'source-fallback', dialogueReason: 'offline-fixture' }));
+      if (status === 'ended') return;
+      for (const row of reveals) presented.set(row.id, row);
+      if (mode !== 'live' || reviewFocus !== 'personal' || reveals.some(row => row.line && row.dialogueStatus !== 'withheld')) break;
+      // All the selected evidence stayed silent. Keep it in the audit and
+      // try the next independent personal credits, followed by LinkedIn.
+      const remaining = nextAudit.findings.filter(row => !presented.has(row.id));
+      const next = selectNpcFindings(remaining, name, reviewFocus);
+      if (!next.findings.length) break;
+      selection = next;
+    }
     if (status === 'ended') return;
-    const presented = new Map(reveals.map(row => [row.id, row]));
+    nextAudit.revealPathway = selection.pathway;
     nextAudit.findings = nextAudit.findings.map(row => presented.get(row.id) ?? row);
+    if (mode === 'live') nextAudit.exposureReview = rankExposureInventory(nextAudit.findings, nextAudit.selfExposures, nextAudit.filteredOut);
     audit = nextAudit;
     findings = reveals;
     status = result?.status === 'complete' ? 'complete' : 'incomplete';
     if (status === 'incomplete') reason = result?.reason || 'provider-failed';
     if (!findings.length && !reason) {
-      reason = independent.length ? 'no-personal-reveals' :
+      reason = nextAudit.region?.status === 'unverified' ? 'singapore-base-unverified' :
+        nextAudit.findings.some(row => !row.identityQuestionNumber) ? 'no-personal-reveals' :
         nextAudit.findings.length ? 'no-independent-reveals' : 'no-supported-findings';
     }
     prompt = null;
@@ -116,7 +137,8 @@ export function createSearchSession(input) {
     status = 'searching';
     try {
       const create = createDiscovery ?? (mode === 'fictional' ? createExampleDiscovery : createGuidedDiscovery);
-      engine = create(identity, { identityMode: 'name-only', onQuestion: showQuestion, ask, sessionId, reviewFocus, selfSearch: mode === 'live' });
+      engine = create(identity, { identityMode: 'name-only', onQuestion: showQuestion, ask, sessionId, reviewFocus, selfSearch: mode === 'live',
+        ...(mode === 'live' && { requiredCountry: 'SG' }) });
       Promise.resolve(engine.start()).then(searchFinished).catch(() => searchFinished(null));
     } catch {
       searchFinished(null);
@@ -136,6 +158,11 @@ export function createSearchSession(input) {
     dismissed = true;
     audit.filteredOut.push(...audit.findings.map(row => ({ ...row, reason: 'The reviewer dismissed this profile.' })));
     audit.findings = [];
+    audit.revealPathway = 'none';
+    if (mode === 'live') {
+      delete audit.selfExposures;
+      audit.exposureReview = rankExposureInventory([], [], audit.filteredOut);
+    }
     findings = [];
     reason = 'wrong-person';
     return true;

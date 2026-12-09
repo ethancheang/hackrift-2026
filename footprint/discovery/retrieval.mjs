@@ -73,13 +73,14 @@ function selectDiverse(groups, limit, publisherCounts) {
   return selected;
 }
 
-export function createRetrieval({ identity, search, now, initialSearches, namePlan, confirmedSourceUrls = [], allowMemberPages = false, reviewFocus = 'all' }) {
+export function createRetrieval({ identity, search, now, initialSearches, namePlan, confirmedSourceUrls = [], referenceSourceUrls = [], allowMemberPages = false, reviewFocus = 'all', requiredCountry }) {
   const searches = [], candidates = [], selectedKeys = new Set(), publisherCounts = new Map();
   const names = namePlan ? [...namePlan.full, ...namePlan.leads] : [identity.name];
   const personal = reviewFocus === 'personal';
+  const singapore = requiredCountry === 'SG';
   const topics = initialSearches?.length ? initialSearches : initialQueries(identity);
   const opening = personal && !initialSearches ? personalSearchQueries(identity.name, namePlan, allowMemberPages) :
-    !namePlan ? initialSearches ?? topics : Array.from({ length: Math.max(topics.length, names.length) }, (_, i) => {
+    !namePlan ? [...(initialSearches ?? topics)] : Array.from({ length: Math.max(topics.length, names.length) }, (_, i) => {
     const topic = topics[i % topics.length];
     const searchedName = names[i % names.length];
     const primary = '"' + identity.name + '"', chosen = '"' + searchedName + '"';
@@ -87,15 +88,26 @@ export function createRetrieval({ identity, search, now, initialSearches, namePl
     return { ...topic, query, searchedName, leadOnly: namePlan.leads.includes(searchedName) };
   });
 
+  if (singapore) {
+    const profiles = (namePlan?.full ?? [identity.name]).slice(0, 2).map(searchedName => ({
+      label: 'Singapore profile and first-person statements', searchedName, leadOnly: false,
+      query: '"' + searchedName + '" LinkedIn profile About public posts',
+      objective: 'Find the named person’s public member profile or signed posts, including their current country of residence or base, and their own statements.',
+    }));
+    opening.unshift(...profiles);
+  }
+
   async function run(spec, signal) {
     const started = now();
-    const trace = { started, label: spec.label, query: spec.displayQuery ?? spec.query, status: 'pending', returned: null, elapsedMs: 0 };
+    const suffix = singapore ? ' Singapore' : '';
+    const trace = { started, label: spec.label, query: (spec.displayQuery ?? spec.query) + suffix, status: 'pending', returned: null, elapsedMs: 0 };
     if (spec.searchedName) Object.assign(trace, { searchedName: spec.searchedName, leadOnly: spec.leadOnly });
     searches.push(trace);
     try {
-      const options = { signal, objective: spec.objective, numResults: personal ? 5 : 8,
+      const objective = singapore ? spec.objective + ' The person must be based in Singapore. Prefer originals that establish that connection.' : spec.objective;
+      const options = { signal, objective, numResults: personal ? 5 : 8,
         onRelaxedQuery: () => { trace.relaxedResultsDiscarded = true; } };
-      const hits = await search(spec.query, options);
+      const hits = await search(spec.query + suffix, options);
       signal.throwIfAborted();
       const results = hits.slice(0, options.numResults);
       Object.assign(trace, { status: 'complete', returned: results.length });
@@ -130,7 +142,7 @@ export function createRetrieval({ identity, search, now, initialSearches, namePl
     const roundKeys = new Set(selectedKeys);
     function eligible({ hit, candidate }) {
       const key = urlKey(hit.url);
-      if (!key || (!allowMemberPages && profileKey(key))) {
+      if (!key || (!allowMemberPages && !singapore && profileKey(key))) {
         candidate.status = 'excluded';
         return [];
       }
@@ -144,11 +156,13 @@ export function createRetrieval({ identity, search, now, initialSearches, namePl
     const selection = [];
     const limit = followUpQuery ? 4 : 12;
     if (!followUpQuery) {
-      for (const url of confirmedSourceUrls) {
+      const seeds = [...confirmedSourceUrls.map(url => ({ url, origin: 'confirmed' })),
+        ...referenceSourceUrls.map(url => ({ url, origin: 'reference' }))];
+      for (const { url, origin } of seeds) {
         if (personal && isPeopleDirectory(url)) continue;
         const key = urlKey(url);
         if (roundKeys.has(key)) continue;
-        const candidate = { url, status: 'pending', query: 'Player-confirmed original' };
+        const candidate = { url, origin, status: 'pending', query: origin === 'confirmed' ? 'Player-confirmed original' : 'Reviewer reference' };
         candidates.push(candidate);
         roundKeys.add(key);
         const host = publisher(url);

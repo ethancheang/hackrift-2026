@@ -5,11 +5,19 @@ function originalKey(url) {
   return publicSourceUrl(url) ? urlKey(url) + new URL(url).hash : null;
 }
 
-export function validateConfirmedSourceUrls(urls = []) {
+function validateSourceUrls(urls, message) {
   if (!Array.isArray(urls) || urls.length > 3 || urls.some(url => typeof url !== 'string' || !originalKey(url))) {
-    throw new TypeError('Supply up to three public HTTPS source URLs that you recognise as yours.');
+    throw new TypeError(message);
   }
   return [...new Set(urls.map(originalKey))];
+}
+
+export function validateConfirmedSourceUrls(urls = []) {
+  return validateSourceUrls(urls, 'Supply up to three public HTTPS source URLs that you recognise as yours.');
+}
+
+export function validateReferenceSourceUrls(urls = []) {
+  return validateSourceUrls(urls, 'Supply up to three public HTTPS original links as reviewer references.');
 }
 
 export function isConfirmedSource(url, urls = []) {

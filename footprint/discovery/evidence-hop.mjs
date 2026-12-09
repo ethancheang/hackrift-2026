@@ -7,6 +7,7 @@ import { matchedFullName, visibleText } from './full-name.mjs';
 import { publicMemberUrl, scopedReviewCredits } from './review-passage.mjs';
 import { originalRole } from './role-candidates.mjs';
 import { publishedWorkCredit } from './work-credit.mjs';
+import { singaporeGroupEvidence } from './singapore-evidence.mjs';
 
 export { isConfirmedSource } from './confirmed-sources.mjs';
 
@@ -35,7 +36,8 @@ function activityClue(row, source, byline) {
 export function planEvidenceHop(result, name, nameVariants, decisions = []) {
   const ranked = rankIdentityCandidates(result, name, 'live', undefined, undefined, nameVariants);
   const confirmed = confirmedCandidateSources(ranked, result.confirmedSourceUrls);
-  const viable = ranked.filter(group => (!confirmed.size || confirmed.has(group)) && decisions.every(d =>
+  const viable = ranked.filter(group => (!confirmed.size || confirmed.has(group)) &&
+    (result.requiredCountry !== 'SG' || singaporeGroupEvidence(group, result).length > 0) && decisions.every(d =>
     supportsProposition([group], d.proposition, name) === (d.answer === 'yes')));
   if (viable.length !== 1 || (decisions.length && !decisions.some(d => d.answer === 'yes') && !confirmed.size)) return null;
   const group = viable[0], choices = [];
