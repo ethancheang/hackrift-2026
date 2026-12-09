@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { discover } from './discover.mjs';
+import { createGuidedDiscovery } from './guided.mjs';
 
 const page = {
   url: 'https://example.org/project', source: 'Programme', attribution: 'Credits the confirmed public speaker.',
@@ -36,8 +37,40 @@ test('only eligible public evidence reaches the bounded prompt', async () => {
   assert.deepEqual(await discover([{ ...page, attribution: '' }, { ...page, text: 'Sam was born on Monday and developed software.' }], never), []);
 });
 
-test('unrecognised IDs, categories, and malformed results fail closed', async () => {
-  for (const reply of [{ selections: [pick(1, 0)] }, { selections: [{ ...pick(0, 0), category: 'contact' }] }, '<error>']) {
+test('entirely unusable selections and malformed results fail closed', async () => {
+  for (const reply of [{ selections: [pick(1, 0)] }, { selections: [{ ...pick(0, 0), category: 'contact' }] },
+    { selections: [pick(0, 0), { ...pick(0, 0), category: 'talk' }] }, { selections: {} }, {}, '<error>']) {
     await assert.rejects(discover([page], async () => reply));
+  }
+});
+
+test('conflicting nominations withhold only that passage, including when a category repeats', async () => {
+  const selections = [pick(0, 0), pick(0, 1), { ...pick(0, 0), category: 'talk' }, pick(0, 0), pick(0, 1)];
+  const findings = await discover([page], async () => ({ selections }));
+  assert.deepEqual(findings.map(finding => [finding.claim, finding.category]), [
+    ['Sam presented the carousel workshop.', 'project'],
+  ]);
+});
+
+test('the evidence provider independently checks the valid nomination in a mixed selector array', async () => {
+  const name = 'Mira Vale';
+  const passage = name + ' presented Lantern Loop at the Harbour Showcase.';
+  for (const approved of [true, false]) {
+    const checks = [];
+    const run = createGuidedDiscovery({ name, profileUrl: '' }, {
+      identityMode: 'name-only',
+      shouldClarify: () => false,
+      search: async () => [{ url: page.url, title: name }],
+      read: async () => passage,
+      ask: async (_instruction, data) => {
+        if (data.pages) return { selections: [pick(0, 99), pick(0, 0), null] };
+        checks.push(...data.findings);
+        return { supportedIds: approved ? data.findings.map(finding => finding.id) : [] };
+      },
+    });
+    const result = await run.start();
+    assert.equal(result.status, 'complete');
+    assert.deepEqual(checks.map(finding => finding.claim), [passage]);
+    assert.deepEqual(result.findings.map(finding => finding.claim), approved ? [passage] : []);
   }
 });

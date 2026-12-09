@@ -62,12 +62,20 @@ export async function discover(pages, ask, broad = false, subjectName) {
   const result = typeof reply === 'string' ? JSON.parse(reply) : reply;
   if (!Array.isArray(result?.selections)) throw new Error('Invalid discovery selections.');
 
-  const findings = new Map(), counts = new Map();
+  const nominations = new Map();
+  const allowedCategories = broad ? broadCategories : categories;
   for (const pick of result.selections) {
     if (!Number.isInteger(pick?.page) || !Number.isInteger(pick.excerpt) ||
-        !selectedPages[pick.page]?.entries[pick.excerpt] || !(broad ? broadCategories : categories).has(pick.category)) {
-      throw new Error('Discovery selected an unknown passage or category.');
-    }
+        !selectedPages[pick.page]?.entries[pick.excerpt] || !allowedCategories.has(pick.category)) continue;
+    const key = pick.page + ':' + pick.excerpt;
+    if (!nominations.has(key)) nominations.set(key, pick);
+    else if (nominations.get(key)?.category !== pick.category) nominations.set(key, null);
+  }
+  const usable = [...nominations.values()].filter(Boolean);
+  if (result.selections.length && !usable.length) throw new Error('Discovery returned no usable passage selections.');
+
+  const findings = new Map(), counts = new Map();
+  for (const pick of usable) {
     const { page, entries } = selectedPages[pick.page];
     const { claim, passage } = entries[pick.excerpt];
     if (isAffiliationCategory(pick.category) && affiliationCategory(passage, subjectName) !== pick.category) continue;
