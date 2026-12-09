@@ -8,7 +8,7 @@ const {
   FLOOR_AREAS, LIFTS, ROOMS, floorWalkable, clampFloor, roomAt, setViewLevel, buildingAt
 } = await import(useFloorplan ? './world-floorplan.js' : './world.js');
 import { FINDINGS } from './persona.js';
-import { PREPARED_LABEL, revealQueue, needsClarify, askClarify, hideClarify, showDebrief, footprintScore } from './flow.js';
+import { PREPARED_LABEL, revealQueue, backfillQueue, needsClarify, askClarify, hideClarify, showDebrief, footprintScore } from './flow.js';
 
 const $ = s => document.querySelector(s);
 const scene = new THREE.Scene();
@@ -227,7 +227,7 @@ try {
     replay=saved!==null;
   }
 } catch { /* An unreadable replay starts with the original findings. */ }
-const queue=revealQueue(FINDINGS,locked), answers={};
+let queue=revealQueue(FINDINGS,locked), answers={}, spoken=new Set();
 const blockedTop=revealQueue(FINDINGS).filter(f=>locked.includes(f.id));
 // Keep the encounter total accurate when fewer than three public facts remain.
 count.nextSibling.textContent=`/${queue.length} strangers`;
@@ -347,25 +347,43 @@ function startApproach() {
 }
 async function startTalk(n) {
   n.state='talk'; animate(n,'interact-right'); n.mesh.lookAt(player.position);
-  const turn=encounter, f=queue[completed]; talkFinding=null;
+  const turn=encounter; talkFinding=null;
   if(completed===0 && blockedTop.length) {
     const text='Eh weird ah, I tried to find out more about you but some things cannot find already leh.';
     await showLine(text,fetchVoice(text,n.voice));
     if(!playing || turn!==encounter) return;
   }
-  answers[f.id]='yes'; talkFinding=f;
-  if(needsClarify(f)) {
-    setSpeaker(n.name,f); $('#line').textContent=f.clarify(playerName); $('#bubble').style.display='block';
-    speak(f.clarify(playerName),pendingAudio);
-    const answer=await askClarify();
+  let clip=pendingAudio;
+  while(queue[completed]) {
+    const f=queue[completed];
+    answers[f.id]='yes'; talkFinding=f;
+    if(needsClarify(f)) {
+      setSpeaker(n.name,f); $('#line').textContent=f.clarify(playerName); $('#bubble').style.display='block';
+      speak(f.clarify(playerName),clip);
+      const answer=await askClarify();
+      await waitForResume();
+      if(!playing || turn!==encounter) return;
+      stopVoice(); hideClarify(); answers[f.id]=answer;
+      if(answer==='no') {
+        const text='Oh sorry ah, wrong person';
+        await showLine(text,fetchVoice(text,n.voice));
+        await waitForResume();
+        if(!playing || turn!==encounter) return;
+        const skipped=Object.keys(answers).filter(id=>answers[id]==='no');
+        const filled=backfillQueue(queue,FINDINGS,{locked,skipped,index:completed});
+        if(filled===queue) break;
+        queue=filled; clip=null; continue;
+      }
+      spoken.add(f.id);
+      await showLine(f.line(playerName),fetchVoice(f.line(playerName),n.voice));
+    } else {
+      spoken.add(f.id);
+      await showLine(f.line(playerName),clip);
+    }
     await waitForResume();
     if(!playing || turn!==encounter) return;
-    stopVoice(); hideClarify(); answers[f.id]=answer;
-    const text=answer==='no'?'Oh sorry ah, wrong person':f.line(playerName);
-    await showLine(text,fetchVoice(text,n.voice));
-  } else await showLine(f.line(playerName),pendingAudio);
-  await waitForResume();
-  if(!playing || turn!==encounter) return;
+    break;
+  }
   completed++; count.textContent=completed; updateExposure();
   n.state='wander'; n.path=route(n.mesh.position,randomSpot(n)); talker=null; releaseClips();
   if(completed>=queue.length) finish(); else nextEncounter=clock+10;
@@ -375,7 +393,7 @@ function finish() {
   playing=false; roomToast.hidden=true; closeLift(); liftTrip=null; liftFade.style.opacity='0'; liftPrompt.hidden=true; encounter++; stopVoice(); dismiss(); hideClarify(); releaseClips(); keys.clear();
   if(talker) { talker.state='idle'; animate(talker,'idle'); } talker=null;
   $('#bubble').style.display='none'; $('#hud').hidden=true; $('#help').hidden=true; $('#minimap').hidden=true;
-  showDebrief({findings:FINDINGS,answers,prepared:true,locked,replay});
+  showDebrief({findings:FINDINGS,answers,prepared:true,locked,replay,spoken});
 }
 
 const keys=new Set(); let yaw=Math.PI, pitch=.42, zoom=10, dragging=false, dragDistance=0;
