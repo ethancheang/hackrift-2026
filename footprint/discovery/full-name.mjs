@@ -63,6 +63,8 @@ export function discoveryNameVariants(input) {
 // Only the visible words in the evidence count towards a quoted-phrase match.
 export function visibleText(text) {
   return text.replace(/<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/giu, '\u0000')
+    .replace(/<br\b[^<>]*>/giu, '\n')
+    .replace(/<\/?(?:article|aside|blockquote|caption|dd|div|dt|figcaption|footer|h[1-6]|header|hr|li|main|nav|p|pre|section|td|th|tr)\b[^<>]*>/giu, '\n\n')
     .replace(/<\/?[a-z][^<>]*>/giu, '').replace(/\[([^\]\n]*)\]\(https?:\/\/[^\s)]+\)/giu, '$1')
     .replace(/(?:https?:\/\/|www\.)[^\s<>]+|[\w.+%-]+@[\w.-]+\.[a-z]{2,}/giu, '\u0000');
 }
@@ -71,7 +73,8 @@ export function matchedFullName(text, name) {
   if (typeof text !== 'string' || typeof name !== 'string') return null;
   const phrase = name.normalize('NFC').trim().replace(/\s+/gu, ' ');
   if (!phrase) return null;
-  const visible = visibleText(text).normalize('NFC').replace(/\s+/gu, ' ');
+  const visible = visibleText(text).normalize('NFC').replace(/\r\n?/gu, '\n')
+    .replace(/\n[^\S\n]*\n|\u2029/gu, '\u0000').replace(/\s+/gu, ' ');
   const escaped = phrase.replace(/[.*+?^$(){}|[\]\\]/gu, '\\$&');
   return new RegExp('(?<![\\p{L}\\p{M}\\p{N}\\p{Pc}])' + escaped + '(?![\\p{L}\\p{M}\\p{N}\\p{Pc}])', 'iu').exec(visible)?.[0] ?? null;
 }

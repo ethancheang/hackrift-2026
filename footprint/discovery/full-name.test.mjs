@@ -68,3 +68,14 @@ test('the claim and every original passage have to contain the name', () => {
   for (const finding of [null, { claim, sources: [] }, { claim, sources: [named, unnamed] },
     { claim: 'I directed the show.', sources: [named] }]) assert.equal(findingNamesSubject(finding, name), false);
 });
+
+test('two bylines in different paragraphs cannot create a third name order', () => {
+  for (const separator of ['\n\n', '\r\n  \r\n', '\u2029', '</p><p>', '</h2><div>', '<br><br>']) {
+    const original = 'Mira Jade Vale' + separator + 'Mira Jade Vale';
+    assert.equal(matchedFullName(original, 'Jade Vale Mira'), null);
+    assert.equal(matchedFullName(original, 'Mira Jade Vale'), 'Mira Jade Vale');
+  }
+  for (const soft of ['\n', '\r\n', '<br/>', '</strong> <em>']) {
+    assert.equal(matchedFullName('Mira Jade' + soft + 'Vale', 'Mira Jade Vale'), 'Mira Jade Vale');
+  }
+});
