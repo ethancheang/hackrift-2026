@@ -61,7 +61,7 @@ flowchart LR
   </tr>
 </table>
 
-<p align="center"><img src="docs/images/campus-node.png" alt="The Node plaza in the SIT Punggol floor-plan game map" width="100%"><br><sub>The Node plaza on the measured SIT Punggol map.</sub></p>
+<p align="center"><img src="docs/images/plaza.png" alt="Students and the SIT sign in the campus plaza" width="100%"><br><sub>The SIT campus plaza.</sub></p>
 
 Select **Try a fictional run** to rehearse with a sample profile. Try answering the identity question differently on a second walk to see how the results change.
 
@@ -135,8 +135,15 @@ The search is for the consenting player and reads public pages. Each finding kee
 
 | Map | Open locally | Preview |
 |---|---|---|
-| Default SIT Punggol map, including Campus Court and Campus Heart | [localhost:8765](http://localhost:8765) | [Indoor cutaway after a lift](docs/images/indoor.png) |
-| Original Campus Heart | [localhost:8765/?map=heart](http://localhost:8765/?map=heart) | [Campus spawn with the SIT sign](docs/images/spawn.png) |
+| Default SIT Punggol map, including Campus Court and Campus Heart | [localhost:8765](http://localhost:8765) | [Student lounge](docs/images/lounge.png) |
+| Original Campus Heart | [localhost:8765/?map=heart](http://localhost:8765/?map=heart) | [Campus spawn with the SIT sign](docs/images/plaza.png) |
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/tutorial-room.png" alt="Tutorial room with tables and a projector"><br><sub>Tutorial room.</sub></td>
+    <td width="50%"><img src="docs/images/luckin.png" alt="The coffee shop at Punggol Coast Mall"><br><sub>Punggol Coast Mall near the MRT.</sub></td>
+  </tr>
+</table>
 
 ## Run locally
 
