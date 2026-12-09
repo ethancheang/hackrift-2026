@@ -25,6 +25,28 @@ A tagged photo, a running route, a workplace on a profile. In the AI era, a stra
 
 ## How a run works
 
+```mermaid
+flowchart TD
+  A([Enter name and LinkedIn]) --> B{Consent:<br/>search yourself only?}
+  B -- No --> X([Nothing runs])
+  B -- Yes --> C[Search public sources]
+  C --> D[Rank findings by harm]
+  D --> E[Three strangers reveal<br/>findings, worst last]
+  E --> F{Is this you?}
+  F -- Not me --> G[Dropped, not counted]
+  F -- Yes or unsure --> H[Exposure meter rises]
+  G --> I[Debrief: score, source,<br/>why and fix]
+  H --> I
+  I --> J{Keep or change?}
+  J -- Change --> K[Replay with changes]
+  K --> E
+  J -- Keep --> L([Done])
+  classDef red fill:#b3261e,stroke:#7a1f17,color:#fff
+  classDef gold fill:#f2a93b,stroke:#7a3f12,color:#17202a
+  class E,H red
+  class I,K gold
+```
+
 <table>
   <tr>
     <td width="50%" valign="top"><b>1 &middot; Consent and search</b><br>Enter your name and LinkedIn URL, then agree to search yourself only. The intended search checks public sources; the current demo loads a fictional sample profile.</td>
@@ -42,6 +64,28 @@ Replay simulates removing the findings you chose to change. It does not change y
 
 ## How scoring works
 
+```mermaid
+flowchart TD
+  F[Finding: category, source URL, confidence] --> V{Valid finding and<br/>confidence at least 0.5?}
+  V -- No --> R([Rejected, counts for nothing])
+  V -- Yes --> B["Base = category severity (1-10)<br/>x confidence x 10"]
+  B --> C{Risky combination<br/>present?}
+  C -- "Home area + routine" --> P1["+20 · stalking"]
+  C -- "Full name + date of birth" --> P2["+20 · identity theft"]
+  C -- "Employer + full name" --> P3["+15 · targeted phishing"]
+  C -- None --> S
+  P1 --> S["Vulnerability = base + bonus<br/>capped at 100"]
+  P2 --> S
+  P3 --> S
+  S --> T["Tier: high 70+ · medium 40+ · low"]
+  S --> SUM["Exposure score =<br/>sum of vulnerabilities / 600 x 100, capped at 100"]
+  SUM --> BAND["Band: high 60+ · medium 30+ · low"]
+  classDef red fill:#b3261e,stroke:#7a1f17,color:#fff
+  classDef gold fill:#f2a93b,stroke:#7a3f12,color:#17202a
+  class P1,P2,P3 red
+  class SUM,BAND gold
+```
+
 [`logic/rank.js`](footprint/logic/rank.js) calculates each finding's vulnerability as **category severity × confidence × 10, plus combination bonuses**, rounded and capped at 100. Invalid findings and those below the default confidence floor of 0.5 do not count.
 
 | Public details combined | Risk | Bonus per involved finding |
@@ -51,6 +95,24 @@ Replay simulates removing the findings you chose to change. It does not change y
 | Employer + full name | Targeted phishing | +15 |
 
 The overall exposure score scales the sum of accepted vulnerability points against 600 points, capped at 100. It is a learning rubric, not a probability of harm. The demo orders encounters by each sample finding's `harm` value, revealing the three highest from lower to higher harm; the exposure meter and final score use the ranking logic above.
+
+### Where the AI fits
+
+```mermaid
+flowchart LR
+  P([Consenting player]) --> S1["Search<br/>Exa finds public pages"]
+  S1 --> S2["Verify<br/>Gemma checks: really you<br/>or a namesake?"]
+  S2 --> S3["Write<br/>NPC lines grounded<br/>in each source"]
+  S3 --> RK["Rank<br/>logic/rank.js"]
+  RK --> SP["Speak<br/>ElevenLabs Singaporean voices<br/>via the server"]
+  SP --> G([Strangers on campus])
+  classDef wip fill:#f6f4f1,stroke:#5b6470,stroke-dasharray:5 4,color:#17202a
+  classDef red fill:#b3261e,stroke:#7a1f17,color:#fff
+  class S1,S2,S3 wip
+  class RK,SP red
+```
+
+<sub>Dashed steps run on their own branch and are not yet wired into the game. The demo starts from a fictional sample profile at Rank.</sub>
 
 ## Two maps
 
