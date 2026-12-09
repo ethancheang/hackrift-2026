@@ -1,6 +1,25 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { containsFullName, discoveryName, findingNamesSubject } from './full-name.mjs';
+import { containsFullName, discoveryName, discoveryNameVariants, discoverySearchNames, findingNamesSubject, matchedFullName } from './full-name.mjs';
+
+test('first, middle, and last fields generate complete permutations and separate shortened leads', () => {
+  const input = { firstName: 'Mira Jo', middleName: 'K.', lastName: 'de O’Vale', nameOrder: 'family-first' };
+  assert.equal(discoveryName(input), 'de O’Vale Mira Jo K.');
+  const { full, leads } = discoverySearchNames(input);
+  assert.equal(full[0], discoveryName(input));
+  assert.deepEqual(new Set(full), new Set(['de O’Vale Mira Jo K.', 'de O’Vale K. Mira Jo', 'K. de O’Vale Mira Jo',
+    'K. Mira Jo de O’Vale', 'Mira Jo K. de O’Vale', 'Mira Jo de O’Vale K.']));
+  assert.deepEqual(leads, ['Mira Jo de O’Vale', 'de O’Vale Mira Jo']);
+  assert.deepEqual(discoveryNameVariants({ firstName: 'Mira', middleName: '', lastName: 'Vale' }), ['Mira Vale', 'Vale Mira']);
+  assert.deepEqual(discoveryNameVariants({ firstName: 'Mira', lastName: '' }), ['Mira']);
+  assert.deepEqual(discoveryNameVariants({ firstName: 'Mira', middleName: 'K.', lastName: '' }), ['Mira K.', 'K. Mira']);
+  assert.deepEqual(discoveryNameVariants({ firstName: 'Vale', lastName: 'VALE' }), ['Vale VALE']);
+  assert.deepEqual(discoveryNameVariants({ givenName: 'Mira Jo', familyName: 'Vale' }), ['Mira Jo Vale']);
+  assert.deepEqual(discoveryNameVariants({ name: 'Mira Jo Vale' }), ['Mira Jo Vale']);
+  assert.throws(() => discoveryName({ ...input, givenName: 'Mira Jo' }), /one set/u);
+  assert.throws(() => discoveryName({ ...input, middleName: 'K" or' }), /middle name/u);
+  assert.equal(matchedFullName('A credit for DE O’VALE Mira Jo K.', full[0]), 'DE O’VALE Mira Jo K.');
+});
 
 test('structured names retain every part in the selected public order', () => {
   const names = { givenName: 'Zoë Jean-Luc', familyName: 'de O’Reed' };

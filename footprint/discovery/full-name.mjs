@@ -7,23 +7,56 @@ function namePhrase(value, label) {
   return value.normalize('NFC').trim().replace(/\p{Zs}+/gu, ' ');
 }
 
-// Keep the quoted query, the original-page name match, and NPC dialogue on
-// one spelling. A legacy full name cannot supply a missing structured part.
-export function discoveryName({ name, givenName, familyName, nameOrder }, defaultName) {
-  if (givenName === undefined && familyName === undefined && nameOrder === undefined) {
-    return namePhrase(defaultName ?? name, 'name');
+// Components stay whole, including compound family names and initials.
+function nameParts(input, defaultName) {
+  const { name, nameOrder, firstName, middleName, lastName, givenName, familyName } = input;
+  const structured = [firstName, middleName, lastName].some(value => value !== undefined);
+  const legacyParts = givenName !== undefined || familyName !== undefined;
+  if (!structured && !legacyParts && nameOrder === undefined) {
+    return { canonical: namePhrase(defaultName ?? name, 'name') };
   }
-  const given = namePhrase(givenName, 'given name');
-  const family = familyName === '' ? '' : namePhrase(familyName, 'family name');
+  if (structured && legacyParts) throw new TypeError('Use one set of name fields for this search.');
   if (nameOrder !== undefined && !['given-first', 'family-first'].includes(nameOrder)) {
     throw new TypeError('Choose given-first or family-first for the name order.');
   }
-  const parts = nameOrder === 'family-first' ? [family, given] : [given, family];
-  const phrase = namePhrase(parts.filter(Boolean).join(' '), 'name');
-  if (name !== undefined && namePhrase(name, 'name') !== phrase) {
-    throw new TypeError('The full name must match the given and family names in the selected order.');
+  const first = namePhrase(structured ? firstName : givenName, structured ? 'first name' : 'given name');
+  const middle = middleName === undefined || middleName === '' ? '' : namePhrase(middleName, 'middle name');
+  const rawLast = structured ? lastName : familyName;
+  const last = rawLast === '' ? '' : namePhrase(rawLast, structured ? 'last name' : 'family name');
+  const parts = nameOrder === 'family-first' ? [last, first, middle] : [first, middle, last];
+  const canonical = namePhrase(parts.filter(Boolean).join(' '), 'name');
+  if (name !== undefined && namePhrase(name, 'name') !== canonical) {
+    throw new TypeError('The full name must match the name fields in the selected order.');
   }
-  return phrase;
+  return { canonical, ...(structured && { first, middle, last }) };
+}
+
+export function discoveryName(input, defaultName) {
+  return nameParts(input, defaultName).canonical;
+}
+
+export function discoverySearchNames(input) {
+  const { canonical, first, middle, last } = nameParts(input);
+  const full = [canonical], leads = [];
+  const seen = new Set([canonical.toLowerCase()]);
+  function add(target, parts) {
+    const phrase = parts.filter(Boolean).join(' ');
+    const key = phrase.toLowerCase();
+    if (phrase && !seen.has(key)) { seen.add(key); target.push(phrase); }
+  }
+  if (first) {
+    for (const parts of [[first, middle, last], [last, first, middle], [first, last, middle],
+      [middle, first, last], [last, middle, first], [middle, last, first]]) add(full, parts);
+    if (middle && last) {
+      add(leads, [first, last]);
+      add(leads, [last, first]);
+    }
+  }
+  return { full, leads };
+}
+
+export function discoveryNameVariants(input) {
+  return discoverySearchNames(input).full;
 }
 
 // Search providers may return partial matches even when given a quoted name.
@@ -34,13 +67,17 @@ export function visibleText(text) {
     .replace(/(?:https?:\/\/|www\.)[^\s<>]+|[\w.+%-]+@[\w.-]+\.[a-z]{2,}/giu, '\u0000');
 }
 
-export function containsFullName(text, name) {
-  if (typeof text !== 'string' || typeof name !== 'string') return false;
+export function matchedFullName(text, name) {
+  if (typeof text !== 'string' || typeof name !== 'string') return null;
   const phrase = name.normalize('NFC').trim().replace(/\s+/gu, ' ');
-  if (!phrase) return false;
+  if (!phrase) return null;
   const visible = visibleText(text).normalize('NFC').replace(/\s+/gu, ' ');
   const escaped = phrase.replace(/[.*+?^$(){}|[\]\\]/gu, '\\$&');
-  return new RegExp('(?<![\\p{L}\\p{M}\\p{N}\\p{Pc}])' + escaped + '(?![\\p{L}\\p{M}\\p{N}\\p{Pc}])', 'iu').test(visible);
+  return new RegExp('(?<![\\p{L}\\p{M}\\p{N}\\p{Pc}])' + escaped + '(?![\\p{L}\\p{M}\\p{N}\\p{Pc}])', 'iu').exec(visible)?.[0] ?? null;
+}
+
+export function containsFullName(text, name) {
+  return matchedFullName(text, name) !== null;
 }
 
 export function findingNamesSubject(finding, name) {
