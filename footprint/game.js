@@ -1,14 +1,14 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
-// world.js stays the default campus. ?map=floorplan builds both plots from data/campus-layout.json.
-const useFloorplan = new URLSearchParams(location.search).get('map') === 'floorplan';
+// The full Punggol campus is the default; ?map=heart opens the original Campus Heart.
+const useFloorplan = new URLSearchParams(location.search).get('map') !== 'heart';
 const {
   buildWorld, collide, SPAWN, MAP_BOUNDS, FOOTPRINTS, GREEN_PTS, FLOORS, floorY, levelAtY,
   FLOOR_AREAS, LIFTS, ROOMS, floorWalkable, clampFloor, roomAt, setViewLevel, buildingAt
 } = await import(useFloorplan ? './world-floorplan.js' : './world.js');
-import { FINDINGS } from './persona.js';
-import { PREPARED_LABEL, revealQueue, needsClarify, askClarify, hideClarify, showDebrief, footprintScore } from './flow.js';
+import { startCampusSession, pollCampusSession, answerCampusQuestion, endCampusSession, campusVoiceIds, fetchCampusSpeech } from './campus-session.js';
+import { showReceipt } from './campus-receipt.js';
 
 const $ = s => document.querySelector(s);
 const scene = new THREE.Scene();
@@ -19,11 +19,13 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.domElement.setAttribute('aria-label', 'SIT campus. Use WASD or arrow keys to walk.');
 $('#world').append(renderer.domElement);
 const camera = new THREE.PerspectiveCamera(55, 1, .1, 650);
 function resize() {
-  renderer.setSize(innerWidth, innerHeight);
-  camera.aspect = innerWidth / innerHeight;
+  const { clientWidth, clientHeight } = document.documentElement;
+  renderer.setSize(clientWidth, clientHeight, false);
+  camera.aspect = clientWidth / clientHeight;
   camera.updateProjectionMatrix();
 }
 addEventListener('resize', resize); resize();
@@ -48,16 +50,6 @@ function applyView(l, inBuilding = null) {
 }
 applyView(2);
 scene.updateMatrixWorld(true);
-
-const style = document.createElement('style');
-style.textContent = `#minimap{position:fixed;right:14px;bottom:14px;width:min(220px,32vw);height:auto;border-radius:10px;box-shadow:0 4px 16px #17202a30;pointer-events:none}#prepared-tag{display:block;font-size:11px;font-weight:400;margin-top:2px}#bubble{z-index:3;cursor:pointer}#help{max-width:58vw}#choices{position:fixed;z-index:5;bottom:90px;left:50%;transform:translateX(-50%);display:flex;gap:8px}#hud{gap:8px;font-size:14px}#exposure{min-width:120px;font-size:13px}#exposure b{color:#7a1f17;font-variant-numeric:tabular-nums}#exposure>i{display:block;height:6px;margin-top:4px;border-radius:3px;background:#e6e2dd;overflow:hidden}#exposure>i>i{display:block;height:100%;width:0;background:#7a1f17;transition:width .8s ease}#bubble{border:3px solid #c9c5c0}#bubble[data-tier=mid]{border-color:#c7861a}#bubble[data-tier=high]{border-color:#7a1f17}#bubble .tier{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:9px;background:#c9c5c0;color:#17202a;letter-spacing:0;text-transform:none;font-size:11px}#bubble[data-tier=mid] .tier{background:#c7861a;color:#fff}#bubble[data-tier=high] .tier{background:#7a1f17;color:#fff}@media(max-width:550px){#hud{align-items:flex-start}#hud>button{max-width:145px;font-size:12px}#help{font-size:11px}}`;
-document.head.append(style);
-const hudText = $('#count').parentElement;
-hudText.replaceChildren();
-const count = document.createElement('span'); count.id = 'count'; count.textContent = '0';
-hudText.append(count, '/3 strangers');
-const tag = document.createElement('small'); tag.id = 'prepared-tag'; tag.textContent = PREPARED_LABEL; hudText.append(tag);
-$('#help').textContent = 'WASD / arrows: walk · Shift: sprint · Drag: orbit · Scroll: zoom · Space / click: dismiss';
 
 // A shared walkability graph keeps walkers and approaching strangers out of buildings.
 const radius = .5, grid = 4, nodes = [], lookup = new Map();
@@ -136,13 +128,12 @@ function route(a,b) {
   return result;
 }
 
-const VOICES = { kai:'O3B4h9iVPqH69Lunrme0', jacqueline:'keq9BWrGRYbiHfZFjX0i', kopi:'i9SZdx1xJqqryIiaFdmN', alyssa:'SuG4FbxBzXRts1WBLBrE', amir:'PHS7Re4X5gu9oeMk7Pms' };
 const roles = [
-  ['female-a','Girl with a laptop','alyssa'], ['female-b','Student in a hoodie','alyssa'],
-  ['female-c','Auntie with a tote bag','jacqueline'], ['female-d','Lady with an umbrella','jacqueline'],
-  ['female-e','Girl with headphones','alyssa'], ['female-f','Auntie on her phone','jacqueline'],
-  ['male-b','Student with headphones','kai'], ['male-c','Guy in a blue cap','amir'],
-  ['male-d','Uncle on his phone','kopi'], ['male-e','Runner in black','kai'], ['male-f','Uncle with kopi','kopi']
+  ['female-a','Girl with a laptop'], ['female-b','Student in a hoodie'],
+  ['female-c','Auntie with a tote bag'], ['female-d','Lady with an umbrella'],
+  ['female-e','Girl with headphones'], ['female-f','Auntie on her phone'],
+  ['male-b','Student with headphones'], ['male-c','Guy in a blue cap'],
+  ['male-d','Uncle on his phone'], ['male-e','Runner in black'], ['male-f','Uncle with kopi']
 ];
 const player = new THREE.Group(); player.position.copy(spawn); scene.add(player);
 const npcs = [];
@@ -194,15 +185,16 @@ function animate(actor,name) {
   next.reset().play(); if (previous) next.crossFadeFrom(previous,.22,true);
   actor.animation = name;
 }
-const startButton = $('#start'); startButton.textContent = 'Loading campus…'; startButton.disabled = true;
+const startButton = $('#start');
+const nearbySpawns = [...reachable].sort((a, b) => a.p.distanceToSquared(spawn) - b.p.distanceToSquared(spawn));
 const loader = new GLTFLoader();
 Promise.all(['male-a',...roles.map(r=>r[0])].map(id => loader.loadAsync(`./assets/characters/character-${id}.glb`))).then(models => {
   playerActor = character(models[0],player,'red');
   for (let i=0;i<30;i++) {
-    const k=i%roles.length, [,name,voice]=roles[k];
+    const k=i%roles.length, [,name]=roles[k];
     // Students mostly wear SIT red or navy; aunties, uncles and the runner keep their own clothes.
     const student=/Student|Girl|Guy/.test(name), actor=character(models[k+1],undefined,student?(i%3===0?'red':i%3===1?'navy':null):(i%5===0?'white':null));
-    actor.mesh.position.copy(i<8 ? reachable.slice().sort((a,b)=>a.p.distanceToSquared(spawn)-b.p.distanceToSquared(spawn))[12+i*3].p : randomSpot());
+    actor.mesh.position.copy(i<8 ? (nearbySpawns[12+i*3]?.p ?? spawn) : randomSpot());
     const npcLevel=i<20?2:3+(i-20)%6, seated=i>=26;
     if(npcLevel>2){
       const room=ROOMS.find(r=>r.level===npcLevel&&r.seat);
@@ -210,128 +202,275 @@ Promise.all(['male-a',...roles.map(r=>r[0])].map(id => loader.loadAsync(`./asset
       actor.mesh.position.set(p[0],floorY(npcLevel),p[1]);clampFloor(npcLevel,actor.mesh.position);
       if(seated)animate(actor,'sit');
     }
-    npcs.push({...actor,level:npcLevel,seated,name,voice:VOICES[voice],state:'idle',pause:Math.random()*3,path:[],speed:2.4+Math.random()*1.2});
+    npcs.push({...actor,level:npcLevel,seated,name,voiceIndex:k,state:'idle',pause:Math.random()*3,path:[],speed:2.4+Math.random()*1.2});
   }
-  ready=true; startButton.textContent='Start'; startButton.disabled=!$('#ok').checked;
-}).catch(error => { console.error('Character loading failed',error); startButton.textContent='Could not load characters. Reload to retry.'; });
-
-let paused=false, awaitingStart=false;
-const resumeWaiters=[];
-const waitForResume=()=>paused ? new Promise(resolve=>resumeWaiters.push(resolve)) : Promise.resolve();
-let playing=false, playerName='Alex', clock=0, nextEncounter=0, talker=null, encounter=0, completed=0;
-let locked=[], replay=false, talkFinding=null;
-try {
-  const saved=sessionStorage.getItem('fp-changed');
-  const ids=JSON.parse(saved ?? '[]');
-  if(Array.isArray(ids)) {
-    locked=FINDINGS.filter(f=>ids.includes(f.id)).map(f=>f.id);
-    replay=saved!==null;
-  }
-} catch { /* An unreadable replay starts with the original findings. */ }
-const queue=revealQueue(FINDINGS,locked), answers={};
-const blockedTop=revealQueue(FINDINGS).filter(f=>locked.includes(f.id));
-// Keep the encounter total accurate when fewer than three public facts remain.
-count.nextSibling.textContent=`/${queue.length} strangers`;
-// Only findings a stranger has already delivered move the meter, so it starts at 0.
-const exposure=document.createElement('div');exposure.id='exposure';exposure.innerHTML='<span>Exposure <b>0</b></span><i><i></i></i>';
-$('#pause').before(exposure);
-function updateExposure(){
-  const value=footprintScore(queue.slice(0, completed),answers,locked);
-  exposure.querySelector('b').textContent=value;exposure.querySelector('i i').style.width=`${value}%`;
-}
-updateExposure();
-const tierOf=f=>f.harm>=8?'high':f.harm>=5?'mid':'low';
-function setSpeaker(name,f){
-  const b=$('#bubble b');b.textContent=name;$('#bubble').dataset.tier=f?tierOf(f):'';
-  if(f){const tag=document.createElement('span');tag.className='tier';tag.textContent=`harm ${f.harm}`;b.append(tag);}
-}
-let resolveLine=null, pendingAudio=null;
-try {
-  const saved=JSON.parse(sessionStorage.getItem('footprint-player') || 'null');
-  if(typeof saved?.name==='string') $('#name').value=saved.name;
-  if(typeof saved?.linkedin==='string') $('#li').value=saved.linkedin;
-} catch { /* Storage may be disabled; the form still works. */ }
-$('#ok').addEventListener('change',()=>startButton.disabled=!ready || !$('#ok').checked);
-$('#form').addEventListener('submit',e=>{
-  e.preventDefault(); if(!ready || !$('#ok').checked || awaitingStart || playing) return;
-  try { sessionStorage.setItem('footprint-player',JSON.stringify({name:$('#name').value,linkedin:$('#li').value})); } catch {}
-  playerName=$('#name').value.trim().split(/\s+/)[0] || 'there';
-  $('#intro').hidden=true; awaitingStart=true; keys.clear();
-  $('#ready-screen').showModal();
+  ready = true;
+  updateStartButtons();
+}).catch(error => {
+  console.error('Character loading failed', error);
+  $('#start-error').textContent = 'The campus could not load. Reload to try again.';
 });
-function begin() {
-  if(!awaitingStart)return;
-  awaitingStart=false; $('#ready-screen').close(); keys.clear();
-  $('#hud').hidden=false; $('#help').hidden=false; $('#minimap').hidden=false;
-  playing=true; nextEncounter=clock+10; if(!queue.length) finish();
-  document.activeElement?.blur();
+
+let paused = false;
+let playing = false, starting = false;
+let clock = 0, nextEncounter = 0, talker = null, conversation = null;
+let state = null, pollTimer, replying = false;
+const heard = new Map();
+const voices = campusVoiceIds().catch(() => []);
+const bubble = $('#bubble');
+const choices = $('#choices');
+const canvas = renderer.domElement;
+
+function updateStartButtons() {
+  startButton.disabled = !ready || starting || !$('#ok').checked;
+  $('#demo').disabled = !ready || starting;
+  startButton.textContent = starting ? 'Starting…' : ready ? 'Enter campus' : 'Loading campus…';
 }
+
+function statusMessage(message) {
+  const label = $('#run-status');
+  if (label.textContent !== message) label.textContent = message;
+}
+
+function updateRun(next) {
+  state = next;
+  clearTimeout(pollTimer);
+  if (next.status === 'question') {
+    statusMessage('A stranger wants to ask you something.');
+  } else if (next.status === 'complete' || next.status === 'incomplete') {
+    if (next.findings.some(row => row.line && !heard.has(row.id))) {
+      statusMessage('Keep walking. A stranger has something to say.');
+    } else if (next.status === 'incomplete') {
+      statusMessage('Search coverage is incomplete. Check your receipt.');
+    } else if (!next.findings.length) {
+      statusMessage('No sourced findings. You can keep roaming or end the run.');
+    } else {
+      statusMessage('See the sources on your receipt.');
+    }
+  } else {
+    statusMessage('Looking for public sources…');
+    pollTimer = setTimeout(refreshRun, 1000);
+  }
+}
+
+async function refreshRun() {
+  const sessionId = state.sessionId;
+  try {
+    const next = await pollCampusSession(sessionId);
+    if (playing && state.sessionId === sessionId) updateRun(next);
+  } catch (error) {
+    if (!playing || state.sessionId !== sessionId) return;
+    if (error.status === 404 || error.status === 410) {
+      statusMessage('The search session ended. You can open your receipt.');
+      return;
+    }
+    statusMessage('Reconnecting to your search…');
+    pollTimer = setTimeout(refreshRun, 2500);
+  }
+}
+
+async function begin(mode) {
+  if (!ready || starting || playing) return;
+  starting = true;
+  updateStartButtons();
+  $('#start-error').textContent = '';
+  try {
+    const input = { mode };
+    if (mode === 'live') {
+      input.firstName = $('#first-name').value.trim();
+      input.middleName = $('#middle-name').value.trim();
+      input.lastName = $('#last-name').value.trim();
+      input.consent = $('#ok').checked;
+    }
+    const next = await startCampusSession(input);
+    $('#intro').hidden = true;
+    $('#hud').hidden = false;
+    $('#help').hidden = false;
+    $('#minimap').hidden = false;
+    $('#run-mode').textContent = mode === 'fictional' ? 'Practice run' : 'Live search';
+    window.speechSynthesis?.getVoices();
+    canvas.tabIndex = 0;
+    canvas.focus();
+    keys.clear();
+    playing = true;
+    nextEncounter = clock + 3;
+    updateRun(next);
+  } catch (error) {
+    $('#start-error').textContent = error.status ? error.message : 'Could not start the game. Please try again.';
+  } finally {
+    starting = false;
+    updateStartButtons();
+  }
+}
+
 function setPaused(value) {
-  if(!playing || paused===value)return;
-  paused=value; keys.clear(); dragging=false;
-  if(paused) {
-    closeLift(); audio?.pause(); window.speechSynthesis?.pause();
-    chimeContext?.suspend().catch(()=>{});
+  if (!playing || paused === value) return;
+  paused = value;
+  keys.clear();
+  dragging = false;
+  if (paused) {
+    closeLift();
+    npcAudio?.pause();
+    window.speechSynthesis?.pause();
+    chimeContext?.suspend().catch(() => {});
     $('#pause-screen').showModal();
   } else {
     $('#pause-screen').close();
-    if(audio && !audio.ended) audio.play().catch(()=>{});
-    window.speechSynthesis?.resume(); chimeContext?.resume().catch(()=>{});
-    resumeWaiters.splice(0).forEach(resolve=>resolve());
-    document.activeElement?.blur();
+    window.speechSynthesis?.resume();
+    playVoice();
+    chimeContext?.resume().catch(() => {});
+    if (bubble.hidden) canvas.focus();
+    else choices.querySelector('button:not(:disabled)')?.focus();
   }
 }
-function endRun() {
-  // End before releasing queued speech so a late response cannot restart audio.
-  $('#pause-screen').close(); finish(); paused=false;
-  window.speechSynthesis?.resume();
-  resumeWaiters.splice(0).forEach(resolve=>resolve());
-}
-$('#begin').addEventListener('click',begin);
-$('#ready-screen').addEventListener('cancel',e=>e.preventDefault());
-$('#pause-screen').addEventListener('cancel',e=>{e.preventDefault();setPaused(false);});
-$('#pause').addEventListener('click',()=>setPaused(true));
-$('#resume').addEventListener('click',()=>setPaused(false));
-$('#pause-end').addEventListener('click',endRun);
-$('#end').addEventListener('click',endRun);
-$('#again').addEventListener('click',()=>{sessionStorage.removeItem('fp-changed');location.reload();});
 
-// Prefetch through the existing server and guard every asynchronous playback turn.
-let audio=null, voiceTurn=0;
-const urls=new Set();
-function fetchVoice(text,voice) {
-  if(!voice) return Promise.resolve(null);
-  const turn=encounter;
-  return fetch('/api/tts',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({text,voice})})
-    .then(r=>r.ok?r.blob():null).then(blob=>{
-      if(!blob || !playing || turn!==encounter) return null;
-      const url=URL.createObjectURL(blob); urls.add(url); return url;
-    }).catch(()=>null);
+$('#ok').addEventListener('change', updateStartButtons);
+$('#form').addEventListener('submit', event => {
+  event.preventDefault();
+  if ($('#ok').checked) begin('live');
+});
+$('#demo').addEventListener('click', () => begin('fictional'));
+$('#pause-screen').addEventListener('cancel', event => { event.preventDefault(); setPaused(false); });
+$('#pause').addEventListener('click', () => setPaused(true));
+$('#resume').addEventListener('click', () => setPaused(false));
+$('#pause-end').addEventListener('click', finish);
+$('#end').addEventListener('click', finish);
+addEventListener('pagehide', event => {
+  if (!event.persisted && playing) endCampusSession(state.sessionId, { keepalive: true }).catch(() => {});
+});
+
+let voiceRequest, npcAudio, audioSource;
+function stopSpeech() {
+  voiceRequest?.abort();
+  npcAudio?.pause();
+  if (audioSource) URL.revokeObjectURL(audioSource);
+  npcAudio = audioSource = null;
+  window.speechSynthesis?.cancel();
 }
-function stopVoice() { voiceTurn++; audio?.pause(); audio=null; window.speechSynthesis?.cancel(); }
-async function browserSpeech(text,turn) {
-  await waitForResume();
-  if(turn!==voiceTurn || !playing || !window.speechSynthesis) return;
-  const u=new SpeechSynthesisUtterance(text); u.lang='en-SG'; window.speechSynthesis.speak(u);
+
+function localSpeech(text) {
+  const speech = window.speechSynthesis;
+  if (!speech || paused || !playing) return;
+  const voices = speech.getVoices().filter(voice => voice.localService);
+  const voice = voices.find(option => option.lang.toLowerCase() === 'en-sg') ??
+    voices.find(option => option.lang.toLowerCase().startsWith('en-'));
+  if (!voice) return;
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.voice = voice;
+  utterance.lang = voice.lang;
+  speech.speak(utterance);
 }
-async function speak(text,clip) {
-  stopVoice(); const turn=voiceTurn, url=await clip;
-  await waitForResume();
-  if(turn!==voiceTurn || !playing) return;
-  if(!url) { browserSpeech(text,turn); return; }
-  audio=new Audio(url); audio.addEventListener('error',()=>browserSpeech(text,turn),{once:true});
-  audio.play().catch(()=>browserSpeech(text,turn));
+
+function playVoice() {
+  if (!npcAudio || paused || !playing) return;
+  const request = voiceRequest;
+  npcAudio.play().catch(() => {
+    if (!request.signal.aborted) localSpeech($('#line').textContent);
+  });
 }
-function showLine(text,clip) {
-  setSpeaker(talker.name,talkFinding); $('#line').textContent=text; $('#bubble').style.display='block';
-  speak(text,clip); return new Promise(resolve=>resolveLine=resolve);
+
+async function speak(text, voiceIndex) {
+  stopSpeech();
+  const request = new AbortController();
+  voiceRequest = request;
+  try {
+    const available = await voices;
+    if (request.signal.aborted || !playing) return;
+    if (!available.length) { localSpeech(text); return; }
+    const clip = await fetchCampusSpeech(state.sessionId, text, available[voiceIndex % available.length], request.signal);
+    if (request.signal.aborted || !playing) return;
+    audioSource = URL.createObjectURL(clip);
+    npcAudio = new Audio(audioSource);
+    playVoice();
+  } catch {
+    if (!request.signal.aborted) localSpeech(text);
+  }
 }
-function dismiss() {
-  if((paused && playing) || !resolveLine) return;
-  stopVoice(); $('#bubble').style.display='none'; const resolve=resolveLine; resolveLine=null; resolve();
+
+function nextConversation() {
+  if (state.prompt) return { question: state.prompt };
+  const finding = state.findings.find(row => row.line && !heard.has(row.id));
+  return finding ? { finding } : null;
 }
-function releaseClips() { for(const url of urls) URL.revokeObjectURL(url); urls.clear(); }
+
+function leaveConversation() {
+  stopSpeech();
+  bubble.hidden = true;
+  choices.replaceChildren();
+  conversation = null;
+  if (talker) {
+    talker.state = 'wander';
+    talker.path = route(talker.mesh.position, randomSpot(talker));
+    talker = null;
+  }
+  nextEncounter = clock + 3;
+  if (playing && !paused) canvas.focus();
+}
+
+async function reply(answer) {
+  if (replying || !conversation?.question) return;
+  const promptId = conversation.question.id;
+  replying = true;
+  for (const button of choices.children) button.disabled = true;
+  try {
+    const next = await answerCampusQuestion(state.sessionId, promptId, answer);
+    if (!playing) return;
+    leaveConversation();
+    updateRun(next);
+  } catch (error) {
+    if (!playing) return;
+    if (error.status === 404 || error.status === 409 || error.status === 410) {
+      leaveConversation();
+      await refreshRun();
+    } else {
+      $('#conversation-status').textContent = 'Your answer did not go through. Try again.';
+      for (const button of choices.children) button.disabled = false;
+      choices.firstElementChild?.focus();
+    }
+  } finally {
+    replying = false;
+  }
+}
+
+function addChoice(label, select) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = label;
+  button.addEventListener('click', select);
+  choices.append(button);
+}
+
+async function finish() {
+  if (!playing) return;
+  const lastState = state;
+  playing = false;
+  clearTimeout(pollTimer);
+  $('#pause-screen').close();
+  paused = false;
+  window.speechSynthesis?.resume();
+  leaveConversation();
+  roomToast.hidden = true;
+  closeLift();
+  liftTrip = null;
+  liftFade.style.opacity = '0';
+  liftPrompt.hidden = true;
+  keys.clear();
+  $('#help').hidden = true;
+  $('#minimap').hidden = true;
+  $('#end').disabled = true;
+  statusMessage('Preparing your receipt…');
+  let receipt;
+  try {
+    receipt = await endCampusSession(lastState.sessionId);
+  } catch {
+    receipt = { ...lastState, status: 'interrupted', reason: 'connection-lost', score: null };
+  }
+  $('#hud').hidden = true;
+  showReceipt(receipt, heard);
+}
 function startApproach() {
+  const upcoming = nextConversation();
+  if (!upcoming) return;
   const candidates=npcs.filter(n=>n.level===level && (n.state==='wander'||n.state==='idle')).sort((a,b)=>a.mesh.position.distanceToSquared(player.position)-b.mesh.position.distanceToSquared(player.position));
   let n=candidates.find(n=>{ n.path=route(n.mesh.position,player.position); return n.path.length; });
   if(!n) {
@@ -341,49 +480,43 @@ function startApproach() {
     if(!n||!arrival)return;
     n.level=level;n.seated=false;n.mesh.position.copy(arrival.p);n.path=route(n.mesh.position,player.position);
   }
-  n.seated=false; encounter++; talker=n; n.state='approach'; n.repath=clock+1;
-  const f=queue[completed];
-  pendingAudio=fetchVoice(needsClarify(f)?f.clarify(playerName):f.line(playerName),n.voice);
-}
-async function startTalk(n) {
-  n.state='talk'; animate(n,'interact-right'); n.mesh.lookAt(player.position);
-  const turn=encounter, f=queue[completed]; talkFinding=null;
-  if(completed===0 && blockedTop.length) {
-    const text='Eh weird ah, I tried to find out more about you but some things cannot find already leh.';
-    await showLine(text,fetchVoice(text,n.voice));
-    if(!playing || turn!==encounter) return;
-  }
-  answers[f.id]='yes'; talkFinding=f;
-  if(needsClarify(f)) {
-    setSpeaker(n.name,f); $('#line').textContent=f.clarify(playerName); $('#bubble').style.display='block';
-    speak(f.clarify(playerName),pendingAudio);
-    const answer=await askClarify();
-    await waitForResume();
-    if(!playing || turn!==encounter) return;
-    stopVoice(); hideClarify(); answers[f.id]=answer;
-    const text=answer==='no'?'Oh sorry ah, wrong person':f.line(playerName);
-    await showLine(text,fetchVoice(text,n.voice));
-  } else await showLine(f.line(playerName),pendingAudio);
-  await waitForResume();
-  if(!playing || turn!==encounter) return;
-  completed++; count.textContent=completed; updateExposure();
-  n.state='wander'; n.path=route(n.mesh.position,randomSpot(n)); talker=null; releaseClips();
-  if(completed>=queue.length) finish(); else nextEncounter=clock+10;
-}
-function finish() {
-  if(!playing) return;
-  playing=false; roomToast.hidden=true; closeLift(); liftTrip=null; liftFade.style.opacity='0'; liftPrompt.hidden=true; encounter++; stopVoice(); dismiss(); hideClarify(); releaseClips(); keys.clear();
-  if(talker) { talker.state='idle'; animate(talker,'idle'); } talker=null;
-  $('#bubble').style.display='none'; $('#hud').hidden=true; $('#help').hidden=true; $('#minimap').hidden=true;
-  showDebrief({findings:FINDINGS,answers,prepared:true,locked,replay});
+  conversation = upcoming;
+  n.seated = false;
+  talker = n;
+  n.state = 'approach';
+  n.repath = clock + 1;
 }
 
-const keys=new Set(); let yaw=Math.PI, pitch=.42, zoom=10, dragging=false, dragDistance=0;
+function startTalk(n) {
+  n.state = 'talk';
+  animate(n, 'interact-right');
+  n.mesh.lookAt(player.position);
+  keys.clear();
+  statusMessage('Talking with a stranger.');
+  $('#bubble b').textContent = n.name;
+  $('#conversation-status').textContent = '';
+  const { question, finding } = conversation;
+  const line = question ? question.question : finding.line;
+  const spoken = /^Eh\b/iu.test(line) ? line : 'Eh ' + line;
+  $('#line').textContent = spoken;
+  choices.replaceChildren();
+  if (question) {
+    addChoice('Yes', () => reply('yes'));
+    addChoice('No', () => reply('no'));
+  } else {
+    heard.set(finding.id, spoken);
+    $('#count').textContent = String(heard.size);
+    $('#count-label').textContent = heard.size === 1 ? ' reveal heard' : ' reveals heard';
+    addChoice('Keep walking', () => { leaveConversation(); updateRun(state); });
+  }
+  bubble.hidden = false;
+  choices.firstElementChild.focus();
+  speak(spoken, n.voiceIndex);
+}
+
+const keys=new Set(); let yaw=Math.PI, pitch=.42, zoom=10, dragging=false;
 if(useFloorplan){yaw=-2.36;pitch=.58;zoom=18;}
 addEventListener('keydown',e=>{
-  if(awaitingStart && ['Enter','Space'].includes(e.code)) {
-    e.preventDefault(); if(!e.repeat)begin(); return;
-  }
   if(!playing)return;
   if(e.key==='Escape' && liftPanel.open) { e.preventDefault();closeLift();return; }
   if(e.code==='KeyP' || e.key==='Escape') {
@@ -396,16 +529,15 @@ addEventListener('keydown',e=>{
   if(/INPUT|TEXTAREA|BUTTON/.test(e.target.tagName))return;
   keys.add(e.key.toLowerCase());
   if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)) e.preventDefault();
-  if(e.code==='Space' && !e.repeat) dismiss();
+
 });
 addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()));
 addEventListener('blur',()=>{keys.clear();dragging=false;});
-renderer.domElement.addEventListener('pointerdown',e=>{ if(!playing || paused) return; dragging=true;dragDistance=0;renderer.domElement.setPointerCapture(e.pointerId); });
-renderer.domElement.addEventListener('pointermove',e=>{if(!dragging)return;dragDistance+=Math.abs(e.movementX)+Math.abs(e.movementY);yaw-=e.movementX*.005;pitch=THREE.MathUtils.clamp(pitch+e.movementY*.004,.12,1.2);});
-renderer.domElement.addEventListener('pointerup',()=>{if(dragging && dragDistance<5)dismiss();dragging=false;});
+renderer.domElement.addEventListener('pointerdown',e=>{ if(!playing || paused) return; dragging=true;renderer.domElement.setPointerCapture(e.pointerId); });
+renderer.domElement.addEventListener('pointermove',e=>{if(!dragging)return;yaw-=e.movementX*.005;pitch=THREE.MathUtils.clamp(pitch+e.movementY*.004,.12,1.2);});
+renderer.domElement.addEventListener('pointerup',()=>{dragging=false;});
 renderer.domElement.addEventListener('pointercancel',()=>dragging=false);
 renderer.domElement.addEventListener('wheel',e=>{e.preventDefault();if(!playing || paused)return;zoom=THREE.MathUtils.clamp(zoom+e.deltaY*.015,6,30);},{passive:false});
-$('#bubble').addEventListener('click',dismiss);
 
 const delta=new THREE.Vector3();
 function step(n,dt,speed) {
@@ -463,12 +595,13 @@ function frame(now) {
       const previous=player.position.clone();player.position.addScaledVector(delta,speed*dt);if(level>2)clampFloor(level,player.position,previous);else collide(player.position,colliders,radius);
       player.rotation.y=Math.atan2(delta.x,delta.z);animate(playerActor,speed>8?'sprint':'walk');
     } else animate(playerActor,'idle');
-    if(!talker && !liftPanel.open && !liftTrip && completed<queue.length && clock>=nextEncounter)startApproach();
+    if (!talker && !liftPanel.open && !liftTrip && clock >= nextEncounter &&
+        (state.prompt || state.findings.some(row => row.line && !heard.has(row.id)))) startApproach();
     for(const n of npcs) {
       if(n.state==='idle'&&!n.seated){n.pause-=dt;if(n.pause<=0){n.path=route(n.mesh.position,randomSpot(n));n.state='wander';}}
       if(n.state==='wander'){step(n,dt,n.speed);if(!n.path.length){n.state='idle';n.pause=1+Math.random()*4;animate(n,'idle');}}
       if(n.state==='approach'&&!liftPanel.open&&!liftTrip){
-        if(!liftPanel.open&&!liftTrip&&n.level===level&&n.mesh.position.distanceTo(player.position)<=2.05 && clear(n.mesh.position,player.position))startTalk(n);
+        if(n.level===level&&n.mesh.position.distanceTo(player.position)<=2.05 && clear(n.mesh.position,player.position))startTalk(n);
         else {if(clock>=n.repath){n.path=route(n.mesh.position,player.position);n.repath=clock+1;}step(n,dt,clear(n.mesh.position,player.position)?Math.min(10,Math.max(0,n.mesh.position.distanceTo(player.position)-2)/dt):10);}
       }
     }
@@ -479,14 +612,12 @@ function frame(now) {
   if(!paused)updateCamera(dt);
   if(talker?.state==='talk') {
     delta.copy(talker.mesh.position);delta.y+=2.2;delta.project(camera);
-    $('#bubble').style.left=`${THREE.MathUtils.clamp((delta.x+1)*innerWidth/2,155,Math.max(155,innerWidth-155))}px`;
-    $('#bubble').style.top=`${THREE.MathUtils.clamp((1-delta.y)*innerHeight/2,150,innerHeight-80)}px`;
+    $('#bubble').style.left=`${THREE.MathUtils.clamp((delta.x+1)*innerWidth/2,bubble.offsetWidth / 2 + 8, innerWidth - bubble.offsetWidth / 2 - 8)}px`;
+    $('#bubble').style.top=`${THREE.MathUtils.clamp((1-delta.y)*innerHeight/2,bubble.offsetHeight + 12, innerHeight - 32)}px`;
   }
   renderer.render(scene,camera);requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-window.__game={npcs,player,finish,get level(){return level;},get answers(){return answers;}};
-
 const liftStyle=document.createElement('style');
 liftStyle.textContent=`#lift-prompt{position:fixed;bottom:28px;left:50%;transform:translateX(-50%);padding:10px 16px;background:#203943;color:white;border-radius:8px;z-index:6}#lift-panel{width:min(360px,85vw);padding:22px;border:0;border-radius:12px;background:#f3eee3;color:#203943;box-shadow:0 10px 60px #0007}#lift-panel::backdrop{background:#14232b66}#lift-panel button{display:block;width:100%;margin-top:10px;padding:12px;text-align:left;border:1px solid #adb8b6;border-radius:6px;background:white;color:#203943}#lift-panel button:disabled{opacity:.5}#lift-fade{position:fixed;inset:0;z-index:100;background:black;opacity:0;pointer-events:none;transition:opacity .3s linear}`;
 document.head.append(liftStyle);
@@ -514,7 +645,7 @@ function chooseLift(index){
   const destination=liftOptions[index],door=nearbyLift();
   if(!liftPanel.open||!destination||!door||destination.id===door.id||talker?.state==='talk'||!playing)return;
   closeLift();chime();
-  if(talker){talker.state='idle';talker.pause=2;talker.path=[];talker=null;encounter++;stopVoice();releaseClips();}
+  if (talker) leaveConversation();
   liftTrip={destination,elapsed:0,moved:false};liftFade.style.opacity='1';liftPrompt.hidden=true;
 }
 function updateLift(dt){
@@ -560,5 +691,5 @@ if(matchMedia('(pointer:coarse)').matches){
   pad.addEventListener('pointermove',e=>{if(e.pointerId===id)move(e);});
   pad.addEventListener('pointerup',end);pad.addEventListener('pointercancel',end);
   liftPrompt.textContent='Tap for lift';liftPrompt.addEventListener('click',openLift);
-  $('#help').textContent='Joystick: walk (push far to run) · Drag: look · Tap: dismiss';
+  $('#help').textContent='Joystick: walk (push far to run) · Drag: look';
 }
