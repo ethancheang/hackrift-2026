@@ -8,7 +8,7 @@ import { askGemma } from './adaption.mjs';
 import { publicSourceUrl } from './public-source.mjs';
 import { scopedReviewCredits } from './review-passage.mjs';
 import { binaryAnswer, nextIdentityQuestion, reviewPublicEvidence, supportsProposition } from './binary-review.mjs';
-import { rosterCandidateGroups } from './roster-evidence.mjs';
+import { originalSliceKey, rosterCandidateGroups } from './roster-evidence.mjs';
 import { rankIdentityCandidates } from './evidence-ranking.mjs';
 import { originalCreditsEmployer } from './role-candidates.mjs';
 import { discoveryName, discoveryNameVariants, matchedFullName, visibleText } from './full-name.mjs';
@@ -151,14 +151,58 @@ async function collect(folder, roster, subset) {
 const printable = value => String(value).replace(/\s+/gu, ' ').trim()
   .replace(/[\\`*_\[\]<>~|]/gu, char => '\\' + char);
 
-function findingLines(rows) {
+function extractionLabels(evidence, supplement, person, name) {
+  const keys = (claim, sources) => sources.map(source => JSON.stringify([normaliseClaim(claim), source.url]));
+  const reviewed = new Set([...evidence.findings, ...(supplement.excludedFindings || [])].filter(f => f.reviewedOriginal)
+    .flatMap(f => keys(f.claim, f.sources)));
+  if (!reviewed.size) return () => 'automatic extraction';
+  const automaticGroups = rosterCandidateGroups({
+    findings: evidence.findings.filter(f => !f.reviewedOriginal), matchesForReview: evidence.matchesForReview,
+  }, name, evidence.nameVariants, evidence.nameVariants && rosterBylines(person).alias);
+  const autoRows = automaticGroups.flatMap(group => group.rows);
+  const automatic = new Set(autoRows.flatMap(row => keys(row.passage, row.sources)));
+  const excerpts = new Set(autoRows.flatMap(row => row.sources.filter(s => row.passage === s.passage).map(originalSliceKey)));
+  return row => {
+    const citations = keys(row.claim, row.sources);
+    if (!citations.some(key => reviewed.has(key))) return 'automatic extraction';
+    const alsoAutomatic = citations.some(key => automatic.has(key)) || row.sources.some(source => excerpts.has(originalSliceKey(source)));
+    return alsoAutomatic ? 'automatic extraction and reviewed extract' : 'reviewed extract';
+  };
+}
+
+function findingLines(rows, label) {
   if (!rows.length) return ['- None.'];
   return rows.map(row => {
     const links = row.sources.filter(source => publicSourceUrl(source.url))
       .map(source => '[' + printable(source.source) + '](<' + source.url.replace(/[<>]/gu, encodeURIComponent) + '>)' +
         (source.matchedName ? ' (original byline **' + printable(source.matchedName) + '**)' : ''));
     return '- ' + printable(row.line) + ' ' + links.join(', ') +
-      (row.reason ? ' (' + printable(row.reason) + ')' : '');
+      (row.reason ? ' (' + printable(row.reason) + ')' : '') + ' · *' + label(row) + '*';
+  });
+}
+
+function searchLines(searches, findings) {
+  const cited = new Map(findings.flatMap(row => row.sources.map(s => [urlKey(s.url), s.url])));
+  const summary = new Map();
+  for (const { name, leadOnly, status, returned, urls = [] } of searches) {
+    const key = JSON.stringify([name, leadOnly]);
+    if (!summary.has(key)) summary.set(key, { name, leadOnly, queries: 0, hits: 0, counts: 0, issues: new Set(), urls: new Set() });
+    const row = summary.get(key);
+    row.queries++;
+    if (Number.isInteger(returned)) { row.hits += returned; row.counts++; }
+    if (status !== 'complete') row.issues.add(status);
+    for (const url of urls) {
+      const original = cited.get(urlKey(url));
+      if (original) row.urls.add(original);
+    }
+  }
+  return Array.from(summary.values(), row => {
+    const references = [...row.urls].map(url => '[' + printable(new URL(url).hostname) + '](<' + url.replace(/[<>]/gu, encodeURIComponent) + '>)');
+    return '- ' + printable(row.name) + ' · ' + (row.leadOnly ? 'shortened lead' : 'full byline') +
+      ' · ' + row.queries + (row.queries === 1 ? ' query' : ' queries') +
+      ' · ' + (row.counts ? row.hits + (row.hits === 1 ? ' hit' : ' hits') : 'hit count unavailable') +
+      (row.issues.size ? ' (' + [...row.issues].map(printable).join(', ') + ')' : '') +
+      ' · ' + references.length + ' cited' + (references.length ? ' (' + references.join(', ') + ')' : '');
   });
 }
 
@@ -240,7 +284,8 @@ export async function updateReview(folder, roster, selected, number, response, a
     throw new Error('Supply one person number, the current question number, and yes or no.');
   }
   const output = ['# Public work findings', '',
-    'Reviewer answers distinguish candidate profiles. Each NPC line links to an original page with a named public credit. Directory listings, search snippets, and unrelated mentions are excluded. Coverage depends on which pages Exa returned and could retrieve.', ''];
+    'Reviewer answers distinguish candidate profiles. Each NPC line links to an original page with a named public credit. Directory listings, search snippets, and unrelated mentions are excluded. Coverage depends on which pages Exa returned and could retrieve.', '',
+    'An *automatic extraction* came from the search pipeline. A *reviewed extract* came from a reviewer-selected passage. Both labels appear when both methods supplied cited evidence for the same attributed claim. Raw hit totals include results repeated across queries.', ''];
   const pending = [];
   let lastGroup;
   for (const [i, entry] of roster.entries()) {
@@ -264,22 +309,15 @@ export async function updateReview(folder, roster, selected, number, response, a
       requests: original.requests + (supplement.requests || 0), pageReads: original.pageReads + (supplement.pageReads || 0) };
     const { decisions } = saved;
     const name = discoveryName(rosterBylines(person).primary);
+    const label = extractionLabels(evidence, supplement, person, name);
     const { groups, target, targetType, unlinked } = reviewContext(evidence, supplement, person, name);
     const options = { displayName: person.name, groups, nameVariants: evidence.nameVariants };
     await resumeInterview(path, saved, evidence, name, options, i === selected ? { number, response } : null, ask);
     const review = reviewPublicEvidence(evidence, name, decisions, options);
     if (name !== person.name) output.push('The exact name searched was **' + printable(name) + '**.', '');
     if (evidence.bylineSearches?.length) {
-      output.push('**Exact-phrase searches and raw Exa hits**', '');
-      const cited = new Set([...review.findings, ...review.filteredOut, ...unlinked].flatMap(row => row.sources.map(s => urlKey(s.url))));
-      for (const search of evidence.bylineSearches) {
-        const references = (search.urls || []).filter(url => cited.has(urlKey(url)))
-          .map(url => '[' + printable(new URL(url).hostname) + '](<' + url.replace(/[<>]/gu, encodeURIComponent) + '>)');
-        output.push('- ' + printable(search.name) + ' · ' + (search.leadOnly ? 'shortened lead' : 'full byline') +
-          ' · ' + (search.returned === null ? printable(search.status) : search.returned + (search.returned === 1 ? ' hit' : ' hits')) +
-          ' · ' + references.length + ' cited' + (references.length ? ' (' + references.join(', ') + ')' : ''));
-      }
-      output.push('');
+      output.push('**Exact-phrase searches and raw Exa hits**', '',
+        ...searchLines(evidence.bylineSearches, [...review.findings, ...review.filteredOut, ...unlinked]), '');
     }
     if (target) output.push('The reviewer supplied **' + printable(target) + '** as the ' + targetType + '. ' +
       (groups.length ? 'A named original supports this affiliation.' : 'The target profile is unverified. No retrieved original connects the exact searched name to that ' + targetType + '.'), '');
@@ -293,7 +331,7 @@ export async function updateReview(folder, roster, selected, number, response, a
     if (saved.pending) {
       const item = 'Q' + (decisions.length + 1) + '. ' + printable(saved.pending.question);
       output.push('- ' + item + ' **Awaiting your answer.**', '', '**Provisional example from the current leading profile**', '',
-        ...findingLines(review.findings.slice(0, 1)), '',
+        ...findingLines(review.findings.slice(0, 1), label), '',
         'The complete list and filtering decisions will appear after the interview.', '');
       pending.push((i + 1) + '. ' + item);
       continue;
@@ -305,8 +343,8 @@ export async function updateReview(folder, roster, selected, number, response, a
           'No question was asked because the originals did not establish an eligible public credit.';
       output.push('- ' + explanation);
     }
-    output.push('', '**Findings for the leading profile**', '', ...findingLines(review.findings),
-      '', '**Filtered-out findings**', '', ...findingLines([...review.filteredOut, ...unlinked]), '');
+    output.push('', '**Findings for the leading profile**', '', ...findingLines(review.findings, label),
+      '', '**Filtered-out findings**', '', ...findingLines([...review.filteredOut, ...unlinked], label), '');
   }
   const notes = (await readOptional(join(folder, 'review-notes.md')))?.trim();
   if (notes) output.push('## Review notes', '', notes, '');

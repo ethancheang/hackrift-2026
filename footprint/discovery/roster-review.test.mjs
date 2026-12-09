@@ -199,3 +199,30 @@ test('revisiting the original spelling retains historical exclusions and counts 
   assert.equal(filtered.split(first).length, 2);
   assert.equal(filtered.split(second).length, 2);
 });
+
+test('a single citation can support separate automatic, reviewed, and jointly extracted facts', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'roster-provenance-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const [automatic, reviewed, both] = ['Lantern Loop', 'Paper Atlas', 'Solar Canopy'].map(title => credit(first, title));
+  both.claim = 'Mira Vale is credited with presenting Solar Canopy.';
+  const evidence = { status: 'complete', requests: 3, pageReads: 1, findings: [],
+    matchesForReview: [automatic.sources[0], both.sources[0]], bylineSearches: [
+      { name: person.name, leadOnly: false, status: 'complete', returned: 2, urls: [first] },
+      { name: person.name, leadOnly: false, status: 'complete', returned: 1, urls: [first] },
+      { name: person.name, leadOnly: false, status: 'failed', returned: null, urls: [] },
+    ] };
+  await writeFile(join(folder, 'subject-1.json'), JSON.stringify({ person, evidence, decisions: [] }));
+  await writeFile(join(folder, 'supplement-1.json'), JSON.stringify({ findings: [reviewed, both] }));
+  const run = (selected, number, response) => updateReview(folder, [person], selected, number, response, async () => ({ option: 0 }));
+  let page = await run();
+  for (let i = 1; page.pending.length && i <= 2; i++) page = await run(0, i, 'yes');
+  assert.deepEqual(page.pending, []);
+  const markdown = await readFile(page.report, 'utf8');
+  const rows = markdown.split('\n').filter(line => line.includes('](<' + first + '>)'));
+  assert.ok(rows.some(line => line.includes('Lantern Loop') && line.endsWith('*automatic extraction*')));
+  assert.ok(rows.some(line => line.includes('Paper Atlas') && line.endsWith('*reviewed extract*')));
+  assert.ok(rows.some(line => line.includes('Solar Canopy') && line.endsWith('*automatic extraction and reviewed extract*')));
+  assert.equal(rows.filter(line => line.includes('Solar Canopy')).length, 1);
+  assert.equal(rows.filter(line => line.includes('queries')).length, 1);
+  assert.ok(rows.some(line => line.includes('3 queries · 3 hits (failed) · 1 cited')));
+});
