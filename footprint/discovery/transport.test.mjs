@@ -1,0 +1,152 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { fetchExaPage, searchExa } from './exa.mjs';
+import { askGemma } from './adaption.mjs';
+
+const mcp = (text, isError = false) =>
+  Response.json({ id: 1, result: { isError, content: [{ type: 'text', text }] } });
+
+test('search reads the hosted SSE result', async () => {
+  const fetchImpl = async (url, options) => {
+    assert.equal(url, 'https://mcp.exa.ai/mcp');
+    const { params } = JSON.parse(options.body);
+    assert.deepEqual(params, { name: 'web_search_exa', arguments: { query: 'public example', numResults: 5 } });
+    const reply = await mcp('Title: Example\nURL: https://example.org/\nHighlights:\nExample text.').text();
+    return new Response('event: message\r\ndata: ' + reply + '\r\n\r\n');
+  };
+  assert.deepEqual(await searchExa('public example', { fetchImpl }), [
+    { title: 'Example', url: 'https://example.org/', text: 'Example text.' },
+  ]);
+});
+
+test('broad searches forward their ranking objective and honour their result limit', async () => {
+  const query = 'Community zine workshops';
+  const objective = 'Prefer original library programmes and exhibition archives.';
+  const fetchImpl = async (_, options) => {
+    assert.deepEqual(JSON.parse(options.body).params.arguments, { query, numResults: 8, objective });
+    return mcp(Array.from({ length: 10 }, (_, i) =>
+      'Title: Exhibition ' + i + '\nURL: https://example.org/' + i + '\nHighlights:\nPublic workshop.').join('\n'));
+  };
+  assert.equal((await searchExa(query, { objective, numResults: 8, fetchImpl })).length, 8);
+});
+
+test('invalid ranking options are rejected before contacting Exa', async () => {
+  const fetchImpl = () => assert.fail('Invalid options reached Exa');
+  for (const numResults of [0, 11, 2.5, '5', null]) {
+    await assert.rejects(searchExa('sample', { numResults, fetchImpl }), /result limit/);
+  }
+  for (const objective of [null, false, '   ', 'x'.repeat(4097)]) {
+    await assert.rejects(searchExa('sample', { objective, fetchImpl }), /objective/);
+  }
+});
+
+test('page fetch binds the source URL and strips Exa metadata', async () => {
+  const fetchImpl = async (_, options) => {
+    assert.deepEqual(JSON.parse(options.body).params, {
+      name: 'web_fetch_exa', arguments: { urls: ['https://example.org/'], maxCharacters: 10000 },
+    });
+    return mcp('# Provider title\nURL: https://example.org/\nPublished: yesterday\n\nOriginal page body.');
+  };
+  assert.equal(await fetchExaPage('https://example.org/#anchor', { fetchImpl }), 'Original page body.');
+  for (const response of [
+    mcp('Error: CRAWL_NOT_FOUND', true),
+    mcp('# Example\nURL: https://wrong.example/\n\nText'),
+    mcp('# Example\nURL: https://example.org/\n\n'),
+  ]) {
+    await assert.rejects(fetchExaPage('https://example.org/', { fetchImpl: async () => response }));
+  }
+});
+
+const limited = header => new Response(null, { status: 429, headers: header ? { 'Retry-After': header } : {} });
+
+test('Exa retries a rate limit using delay seconds and the HTTP date, with one deadline across attempts', async () => {
+  const now = Date.UTC(2026, 11, 9);
+  const replies = [limited('2'), limited(new Date(now + 4000).toUTCString()), mcp('No results')];
+  const waits = [], signals = new Set(), bodies = new Set();
+  const result = await searchExa('example', {
+    now: () => now,
+    wait: async (ms, _, { signal }) => { waits.push(ms); signals.add(signal); },
+    fetchImpl: async (_, request) => {
+      signals.add(request.signal);
+      bodies.add(request.body);
+      return replies.shift();
+    },
+  });
+  assert.deepEqual(result, []);
+  assert.deepEqual(waits, [2000, 4000]);
+  assert.equal(signals.size, 1);
+  assert.equal(bodies.size, 1);
+});
+
+test('a persistent Exa rate limit uses two bounded retries, and other HTTP errors fail immediately', async () => {
+  const cases = [
+    { response: () => limited(), waits: [1000, 2000], status: 429 },
+    { response: () => limited('invalid'), waits: [1000, 2000], status: 429 },
+    { response: () => limited('60'), waits: [], status: 429 },
+    { response: () => new Response(null, { status: 403 }), waits: [], status: 403 },
+  ];
+  for (const expected of cases) {
+    const waits = [];
+    let calls = 0;
+    await assert.rejects(fetchExaPage('https://example.org/', {
+      fetchImpl: async () => { calls++; return expected.response(); },
+      wait: async ms => { waits.push(ms); },
+    }), { message: 'Exa failed (HTTP ' + expected.status + ').' });
+    assert.deepEqual(waits, expected.waits);
+    assert.equal(calls, waits.length + 1);
+  }
+});
+
+test('cancelling during an Exa rate-limit wait prevents the next request', async () => {
+  const controller = new AbortController();
+  const waiting = Promise.withResolvers();
+  let calls = 0;
+  const pending = searchExa('example', {
+    signal: controller.signal,
+    fetchImpl: async () => { calls++; return limited('3'); },
+    wait: (_ms, _, { signal }) => new Promise((_, reject) => {
+      waiting.resolve();
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    }),
+  });
+  await waiting.promise;
+  controller.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.equal(calls, 1);
+});
+
+test('Gemma pins its model and prevents tools, storage, and partial output', async t => {
+  const key = process.env.ADAPTION_API_KEY;
+  process.env.ADAPTION_API_KEY = 'test-only';
+  t.after(() => {
+    if (key === undefined) delete process.env.ADAPTION_API_KEY;
+    else process.env.ADAPTION_API_KEY = key;
+  });
+  const fetchImpl = async (url, options) => {
+    assert.equal(url, 'https://api.prod.adaptionlabs.ai/api/v1/responses');
+    assert.equal(options.headers.Authorization, 'Bearer test-only');
+    const body = JSON.parse(options.body);
+    assert.equal(body.model, 'gemma-4-26b-a4b-it');
+    assert.equal(body.store, false);
+    assert.equal(body.tool_choice, 'none');
+    return Response.json({ status: 'completed', output_text: '```json\n{}\n```' });
+  };
+  assert.equal(await askGemma('Respond', 'sample', { fetchImpl }), '{}');
+  await assert.rejects(askGemma('Respond', 'sample', {
+    fetchImpl: async () => Response.json({ status: 'incomplete', output_text: 'partial' }),
+  }), /complete text/);
+  await assert.rejects(askGemma('Respond', 'x'.repeat(12288), { fetchImpl }), /12 KiB/);
+
+  for (const call of [
+    options => askGemma('Respond', 'sample', options),
+    options => searchExa('sample', options),
+    options => fetchExaPage('https://example.org/', options),
+  ]) {
+    const controller = new AbortController();
+    const pending = call({ signal: controller.signal, fetchImpl: (_, { signal }) =>
+      new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true })),
+    });
+    controller.abort();
+    await assert.rejects(pending, { name: 'AbortError' });
+  }
+});
