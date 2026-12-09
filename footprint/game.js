@@ -81,9 +81,10 @@ function walkable(x, z) {
 function clear(a, b, level = levelAtY(a.y)) {
   if(levelAtY(a.y)!==levelAtY(b.y))return false;
   const steps = Math.ceil(a.distanceTo(b) / .4);
+  const canWalk = level > 2 ? (x, z) => floorWalkable(level, x, z) : walkable;
   for (let i = 0; i <= steps; i++) {
     const t = steps ? i / steps : 0;
-    if (!(level>2?((x,z)=>floorWalkable(level,x,z)):walkable)(a.x + (b.x-a.x)*t, a.z + (b.z-a.z)*t)) return false;
+    if (!canWalk(a.x + (b.x-a.x)*t, a.z + (b.z-a.z)*t)) return false;
   }
   return true;
 }
@@ -298,7 +299,6 @@ $('#again').addEventListener('click',()=>{sessionStorage.removeItem('fp-changed'
 // Prefetch through the existing server and guard every asynchronous playback turn.
 let audio=null, voiceTurn=0;
 const urls=new Set();
-fetch('/api/voices').then(r=>r.json()).then(d=>Array.isArray(d.voices)?d.voices:[]).catch(()=>{});
 function fetchVoice(text,voice) {
   if(!voice) return Promise.resolve(null);
   const turn=encounter;

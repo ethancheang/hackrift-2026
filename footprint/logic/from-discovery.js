@@ -329,17 +329,13 @@ export function fromDiscovery(handoff) {
     if (typeof input?.id === 'string') inputs.set(input.id, input);
   }
 
-  if (Array.isArray(handoff.findings)) {
-    const covered = new Set();
-    for (const finding of handoff.findings) {
-      covered.add(finding?.id);
-      emitDiscoveryFinding(findings, skipped, seen, handoff, finding, inputs.get(finding?.id));
-    }
-    for (const input of asArray(handoff.scoreInputs)) {
-      if (!covered.has(input?.id)) emitDiscoveryFinding(findings, skipped, seen, handoff, null, input);
-    }
-  } else {
-    for (const input of asArray(handoff.scoreInputs)) emitDiscoveryFinding(findings, skipped, seen, handoff, null, input);
+  const covered = new Set();
+  for (const finding of asArray(handoff.findings)) {
+    covered.add(finding?.id);
+    emitDiscoveryFinding(findings, skipped, seen, handoff, finding, inputs.get(finding?.id));
+  }
+  for (const input of asArray(handoff.scoreInputs)) {
+    if (!covered.has(input?.id)) emitDiscoveryFinding(findings, skipped, seen, handoff, null, input);
   }
   for (const exposure of asArray(handoff.selfExposures)) emitExposure(findings, skipped, seen, handoff, exposure);
   for (const link of asArray(handoff.socialLinks)) emitSocial(findings, skipped, seen, handoff, link);
