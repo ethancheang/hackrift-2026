@@ -27,7 +27,7 @@ const genericLabel = /^(?:the|by|director|manager|founder|engineer|president|off
 const compound = /(?:[;|!?\r\n]|\b(?:whereas|while|although|but|according to|alongside|thanked|interviewed|introduced)\b)/iu;
 const action = /^(?:[a-z][a-z-]{2,}ed|built|drew|gave|held|led|made|ran|sang|spoke|taught|took|won|wrote)\s+\p{L}/u;
 
-function namedPropositions(row, canonicalName) {
+export function namedPropositions(row, canonicalName) {
   const name = row.matchedName ?? canonicalName;
   const clean = row.passage.replace(/\[([^\]]+)\]\(https?:\/\/[^\s)]+\)/gu, '$1').replace(/\*\*/gu, '').trim();
   if (clean.slice(0, name.length).toLowerCase() !== name.toLowerCase() ||
