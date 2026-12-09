@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fetchExaPage, searchExa } from './exa.mjs';
 import { askGemma } from './adaption.mjs';
-import { loadDiscoverySettings } from './settings.mjs';
+import { loadDiscoverySettings, missingDiscoveryKeys } from './settings.mjs';
 import { createGuidedDiscovery } from './guided.mjs';
 
 const mcp = (text, isError = false) =>
@@ -29,6 +29,8 @@ test('each provider key respects the environment independently', async t => {
   const missing = {};
   await loadDiscoverySettings(join(folder, 'absent'), missing);
   assert.deepEqual(missing, {});
+  assert.deepEqual(missingDiscoveryKeys({}), ['EXA_API_KEY', 'ADAPTION_API_KEY', 'ELEVENLABS_API_KEY']);
+  assert.deepEqual(missingDiscoveryKeys({ EXA_API_KEY: '   ', ADAPTION_API_KEY: 'k', ELEVENLABS_API_KEY: 'v' }), ['EXA_API_KEY']);
 });
 
 test('search and page fetch send the configured key only in the Exa header', async t => {
@@ -249,6 +251,20 @@ test('cancelling during an Exa rate-limit wait prevents the next request', async
   controller.abort();
   await assert.rejects(pending, { name: 'AbortError' });
   assert.equal(calls, 1);
+});
+
+test('a missing Adaption key is reported as not configured', async t => {
+  const key = process.env.ADAPTION_API_KEY;
+  delete process.env.ADAPTION_API_KEY;
+  t.after(() => {
+    if (key === undefined) delete process.env.ADAPTION_API_KEY;
+    else process.env.ADAPTION_API_KEY = key;
+  });
+  await assert.rejects(askGemma('Respond', 'sample'), error => {
+    assert.equal(error.code, 'adaption-not-configured');
+    assert.match(error.message, /ADAPTION_API_KEY/);
+    return true;
+  });
 });
 
 test('Gemma pins its model and prevents tools, storage, and partial output', async t => {

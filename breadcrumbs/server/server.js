@@ -5,10 +5,11 @@ import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCampusHandler } from './campus-api.js';
-import { loadDiscoverySettings } from './discovery/settings.mjs';
+import { loadDiscoverySettings, missingDiscoveryKeys } from './discovery/settings.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 await loadDiscoverySettings();
+const missingKeys = missingDiscoveryKeys();
 const KEY = process.env.ELEVENLABS_API_KEY?.trim();
 const PORT = Number(process.env.PORT) || 8765;
 const MODEL = 'eleven_flash_v2_5'; // lowest latency
@@ -21,6 +22,7 @@ const PUBLIC = new Set([
   '/client/api/campus-session.js',
   '/client/campus/game.js', '/client/campus/world.js', '/client/campus/world-floorplan.js',
   '/client/ui/campus-receipt.js', '/client/ui/campus-ui.css',
+  '/shared/search-status.js',
   '/data/campus-layout.json',
 ]);
 const campus = createCampusHandler({ voices: VOICES, synthesise: KEY ? synthesiseSpeech : undefined });
@@ -58,4 +60,7 @@ createServer(async (req, res) => {
     res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream' });
     res.end(content);
   } catch (e) { console.error(e); if (!res.headersSent) res.writeHead(500); res.end(); }
-}).listen(PORT, () => console.log(`Breadcrumbs on http://localhost:${PORT} (ElevenLabs ${KEY ? 'on' : 'OFF: no key'})`));
+}).listen(PORT, () => {
+  console.log(`Breadcrumbs on http://localhost:${PORT} (ElevenLabs ${KEY ? 'on' : 'OFF: no key'})`);
+  if (missingKeys.length) console.log('Missing environment variables: ' + missingKeys.join(', '));
+});

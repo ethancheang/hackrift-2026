@@ -4,6 +4,8 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { createCampusHandler } from './campus-api.js';
+import { createGuidedDiscovery } from './discovery/guided.mjs';
+import { createSearchSession } from './discovery/workflow.mjs';
 
 async function startServer(t, options) {
   const campus = createCampusHandler({ allowFictional: true, ...options });
@@ -179,4 +181,60 @@ test('sparse evidence still gives three campus encounters without counting notes
   assert.equal(receipt.findings.length, 1);
   assert.equal(receipt.notes, undefined);
   assert.equal(receipt.score, null);
+});
+
+test('exa access denial and a missing Adaption key are not a thin search', async t => {
+  const denied = new Error('Exa failed (HTTP 401).');
+  denied.code = 'exa-access-denied';
+  const missingAdaption = new Error('Set ADAPTION_API_KEY to use hosted inference.');
+  missingAdaption.code = 'adaption-not-configured';
+  const request = await startServer(t, {
+    loadSettings() {},
+    createSession: input => createSearchSession({
+      ...input,
+      createDiscovery: (identity, options) => createGuidedDiscovery(identity, {
+        ...options,
+        shouldClarify: () => false,
+        needsRevealCoverage: async () => false,
+        search: async () => { throw denied; },
+        read: async () => { throw denied; },
+        ask: async () => { throw missingAdaption; },
+      }),
+    }),
+  });
+  const started = await request('start', { body: { firstName: 'Mira', lastName: 'Vale', consent: true } });
+  const state = await nextState(request, started.data.sessionId);
+  assert.equal(state.status, 'incomplete');
+  assert.equal(state.reason, 'exa-access-denied');
+  assert.match(state.notes[0].line, /live search isn’t configured/i);
+  assert.equal(state.notes.some(note => /search was incomplete/i.test(note.line)), false);
+  const ended = await request('end', { sessionId: started.data.sessionId, body: {} });
+  assert.equal(ended.data.reason, 'exa-access-denied');
+  assert.equal(ended.data.score, null);
+
+  const sessionId = randomUUID();
+  const configured = await startServer(t, {
+    loadSettings() {},
+    createSession: () => ({
+      start() {},
+      end() {},
+      snapshot: () => ({ sessionId, mode: 'live', status: 'incomplete', reason: 'adaption-not-configured', prompt: null, findings: [] }),
+      reviewEvidence: () => ({ findings: [] }),
+    }),
+  });
+  const adaption = await configured('start', { body: { firstName: 'Mira', lastName: 'Vale', consent: true } });
+  assert.match(adaption.data.notes[0].line, /live search isn’t configured/i);
+  const thinId = randomUUID();
+  const thin = await startServer(t, {
+    loadSettings() {},
+    createSession: () => ({
+      start() {},
+      end() {},
+      snapshot: () => ({ sessionId: thinId, mode: 'live', status: 'incomplete', reason: 'insufficient-sourced-reveals', prompt: null, findings: [] }),
+      reviewEvidence: () => ({ findings: [] }),
+    }),
+  });
+  const little = await thin('start', { body: { firstName: 'Mira', lastName: 'Vale', consent: true } });
+  assert.match(little.data.notes[0].line, /fewer than three/i);
+  assert.equal(/isn’t configured/i.test(little.data.notes.map(note => note.line).join(' ')), false);
 });

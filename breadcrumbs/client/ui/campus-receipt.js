@@ -1,3 +1,5 @@
+import { SEARCH_NOT_CONFIGURED, searchNotConfigured } from '../../shared/search-status.js';
+
 const coverage = {
   complete: 'Search complete',
   incomplete: 'Search incomplete',
@@ -53,8 +55,14 @@ function findingItem(finding, heard, mode) {
   return item;
 }
 
-function emptyReason({ status, reason, mode }) {
+export function receiptStatusLabel(receipt) {
+  if (searchNotConfigured(receipt?.reason)) return SEARCH_NOT_CONFIGURED;
+  return coverage[receipt?.status] ?? coverage.incomplete;
+}
+
+export function receiptEmptyText({ status, reason, mode }) {
   if (status === 'interrupted') return 'The walk ended before any findings were ready.';
+  if (searchNotConfigured(reason)) return 'Live search isn’t configured, so this walk has no public findings.';
   if (reason === 'insufficient-sourced-reveals') return 'There were too few details in the available sources for an NPC reveal.';
   if (status === 'incomplete') return 'The search could not finish. There were no sourced findings to show.';
   if (mode === 'fictional') return 'There were no findings for this example profile.';
@@ -72,7 +80,7 @@ export function showReceipt(receipt, spokenLines) {
   const heading = element('h2', 'Your Breadcrumbs receipt');
   heading.id = 'debrief-title';
   heading.tabIndex = -1;
-  header.append(heading, element('p', modeLabel + ' · ' + (coverage[receipt.status] ?? coverage.incomplete), 'receipt-mode'));
+  header.append(heading, element('p', modeLabel + ' · ' + receiptStatusLabel(receipt), 'receipt-mode'));
 
   const contents = element('section', undefined, 'receipt-contents');
   const summary = element('div', undefined, 'receipt-summary');
@@ -81,7 +89,9 @@ export function showReceipt(receipt, spokenLines) {
   summary.append(findingTitle, element('span', heardCount + ' heard on campus'));
   contents.append(summary);
   if (receipt.status === 'incomplete' && findings.length) {
-    const note = receipt.reason === 'insufficient-sourced-reveals'
+    const note = searchNotConfigured(receipt.reason)
+      ? 'Live search isn’t configured. This receipt includes only the evidence already in hand.'
+      : receipt.reason === 'insufficient-sourced-reveals'
       ? 'The search found fewer than three distinct details the NPCs could share. The available evidence is below.'
       : 'Search coverage was incomplete. This receipt includes the evidence available for this walk.';
     contents.append(element('p', note, 'receipt-note'));
@@ -91,7 +101,7 @@ export function showReceipt(receipt, spokenLines) {
     list.append(...findings.map(finding => findingItem(finding, spokenLines.get(finding.id), receipt.mode)));
     contents.append(list);
   } else {
-    contents.append(element('p', emptyReason(receipt), 'receipt-empty'));
+    contents.append(element('p', receiptEmptyText(receipt), 'receipt-empty'));
   }
 
   const footer = element('footer', undefined, 'receipt-footer');
