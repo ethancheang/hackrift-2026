@@ -19,6 +19,9 @@ test('a Singapore original must explicitly name its subject’s own account or p
   assert.deepEqual(ownedSocialLinks(text, anchors).map(row => row.targetUrl), [post, blocked]);
   assert.deepEqual(ownedSocialLinks(text, []), []);
   assert.deepEqual(ownedSocialLinks(text, [...anchors, { ...anchors[0], state: 'conflicting' }]), []);
+  const labelled = heading + '\nInstagram: [Mira Vale](https://instagram.com/mira.vale)\nFacebook: [Another Person](' + blocked + ')';
+  assert.deepEqual(ownedSocialLinks(labelled, extractSingaporeEvidence(labelled, [name], bio)).map(row => row.targetUrl),
+    ['https://instagram.com/mira.vale']);
   const guest = '# Mira Vale\nMira Vale attended an event in Singapore.\n[My Instagram](' + unrelated + ')';
   assert.deepEqual(ownedSocialLinks(guest, extractSingaporeEvidence(guest, [name], bio)), []);
 });

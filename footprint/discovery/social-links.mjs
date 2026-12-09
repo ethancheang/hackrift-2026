@@ -40,7 +40,7 @@ export function ownedSocialLinks(text, proofs) {
         const labelledChannel = /\b(Instagram|Facebook|YouTube|TikTok)\b/iu.exec(prefix + ' ' + label)?.[1];
         if (labelledChannel && !new URL(targetUrl).hostname.endsWith(labelledChannel.toLowerCase() + '.com')) continue;
         const subjectLabel = label.replace(/^my\s+/iu, '');
-        const named = plain(label) === plain(name) && sameStatement && !prefix;
+        const named = plain(label) === plain(name) && (sameStatement && !prefix || channel.test(prefix.replace(/:$/u, '')) && prefix.endsWith(':'));
         const ownLabel = plain(label).startsWith(plain(name) + "'s ") || plain(label).startsWith(plain(name) + '’s ');
         const explicit = ownLabel && channel.test(label.slice(name.length + 3)) && !prefix ||
           (plain(prefix) === plain(name) + "'s" || plain(prefix) === plain(name) + '’s') && channel.test(label);
@@ -50,7 +50,7 @@ export function ownedSocialLinks(text, proofs) {
           (plain(label) === plain(name) || channel.test(label) || /^@[\w.-]+$/u.test(label));
         if (!named && !explicit && !author) continue;
         // Only the ownership words are needed, even if the line contains other details.
-        const linkPassage = (named || ownLabel ? '' : prefix + ' ') + label;
+        const linkPassage = [prefix, label].filter(Boolean).join(' ');
         found.set(targetUrl, { sourceUrl: proof.url, targetUrl, matchedName: name, linkPassage });
       }
     }
@@ -70,7 +70,9 @@ export function socialOriginalStatus(text, name, url) {
     if (matched && plain(byline).startsWith(plain(matched))) {
       const suffix = byline.slice(matched.length).trim();
       if (!index && instagramPostUrl(new URL(url)) && /^(?:\(@[\w.]+\)\s+)?on Instagram:\s*["“]\S/iu.test(suffix)) return 'matched';
-      const handle = /^(?:\(@[\w.]+\))?(?:\s*[|·]\s*(?:Instagram|Facebook|YouTube|TikTok))?$/iu.test(suffix);
+      const platform = /[|·•]\s*(Instagram|Facebook|YouTube|TikTok)$/iu.exec(suffix)?.[1];
+      if (platform && !new URL(url).hostname.endsWith(platform.toLowerCase() + '.com')) continue;
+      const handle = /^(?:\(@[\w.]+\))?(?:\s*[|·•]\s*(?:Instagram|Facebook|YouTube|TikTok))?$/iu.test(suffix);
       const signed = byline !== line || Boolean(account) || /^\(@[\w.]+\)/u.test(suffix);
       if (handle && signed && (!index || byline !== line || /^(?:Instagram|Facebook|YouTube|TikTok)$/iu.test(lines[index - 1]))) return 'matched';
     }
