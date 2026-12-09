@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { binaryAnswer, nextIdentityQuestion, reviewPublicEvidence, supportsProposition } from './binary-review.mjs';
+import { binaryAnswer, nextIdentityQuestion, npcQuestion, reviewPublicEvidence, supportsProposition } from './binary-review.mjs';
 
 const name = 'Mira Vale';
 const programme = (slug, work) => {
@@ -13,7 +13,7 @@ test('a strict yes or no is required and the first two questions partition only 
   for (const invalid of ['', 'Not sure', 'yes, maybe', 'n', 0, true]) assert.equal(binaryAnswer(invalid), '');
   assert.equal(binaryAnswer(' YES '), 'yes');
   const first = await nextIdentityQuestion(original, name);
-  assert.ok(first.question.includes(name));
+  assert.ok(first.question.startsWith('Mira, '));
   assert.equal(first.proposition.text, 'Lantern Loop');
   const decisions = [{ ...first, answer: 'no' }];
   const second = await nextIdentityQuestion(original, name, decisions);
@@ -26,7 +26,7 @@ test('a strict yes or no is required and the first two questions partition only 
   assert.equal(audit.findings[0].attribution, 'direct');
   assert.equal(audit.filteredOut.length, 2);
   assert.match(audit.filteredOut[0].reason, /reviewer denied/u);
-  assert.ok([...audit.findings, ...audit.filteredOut].every(row => row.line.includes(name) && row.sources[0].passage === row.claim));
+  assert.ok([...audit.findings, ...audit.filteredOut].every(row => row.line.startsWith('Mira, ') && !row.line.includes('Vale') && row.sources[0].passage === row.claim));
   assert.throws(() => reviewPublicEvidence(original, name, [{ ...first, answer: 'unsure' }]), /yes or no/u);
 });
 
@@ -41,7 +41,8 @@ test('a model selects only a grounded, distinguishing proposition and cannot inj
   const { question, origin } = await nextIdentityQuestion(original, name, [], { displayName, ask });
   assert.equal(calls, 1);
   assert.equal(origin, 'model');
-  assert.match(question, /Mira \(Jo\) Vale/u);
+  assert.match(question, /^Mira, /u);
+  assert.doesNotMatch(question, /Jo|Vale/u);
   assert.match(question, /Paper Atlas/u);
   assert.doesNotMatch(question, /password/u);
   const clear = { findings: original.findings.slice(0, 1) };
@@ -61,12 +62,12 @@ test('questions use the credited employer, protect unrelated names, and preserve
   const groups = [curated(claim), curated(name + ' built Paper Atlas alongside By Blue.')];
   const options = { groups };
   const q = await nextIdentityQuestion({}, name, [], options);
-  assert.equal(q.question, 'Mira Vale, you worked with Lantern House ah?');
+  assert.equal(q.question, 'Mira, you worked with Lantern House ah?');
   assert.ok(supportsProposition(groups, q.proposition, name));
   assert.equal(supportsProposition(groups.slice(1), q.proposition, name), false);
   const report = reviewPublicEvidence({}, name, [{ ...q, answer: 'yes' }], options);
   assert.equal(report.findings[0].sources[0].passage, quote);
-  assert.equal(report.findings[0].line, 'Mira Vale, this source says you are listed as Director of Creative Services at Lantern House leh.');
+  assert.equal(report.findings[0].line, 'Mira, this source says you are listed as Director of Creative Services at Lantern House leh.');
   assert.ok(!report.findings[0].line.includes('“'));
   assert.equal(report.filteredOut.length, 1);
   assert.match(report.filteredOut[0].reason, /sources do not link/u);
@@ -91,7 +92,7 @@ test('a short, named performance credit can distinguish two namesakes with eithe
     namedCredit('performed music at Kite House', 'kite.example'),
   ] };
   const q = await nextIdentityQuestion(result, name);
-  assert.equal(q.question, 'Mira Vale, you played drums at Winter House ah?');
+  assert.equal(q.question, 'Mira, you played drums at Winter House ah?');
   for (const [answer, index] of [['yes', 0], ['no', 1]]) {
     const decisions = [{ ...q, answer }];
     assert.equal(await nextIdentityQuestion(result, name, decisions), null);
@@ -120,19 +121,19 @@ const player = 'Mira Lee Vale';
 const reversed = 'Vale Mira Lee';
 const nameVariants = [player, reversed];
 
-test('two questions separate three full-name credits across bylines and preserve the typed NPC name', async () => {
+test('two questions separate three full-name credits across bylines and use the supplied first name', async () => {
   const credits = [
     namedCredit('built Lantern Loop', 'canonical.example', player),
     namedCredit('built Paper Atlas', 'alternate.example', 'VALE Mira Lee'),
     namedCredit('built Reed House', 'third.example', reversed),
   ];
   const result = { findings: [credits[1], credits[0], credits[2]] };
-  const options = { nameVariants };
+  const options = { nameVariants, firstName: 'Mira Lee' };
   const first = await nextIdentityQuestion(result, player, [], options);
-  assert.equal(first.question, player + ', you worked on Lantern Loop ah?');
+  assert.equal(first.question, 'Mira Lee, you worked on Lantern Loop ah?');
   const decisions = [{ ...first, answer: 'no' }];
   const second = await nextIdentityQuestion(result, player, decisions, options);
-  assert.equal(second.question, player + ', you worked on Paper Atlas ah?');
+  assert.equal(second.question, 'Mira Lee, you worked on Paper Atlas ah?');
   decisions.push({ ...second, answer: 'yes' });
   assert.equal(await nextIdentityQuestion(result, player, decisions, options), null);
   const review = reviewPublicEvidence(result, player, decisions, options);
@@ -144,7 +145,7 @@ test('two questions separate three full-name credits across bylines and preserve
   assert.equal(finding.sources[0].matchedName, 'VALE Mira Lee');
   assert.equal(finding.sources[0].url, credits[1].sources[0].url);
   assert.equal(finding.attribution, 'provisional');
-  assert.ok(finding.line.startsWith(player + ','));
+  assert.ok(finding.line.startsWith('Mira Lee,') && !finding.line.includes('Vale'));
   assert.deepEqual(review.filteredOut.map(row => row.sources[0].url),
     [credits[0].sources[0].url, credits[2].sources[0].url]);
 });
@@ -173,7 +174,7 @@ test('explicitly linked bylines share their credits and identical activities alo
   assert.equal(await nextIdentityQuestion({ findings: [canonical, alternate] }, player, [], options), null);
   const original = { findings: [canonical, alternate, rival] };
   const q = await nextIdentityQuestion(original, player, [], options);
-  assert.equal(q.question, player + ', you worked on Paper Atlas ah?');
+  assert.equal(q.question, 'Mira, you worked on Paper Atlas ah?');
   const audit = reviewPublicEvidence(original, player, [{ ...q, answer: 'yes' }], options);
   assert.deepEqual(audit.findings.map(row => row.matchedName), [player, reversed]);
   assert.equal(audit.findings[1].attribution, 'direct');
@@ -184,4 +185,51 @@ test('explicitly linked bylines share their credits and identical activities alo
   ] };
   assert.equal(await nextIdentityQuestion(same, player, [], options), null);
   assert.equal(reviewPublicEvidence(same, player, [], options).filteredOut.length, 1);
+});
+test('a multi-word first name never changes a cited name, an eponymous project, or an alias', async () => {
+  const displayName = 'Siang Woo Siah';
+  const supplied = { firstName: 'Siang Woo', displayName, nameVariants: [displayName, 'Siah Siang Woo', 'Jo Teoh'] };
+  const personalTitle = namedCredit('built the Jo Teoh Archive', 'archive.example', 'Siah Siang Woo');
+  const alternative = namedCredit('built Cloud Map', 'map.example', displayName);
+  const original = { findings: [personalTitle, alternative] };
+  const question = await nextIdentityQuestion(original, displayName, [], supplied);
+  assert.equal(question.question, 'Siang Woo, you worked on Cloud Map ah?');
+  const audit = reviewPublicEvidence(original, displayName, [{ ...question, answer: 'no' }], supplied);
+  assert.equal(audit.findings[0].claim, personalTitle.claim);
+  assert.equal(audit.findings[0].sources[0].passage, personalTitle.claim);
+  assert.equal(audit.findings[0].matchedName, 'Siah Siang Woo');
+  for (const f of [...audit.findings, ...audit.filteredOut]) {
+    assert.ok(f.line.startsWith('Siang Woo, '));
+    assert.doesNotMatch(f.line, /Siah|Teoh|Archive/u);
+  }
+  const saved = { question: 'Siang Woo Siah, you worked on Jo Teoh Archive ah?', answer: 'yes',
+    proposition: { kind: 'label', relation: 'project', text: 'Jo Teoh Archive' } };
+  assert.equal(npcQuestion(saved.proposition, supplied), 'Siang Woo, you worked on the project in that source ah?');
+  assert.deepEqual(reviewPublicEvidence(original, displayName, [saved], supplied).questions,
+    [{ question: 'Siang Woo, you worked on the project in that source ah?', answer: 'yes' }]);
+  assert.match(saved.question, /Siah/u);
+});
+
+test('third-party attributions, role cards, and signed posts preserve the specifics without reading the full byline', () => {
+  function line(claim, category = 'community', byline = name) {
+    const sources = [{ url: 'https://festival.example/programme', passage: claim }];
+    const groups = [{ profile: null, rows: [{ passage: claim, verified: true, category, matchedName: byline, sources }] }];
+    const finding = reviewPublicEvidence({}, name, [], { groups, firstName: 'Mira', displayName: name }).findings[0];
+    assert.equal(finding.claim, claim);
+    assert.equal(finding.sources[0].passage, claim);
+    assert.doesNotMatch(finding.line, /Vale|Abdullah/u);
+    return finding.line;
+  }
+  assert.match(line('World Athletics lists Mira Vale in the 400 m, 200 m, and 100 m.'), /World Athletics lists you in the 400 m, 200 m, and 100 m/u);
+  assert.match(line('The EDCON programme listed Vale Mira on a panel about campus clubs.', 'talk', 'Vale Mira'),
+    /the EDCON programme listed you on a panel about campus clubs/u);
+  assert.match(line('Mira Vale previously served as Deputy Director at Harbour Arts.', 'employer'), /you previously served as Deputy Director at Harbour Arts/u);
+  assert.match(line('Mira Vale describes working as a programme manager at Harbour Arts.'), /you describe working as a programme manager/u);
+  const card = line('Mira Vale, Chief Operating Officer ASEAN at MISUMI.AI | TGB', 'employer');
+  assert.match(card, /Chief Operating Officer ASEAN at MISUMI\.AI/u);
+  assert.doesNotMatch(card, /at TGB/u);
+  assert.match(line('Mira Vale - Co-Founder | Stackforce', 'project'), /Co-Founder \| Stackforce/u);
+  assert.match(line('Mira Vale | AI Tinkerers Singapore Member'), /membership listing for AI Tinkerers Singapore/u);
+  assert.match(line('Our team showcased a robot at Harbour Festival. | Mira Vale', 'project'), /Our team showcased a robot at Harbour Festival/u);
+  assert.match(line('Mira Vale Bin Abdullah spoke at a workshop.', 'talk'), /speaking credit might be yours/u);
 });

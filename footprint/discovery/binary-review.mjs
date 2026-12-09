@@ -2,6 +2,7 @@ import { publicClueTitle } from './context-credit.mjs';
 import { claimId, normaliseClaim } from './discover.mjs';
 import { permitsDirectAttribution, rankIdentityCandidates } from './evidence-ranking.mjs';
 import { urlKey } from './provider.mjs';
+import { findingLine, npcVoice, questionLine } from './npc-dialogue.mjs';
 
 export function binaryAnswer(value) {
   const word = typeof value === 'string' ? value.trim().toLowerCase() : '';
@@ -102,21 +103,17 @@ function propositions(groups, name) {
     Number(a.proposition.kind === 'credit') - Number(b.proposition.kind === 'credit'));
 }
 
-function spokenQuestion(name, { relation, text, predicate }) {
-  const topics = {
-    work: `worked with ${text}`, project: `worked on ${text}`, study: `studied at ${text}`,
-    event: `took part in ${text}`, present: `presented ${text}`, found: `helped start ${text}`,
-    represented: `represented ${text}`,
-  };
-  return `${name}, you ${spokenPunctuation(topics[relation] ?? predicate)} ah?`;
+export function npcQuestion(proposition, options) {
+  return questionLine(proposition, npcVoice(options));
 }
 
-const spokenPunctuation = text => text.replace(/\s*\u2014\s*/gu, ', ');
-
-export async function nextIdentityQuestion(result, name, decisions = [], { displayName = name, mode = 'live', ask, signal, groups: suppliedGroups, nameVariants } = {}) {
+export async function nextIdentityQuestion(result, name, decisions = [], { displayName = name, firstName, mode = 'live', ask, signal, groups: suppliedGroups, nameVariants } = {}) {
   const groups = candidates(result, name, mode, decisions, suppliedGroups, undefined, nameVariants).filter(row => !row.mismatch).map(row => row.group);
   if (decisions.length === 2 || groups.length < 2) return null;
-  const options = propositions(groups, name);
+  const voice = npcVoice({ firstName, displayName, nameVariants: [name, ...(nameVariants ?? []),
+    ...groups.flatMap(group => group.rows.map(row => row.matchedName))] });
+  const options = propositions(groups, name).filter(({ proposition }) =>
+    voice.canSay(proposition.kind === 'credit' ? proposition.predicate : proposition.text));
   if (!options.length) return null;
   const shortlist = options.filter(option => option.split === options[0].split).slice(0, 6);
   let chosen = 0, origin = 'fallback';
@@ -131,43 +128,23 @@ export async function nextIdentityQuestion(result, name, decisions = [], { displ
   }
   signal?.throwIfAborted();
   const { proposition } = shortlist[chosen];
-  const question = spokenQuestion(displayName, proposition);
+  const question = questionLine(proposition, voice);
   return { question, proposition, origin };
 }
 
-const secondPerson = new Map(Object.entries({
-  is: 'are', was: 'were', has: 'have', leads: 'lead', works: 'work', lists: 'list',
-  serves: 'serve', teaches: 'teach', writes: 'write', researches: 'research',
-}));
-
-function spokenFinding(row, name, displayName, direct) {
-  // NPC lines paraphrase the credit. Exact original wording stays in sources.
-  const statement = row.passage.replace(/[.!]+$/u, '');
-  if (statement.slice(0, name.length).toLowerCase() === name.toLowerCase()) {
-    const predicate = statement.slice(name.length).trimStart();
-    const first = /^[a-z]+\b/iu.exec(predicate)?.[0];
-    if (first && (secondPerson.has(first) || /(?:ed|en|nt)$/iu.test(first) ||
-      ['built', 'wrote', 'spoke', 'took', 'won', 'gave', 'led', 'ran', 'made', 'co'].includes(first))) {
-      const spoken = (secondPerson.get(first) ?? first) + predicate.slice(first.length);
-      return direct ? `${displayName}, this source says you ${spoken} leh.` :
-        `${displayName}, if this write-up is about you, you ${spoken} leh.`;
-    }
-  }
-  return direct ? `${displayName}, this looks like your public credit leh. ${row.passage}` :
-    `${displayName}, this could be your public credit leh. ${row.passage}`;
-}
-
-function findingFor(row, name, displayName, direct) {
+function findingFor(row, name, voice, direct) {
   const page = urlKey(row.sources[0].url) ?? row.sources[0].url;
   return { id: claimId('finding', page + ' ' + row.passage), category: row.category,
-    claim: row.passage, sources: row.sources, line: spokenPunctuation(spokenFinding(row, row.matchedName ?? name, displayName, direct)),
+    claim: row.passage, sources: row.sources, line: findingLine(row, row.matchedName ?? name, voice, direct),
     ...(row.matchedName && { matchedName: row.matchedName }),
     attribution: direct ? 'direct' : 'provisional' };
 }
 
-export function reviewPublicEvidence(result, name, decisions = [], { displayName = name, mode = 'live', groups, nameVariants } = {}) {
+export function reviewPublicEvidence(result, name, decisions = [], { displayName = name, firstName, mode = 'live', groups, nameVariants } = {}) {
   const unlinkedCopies = [];
   const ranked = candidates(result, name, mode, decisions, groups, unlinkedCopies, nameVariants);
+  const voice = npcVoice({ firstName, displayName, nameVariants: [name, ...(nameVariants ?? []),
+    ...ranked.flatMap(({ group }) => group.rows.map(row => row.matchedName))] });
   const remaining = ranked.filter(row => !row.mismatch);
   const winner = remaining[0]?.group;
   const findings = [], filteredOut = [];
@@ -175,7 +152,7 @@ export function reviewPublicEvidence(result, name, decisions = [], { displayName
     for (const row of group.rows) {
       const direct = group === winner && remaining.length === 1 && row.verified && permitsDirectAttribution(row, group, name) && decisions.some(decision =>
         decision.answer === 'yes' && carries({ rows: [row] }, decision.proposition, name));
-      const finding = findingFor(row, name, displayName, direct);
+      const finding = findingFor(row, name, voice, direct);
       if (group === winner) findings.push(finding);
       else {
         const number = mismatch && decisions.indexOf(mismatch) + 1;
@@ -187,9 +164,9 @@ export function reviewPublicEvidence(result, name, decisions = [], { displayName
     }
   }
   for (const row of unlinkedCopies) {
-    filteredOut.push({ ...findingFor(row, name, displayName, false),
+    filteredOut.push({ ...findingFor(row, name, voice, false),
       reason: 'This copy repeats a credit shared by several profiles. Its source does not establish which profile it belongs to.' });
   }
-  const questions = decisions.map(({ question, answer }) => ({ question, answer }));
+  const questions = decisions.map(({ proposition, answer }) => ({ question: questionLine(proposition, voice), answer }));
   return { findings, filteredOut, questions };
 }

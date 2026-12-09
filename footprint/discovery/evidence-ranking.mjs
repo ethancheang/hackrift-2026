@@ -1,4 +1,5 @@
 import { rankSources } from './ranking.mjs';
+import { findingLine, npcVoice } from './npc-dialogue.mjs';
 import { affiliationCategory, isAffiliationCategory } from './affiliation.mjs';
 import { fictionalSource } from './fictional-discovery.mjs';
 import { clueWords, publicClue } from './context-credit.mjs';
@@ -202,22 +203,21 @@ export function permitsDirectAttribution(row, group, name) {
     other.matchedName?.toLowerCase() === name.toLowerCase()));
 }
 
-export function selectFindings(ranked, name) {
+export function selectFindings(ranked, name, { firstName, displayName = name, nameVariants = [] } = {}) {
   const [winner, runnerUp] = ranked;
   if (!winner) return [];
   const unique = !runnerUp || winner.exact > runnerUp.exact;
+  const voice = npcVoice({ firstName, displayName, nameVariants: [name, ...nameVariants,
+    ...ranked.flatMap(group => group.rows.map(row => row.matchedName))] });
   // On multi-person pages, only rows matching the strongest set of clues can
   // speak for the candidate. Other credits can belong to a namesake.
   const best = winner.rows[0];
   const relevant = winner.rows.filter(row => row.exact >= best.exact &&
     best.scores.every((score, index) => row.scores[index] >= score));
-  return relevant.slice(0, 3).map((row, index) => {
+  return relevant.slice(0, 3).map(row => {
     const direct = row.verified && unique && row.exact > 0 && row.exact === row.scores.length &&
       permitsDirectAttribution(row, winner, name);
-    const quote = '“' + row.passage + '”';
-    const introductions = ['I spotted your name in the credits. ', 'This bit about your work caught my eye. ', 'Oh, and you got a mention here too. '];
-    const line = direct ? name + ', ' + introductions[index] + quote :
-      'I found a source that mentions ' + name + '. It says, ' + quote;
+    const line = findingLine(row, row.matchedName ?? name, voice, direct);
     const page = urlKey(row.sources[0].url) ?? row.sources[0].url;
     return { id: claimId('finding', page + ' ' + row.passage),
       category: row.category, claim: row.passage, line, sources: row.sources, attribution: direct ? 'direct' : 'provisional',
