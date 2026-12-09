@@ -195,64 +195,60 @@ test('a matching search preview without a named original yields no question or r
     ['complete', null, 'no-supported-findings', []]);
 });
 
-for (const nameOrder of ['given-first', 'family-first']) {
-  test(nameOrder + ' reaches every query, question, original, and reveal', async () => {
-    const givenName = 'Mira Jo-Anne', familyName = 'de O’Vale';
-    const givenFirst = givenName + ' ' + familyName, familyFirst = familyName + ' ' + givenName;
-    const expected = nameOrder === 'given-first' ? givenFirst : familyFirst;
-    const reverse = nameOrder === 'given-first' ? familyFirst : givenFirst;
-    const sources = new Map(['Lantern Loop', 'Paper Atlas', 'Reed House'].map((activity, i) =>
-      [publicUrl(i + 1), expected + ' presented ' + activity + ' at the Harbour Showcase.']));
-    sources.set(publicUrl(4), reverse + ' presented Glass Theatre at the Harbour Showcase.');
-    const queries = [];
-    const play = createSearchSession({ givenName, familyName, nameOrder, consent: true,
-      createDiscovery: (identity, options) => createGuidedDiscovery(identity, { ...options,
-        search: async query => {
-          queries.push(query);
-          return [...sources.keys()].map(url => ({ url, title: expected + ' exhibition programme' }));
-        },
-        read: async url => sources.get(url),
-        ask: async (_instruction, data) => {
-          if (data.options) return { option: 0 };
-          if (data.pages) return { selections: [{ page: 0, excerpt: 0, category: 'project' }] };
-          return { supportedIds: data.findings.map(row => row.id) };
-        },
-      }),
-    });
-    play.start();
-    const first = await play.waitForInput();
-    assert.equal(first.name, expected);
-    assert.ok(first.prompt.question.includes(expected));
-    assert.match(first.prompt.question, /Lantern Loop/u);
-    assert.ok(play.answer(first.prompt.id, 'no'));
-    const second = await play.waitForInput();
-    assert.equal(queries.length, 4);
-    assert.equal(second.prompt.number, 2);
-    assert.ok(second.prompt.question.includes(expected));
-    assert.match(second.prompt.question, /Paper Atlas/u);
-    assert.ok(play.answer(second.prompt.id, 'yes'));
-    const result = await play.waitForInput();
-    assert.equal(result.status, 'complete');
-    assert.equal(queries.length, 5);
-    assert.ok(queries.every(query => query.includes('"' + expected + '"') && !query.includes(reverse)));
-    assert.match(result.findings[0].line, /Paper Atlas/u);
-    const audit = play.reviewEvidence();
-    assert.deepEqual(audit.questions.map(q => q.answer), ['no', 'yes']);
-    assert.equal(audit.filteredOut.length, 2);
-    assert.equal(audit.findings.length, 1);
-    for (const row of [...audit.findings, ...audit.filteredOut]) {
-      assert.ok(row.line.includes(expected));
-      assert.ok(row.sources.every(source => source.passage.includes(expected) && source.url !== publicUrl(4)));
-    }
+test('a legacy two-field search binds its name to every question and sourced reveal', async () => {
+  const givenName = 'Mira Jo-Anne', familyName = 'de O’Vale';
+  const expected = givenName + ' ' + familyName, reverse = familyName + ' ' + givenName;
+  const sources = new Map(['Lantern Loop', 'Paper Atlas', 'Reed House'].map((activity, i) =>
+    [publicUrl(i + 1), expected + ' presented ' + activity + ' at the Harbour Showcase.']));
+  sources.set(publicUrl(4), reverse + ' presented Glass Theatre at the Harbour Showcase.');
+  const queries = [];
+  const play = createSearchSession({ givenName, familyName, consent: true,
+    createDiscovery: (identity, options) => createGuidedDiscovery(identity, { ...options,
+      search: async query => {
+        queries.push(query);
+        return [...sources.keys()].map(url => ({ url, title: expected + ' exhibition programme' }));
+      },
+      read: async url => sources.get(url),
+      ask: async (_instruction, data) => {
+        if (data.options) return { option: 0 };
+        if (data.pages) return { selections: [{ page: 0, excerpt: 0, category: 'project' }] };
+        return { supportedIds: data.findings.map(row => row.id) };
+      },
+    }),
   });
-}
+  play.start();
+  const first = await play.waitForInput();
+  assert.equal(first.name, expected);
+  assert.ok(first.prompt.question.includes(expected));
+  assert.match(first.prompt.question, /Lantern Loop/u);
+  assert.ok(play.answer(first.prompt.id, 'no'));
+  const second = await play.waitForInput();
+  assert.equal(queries.length, 4);
+  assert.equal(second.prompt.number, 2);
+  assert.ok(second.prompt.question.includes(expected));
+  assert.match(second.prompt.question, /Paper Atlas/u);
+  assert.ok(play.answer(second.prompt.id, 'yes'));
+  const result = await play.waitForInput();
+  assert.equal(result.status, 'complete');
+  assert.equal(queries.length, 5);
+  assert.ok(queries.every(query => query.includes('"' + expected + '"') && !query.includes(reverse)));
+  assert.match(result.findings[0].line, /Paper Atlas/u);
+  const audit = play.reviewEvidence();
+  assert.deepEqual(audit.questions.map(q => q.answer), ['no', 'yes']);
+  assert.equal(audit.filteredOut.length, 2);
+  assert.equal(audit.findings.length, 1);
+  for (const row of [...audit.findings, ...audit.filteredOut]) {
+    assert.ok(row.line.includes(expected));
+    assert.ok(row.sources.every(source => source.passage.includes(expected) && source.url !== publicUrl(4)));
+  }
+});
 
 test('a permutation and a shortened query can surface the same full byline without attributing a namesake', async () => {
-  const full = 'Mira Jo Vale', short = 'Mira Vale';
+  const full = 'Vale Mira Jo', short = 'Mira Vale';
   const credit = full + ' built Lantern Loop for the Harbour Showcase.';
   const urls = [publicUrl(1), publicUrl(2)];
   const play = createSearchSession({
-    firstName: 'Mira', middleName: 'Jo', lastName: 'Vale', nameOrder: 'family-first', consent: true,
+    firstName: 'Mira', middleName: 'Jo', lastName: 'Vale', consent: true,
     createDiscovery: (identity, options) => createGuidedDiscovery(identity, {
       ...options,
       async search(query) {
@@ -268,7 +264,7 @@ test('a permutation and a shortened query can surface the same full byline witho
   play.start();
   const state = await play.waitForInput();
   assert.equal(state.status, 'complete');
-  assert.equal(state.name, 'Vale Mira Jo');
+  assert.equal(state.name, 'Mira Jo Vale');
   assert.equal(state.findings.length, 1);
   assert.ok(state.findings[0].line.includes(state.name));
   const [source] = state.findings[0].sources;

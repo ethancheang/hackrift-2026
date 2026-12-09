@@ -20,7 +20,7 @@ test('the notebook bridge handles stale replies, per-finding review, and ending 
   const partial = await send({ action: 'start', mode: 'live', consent: true, name: 'Mira Vale', givenName: 'Mira' });
   assert.match(partial.error, /family name/u);
   const { state: first } = await send({ action: 'start', mode: 'fictional',
-    givenName: 'Vale', familyName: 'Mira', nameOrder: 'family-first' });
+    firstName: 'Mira', lastName: 'Vale', nameOrder: 'family-first' });
   assert.equal(first.name, 'Mira Vale');
   assert.ok(first.prompt.question.includes(first.name));
   assert.equal(first.prompt.number, 1);
@@ -42,7 +42,7 @@ test('the notebook bridge handles stale replies, per-finding review, and ending 
   assert.equal((await send({ action: 'end' })).state.status, 'ended');
   assert.equal((await send({ action: 'review', reviews })).ok, false);
   const reversed = await send({ action: 'start', mode: 'fictional',
-    givenName: 'Mira', familyName: 'Vale', nameOrder: 'family-first' });
+    firstName: 'Vale', lastName: 'Mira' });
   assert.equal(reversed.state.name, 'Vale Mira');
   assert.equal(reversed.state.prompt, null);
   assert.deepEqual(reversed.state.findings, []);

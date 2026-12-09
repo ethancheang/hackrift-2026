@@ -3,8 +3,8 @@ import test from 'node:test';
 import { containsFullName, discoveryName, discoveryNameVariants, discoverySearchNames, findingNamesSubject, matchedFullName } from './full-name.mjs';
 
 test('first, middle, and last fields generate complete permutations and separate shortened leads', () => {
-  const input = { firstName: 'Mira Jo', middleName: 'K.', lastName: 'de O’Vale', nameOrder: 'family-first' };
-  assert.equal(discoveryName(input), 'de O’Vale Mira Jo K.');
+  const input = { firstName: 'Mira Jo', middleName: 'K.', lastName: 'de O’Vale' };
+  assert.equal(discoveryName(input), 'Mira Jo K. de O’Vale');
   const { full, leads } = discoverySearchNames(input);
   assert.equal(full[0], discoveryName(input));
   assert.deepEqual(new Set(full), new Set(['de O’Vale Mira Jo K.', 'de O’Vale K. Mira Jo', 'K. de O’Vale Mira Jo',
@@ -18,27 +18,26 @@ test('first, middle, and last fields generate complete permutations and separate
   assert.deepEqual(discoveryNameVariants({ name: 'Mira Jo Vale' }), ['Mira Jo Vale']);
   assert.throws(() => discoveryName({ ...input, givenName: 'Mira Jo' }), /one set/u);
   assert.throws(() => discoveryName({ ...input, middleName: 'K" or' }), /middle name/u);
-  assert.equal(matchedFullName('A credit for DE O’VALE Mira Jo K.', full[0]), 'DE O’VALE Mira Jo K.');
+  assert.equal(matchedFullName('A credit for DE O’VALE Mira Jo K.', 'de O’Vale Mira Jo K.'), 'DE O’VALE Mira Jo K.');
 });
 
-test('structured names retain every part in the selected public order', () => {
+test('structured names retain every part and legacy full-name input still works', () => {
   const names = { givenName: 'Zoë Jean-Luc', familyName: 'de O’Reed' };
   assert.equal(discoveryName(names), 'Zoë Jean-Luc de O’Reed');
-  assert.equal(discoveryName({ ...names, nameOrder: 'family-first' }), 'de O’Reed Zoë Jean-Luc');
+  assert.equal(discoveryName({ ...names, nameOrder: 'family-first' }), discoveryName(names));
   assert.equal(discoveryName({ ...names, name: ' Zoe\u0308   Jean-Luc de O’Reed ' }), 'Zoë Jean-Luc de O’Reed');
   assert.equal(discoveryName({ givenName: 'Kit (Mei Lin)', familyName: 'Vale' }), 'Kit (Mei Lin) Vale');
   assert.equal(discoveryName({ givenName: 'Mira', familyName: 'A/P Vale' }), 'Mira A/P Vale');
   assert.equal(discoveryName({ givenName: 'Moonlit', familyName: '' }), 'Moonlit');
-  assert.equal(discoveryName({ givenName: 'Moonlit', familyName: '', nameOrder: 'family-first' }), 'Moonlit');
   assert.equal(discoveryName({ name: '  Legacy Name  ' }), 'Legacy Name');
 });
 
 test('incomplete, contradictory, and unsafe name fields fail before search', () => {
   const fields = { givenName: 'Mira', familyName: 'Vale' };
-  for (const input of [{ givenName: 'Mira' }, { familyName: 'Vale' }, { ...fields, nameOrder: null },
-    { ...fields, nameOrder: 'automatic' }, { ...fields, name: 'Vale Mira' }, { ...fields, givenName: '"Mira' },
+  for (const input of [{ givenName: 'Mira' }, { familyName: 'Vale' },
+    { ...fields, name: 'Vale Mira' }, { ...fields, givenName: '"Mira' },
     { ...fields, familyName: 'Va\nle' }, { ...fields, givenName: '1234' }, { ...fields, familyName: null },
-    { ...fields, familyName: '   ' }, { name: 'Mira Vale', nameOrder: 'given-first' },
+    { ...fields, familyName: '   ' },
     { ...fields, familyName: 'a'.repeat(117) }]) {
     assert.throws(() => discoveryName({ name: 'Mira Vale', ...input }), /name/u);
   }

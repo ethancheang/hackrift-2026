@@ -33,8 +33,8 @@ export function createSearchSession(input) {
   const name = discoveryName(input, mode === 'fictional' ? exampleName : undefined);
   const identity = { name, profileUrl: '' };
   if (mode === 'live' && input.firstName !== undefined) {
-    const { firstName, middleName, lastName, nameOrder } = input;
-    Object.assign(identity, { firstName, middleName, lastName, nameOrder });
+    const { firstName, middleName, lastName } = input;
+    Object.assign(identity, { firstName, middleName, lastName });
   }
   const nameVariants = identity.firstName !== undefined ? discoveryNameVariants(identity) : undefined;
   const sessionId = randomUUID();

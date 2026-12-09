@@ -9,24 +9,20 @@ function namePhrase(value, label) {
 
 // Components stay whole, including compound family names and initials.
 function nameParts(input, defaultName) {
-  const { name, nameOrder, firstName, middleName, lastName, givenName, familyName } = input;
+  const { name, firstName, middleName, lastName, givenName, familyName } = input;
   const structured = [firstName, middleName, lastName].some(value => value !== undefined);
   const legacyParts = givenName !== undefined || familyName !== undefined;
-  if (!structured && !legacyParts && nameOrder === undefined) {
+  if (!structured && !legacyParts) {
     return { canonical: namePhrase(defaultName ?? name, 'name') };
   }
   if (structured && legacyParts) throw new TypeError('Use one set of name fields for this search.');
-  if (nameOrder !== undefined && !['given-first', 'family-first'].includes(nameOrder)) {
-    throw new TypeError('Choose given-first or family-first for the name order.');
-  }
   const first = namePhrase(structured ? firstName : givenName, structured ? 'first name' : 'given name');
   const middle = middleName === undefined || middleName === '' ? '' : namePhrase(middleName, 'middle name');
   const rawLast = structured ? lastName : familyName;
   const last = rawLast === '' ? '' : namePhrase(rawLast, structured ? 'last name' : 'family name');
-  const parts = nameOrder === 'family-first' ? [last, first, middle] : [first, middle, last];
-  const canonical = namePhrase(parts.filter(Boolean).join(' '), 'name');
+  const canonical = namePhrase([first, middle, last].filter(Boolean).join(' '), 'name');
   if (name !== undefined && namePhrase(name, 'name') !== canonical) {
-    throw new TypeError('The full name must match the name fields in the selected order.');
+    throw new TypeError('The full name must match the first, middle, and last name fields.');
   }
   return { canonical, ...(structured && { first, middle, last }) };
 }
