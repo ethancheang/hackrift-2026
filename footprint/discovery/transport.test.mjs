@@ -103,6 +103,18 @@ test('page fetch binds the source URL and strips Exa metadata', async () => {
 
 const limited = header => new Response(null, { status: 429, headers: header ? { 'Retry-After': header } : {} });
 
+test('hosted MCP account errors inside HTTP 200 use the same diagnostics and retries', async () => {
+  const denied = () => mcp('web_fetch_exa error (401): private provider message', true);
+  await assert.rejects(fetchExaPage('https://example.org/', { fetchImpl: denied }),
+    { code: 'exa-access-denied', message: 'Exa failed (HTTP 401).' });
+  const replies = [mcp('web_search_exa error (429): slow down', true), mcp('No results')];
+  const waits = [];
+  assert.deepEqual(await searchExa('example', {
+    fetchImpl: () => replies.shift(), wait: async ms => waits.push(ms),
+  }), []);
+  assert.deepEqual(waits, [1000]);
+});
+
 test('account failure reasons reach the discovery result without the provider response body', async () => {
   const url = 'https://example.org/';
   for (const [status, expected] of [[401, 'exa-access-denied'], [403, 'exa-access-denied'],

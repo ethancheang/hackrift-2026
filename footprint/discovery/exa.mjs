@@ -44,24 +44,32 @@ async function callExa(name, args, { signal, fetchImpl = fetch, now = Date.now, 
   };
   const key = process.env.EXA_API_KEY?.trim();
   if (key) request.headers['x-api-key'] = key;
-  let response;
+  let message, status;
   for (let attempt = 0; attempt <= retryIntervals.length; attempt++) {
     request.signal.throwIfAborted();
-    response = await fetchImpl(endpoint, request);
-    if (response.ok) break;
-    await response.body?.cancel();
-    if (response.status !== 429 || attempt === retryIntervals.length) break;
+    const response = await fetchImpl(endpoint, request);
+    status = response.status;
+    if (response.ok) {
+      message = rpcMessage(await response.text(), response.headers.get('content-type') ?? '');
+      if (!message.error && !message.result?.isError) break;
+      // Hosted MCP can return HTTP 200 even when Exa rejects the credentials.
+      const detail = message.error?.message ?? message.result?.content?.[0]?.text;
+      const match = typeof detail === 'string' && /^\w+_exa error \((\d{3})\):/u.exec(detail);
+      if (!match) throw new Error(`Exa could not complete ${name}.`);
+      status = Number(match[1]);
+    } else {
+      await response.body?.cancel();
+    }
+    if (status !== 429 || attempt === retryIntervals.length) break;
     const ms = rateLimitDelay(response.headers.get('retry-after'), now, retryIntervals[attempt]);
     if (ms > maxRetryWait) break;
     await wait(ms, undefined, { signal: request.signal });
   }
-  if (!response.ok) {
-    const error = new Error(`Exa failed (HTTP ${response.status}).`);
-    if (accountErrors[response.status]) error.code = accountErrors[response.status];
+  if (!message || message.error || message.result?.isError || status >= 400) {
+    const error = new Error(`Exa failed (HTTP ${status}).`);
+    if (accountErrors[status]) error.code = accountErrors[status];
     throw error;
   }
-  const message = rpcMessage(await response.text(), response.headers.get('content-type') ?? '');
-  if (message.error || message.result?.isError) throw new Error(`Exa could not complete ${name}.`);
   const content = message.result?.content;
   if (!Array.isArray(content)) throw new Error('Missing Exa result.');
   return content.filter(item => item.type === 'text').map(item => item.text);
