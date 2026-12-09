@@ -25,6 +25,19 @@ export function revealQueue(findings, locked = []) {
   const ids = new Set(locked);
   return ranked(findings.filter(f => !ids.has(f.id))).slice(0, 3).reverse();
 }
+// Replace the rejected slot so the stranger count stays put. The stand-in is the
+// highest-harm finding that is not already queued, locked, or answered "no".
+export function backfillQueue(queue, findings, { locked = [], skipped = [], index = 0 } = {}) {
+  if (index < 0 || index >= queue.length) return queue;
+  const used = new Set(locked);
+  for (const id of skipped) used.add(id);
+  for (const finding of queue) used.add(finding.id);
+  const next = ranked(findings).find(finding => !used.has(finding.id));
+  if (!next) return queue;
+  const filled = queue.slice();
+  filled.splice(index, 1, next);
+  return filled;
+}
 export function needsClarify(finding) {
   return finding.confidence < 0.7 && typeof finding.clarify === 'function';
 }
@@ -84,7 +97,7 @@ const element = (tag, text, className) => {
   if (className) node.className = className;
   return node;
 };
-export function showDebrief({ findings, answers = {}, prepared = false, locked = [], replay = false }) {
+export function showDebrief({ findings, answers = {}, prepared = false, locked = [], replay = false, spoken = null }) {
   if (typeof document === 'undefined') return;
   hideClarify();
   const result = document.getElementById('result');
@@ -116,15 +129,17 @@ export function showDebrief({ findings, answers = {}, prepared = false, locked =
     summary.textContent = `You chose to change ${change} and keep ${keep} public.${pending ? ` ${pending} still to choose.` : ''}`;
   };
   const queueIds = new Set(revealQueue(findings, lockedIds).map(f => f.id));
+  // `spoken` lists lines actually said, including a finding that filled a "no" slot.
+  // Without it, only an explicit yes or unsure on the original top three counts.
+  const spokenIds = spoken == null ? null : new Set(spoken);
   const more = document.getElementById('more');
   const cards = ranked(findings).map((finding, index) => {
     const isLocked = lockedIds.has(finding.id);
     const excluded = answers[finding.id] === 'no';
     const card = element('li', undefined, excluded || isLocked ? 'finding not-you' : 'finding');
-    // Only explicit answers establish encounter progress; queued does not mean spoken.
-    const spoken = queueIds.has(finding.id) && ['yes', 'unsure'].includes(answers[finding.id]);
+    const said = spokenIds ? spokenIds.has(finding.id) : queueIds.has(finding.id) && ['yes', 'unsure'].includes(answers[finding.id]);
     card.append(element('span', `#${index + 1} · harm ${finding.harm}/10`, 'rank'), element('h3', finding.fact),
-      element('small', isLocked ? 'Locked down · not counted' : excluded ? 'Not you · not counted' : spoken ? 'A stranger said this out loud' : 'Found, not said out loud', 'finding-status'));
+      element('small', isLocked ? 'Locked down · not counted' : excluded ? 'Not you · not counted' : said ? 'A stranger said this out loud' : 'Found, not said out loud', 'finding-status'));
     const bar = element('div', undefined, 'harm-bar'); bar.setAttribute('role', 'img'); bar.setAttribute('aria-label', `Potential harm: ${finding.harm} out of 10`);
     const fill = element('i'); fill.style.width = `${finding.harm * 10}%`; bar.append(fill);
     card.append(bar, element('p', `What you can do: ${finding.fix}`, 'fix'));
