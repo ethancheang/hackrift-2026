@@ -21,6 +21,8 @@
 
 A tagged photo, a shared hobby, or a workplace on a profile can connect details that appear on separate public pages. Breadcrumbs lets you explore what a stranger could learn about you and inspect the evidence yourself.
 
+Singapore recorded 37,308 scam cases and about S$913.1 million in losses in 2025. Reports of government official impersonation scams more than doubled from 2024. [Singapore Police Force annual brief](https://www.police.gov.sg/docs/spf/SPF/Advisories/Scams/Annual-Scam-and-Cybercrime-Brief-2025.pdf)
+
 ## How a run works
 
 ```mermaid
@@ -176,6 +178,8 @@ npm test
 | Public self-search | Exa reads public originals, and Adaption Gemma checks evidence and drafts dialogue |
 | Assets | Kenney CC0 characters and props; see [asset credits](breadcrumbs/assets/CREDITS.md) |
 | Tests | Node's built-in runner, `node --test`, through `npm test` |
+
+Demo video music is “Happy Beats / Business Moves Vol. 1” by Sascha Ende. [Ende.app](https://ende.app/en) · [CC BY 4.0](https://ende.app/en/standard-license)
 
 ## Privacy
 
