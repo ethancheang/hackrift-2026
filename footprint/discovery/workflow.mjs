@@ -3,15 +3,40 @@ import { askGemma } from './adaption.mjs';
 import { binaryAnswer, reviewPublicEvidence } from './binary-review.mjs';
 import { createExampleDiscovery, exampleName } from './fictional-discovery.mjs';
 import { createGuidedDiscovery } from './guided.mjs';
-import { discoveryName } from './full-name.mjs';
+import { discoveryName, discoveryNameVariants } from './full-name.mjs';
+import { urlKey } from './provider.mjs';
 
 export { fictionalSource } from './fictional-discovery.mjs';
+
+function bylineSearches(result, audit) {
+  // A result can appear under several queries even though its original is fetched once.
+  const sources = new Map([...audit.findings, ...audit.filteredOut].flatMap(finding =>
+    finding.sources.map(source => [urlKey(source.url), source.url])));
+  const urlsByQuery = new Map();
+  for (const { query, url } of result?.candidates ?? []) {
+    const source = sources.get(urlKey(url));
+    if (!source) continue;
+    if (!urlsByQuery.has(query)) urlsByQuery.set(query, new Set());
+    urlsByQuery.get(query).add(source);
+  }
+  return (result?.searches ?? []).filter(search => search.searchedName)
+    .map(({ searchedName, leadOnly, status, returned, query }) => ({
+      name: searchedName, leadOnly: Boolean(leadOnly), status, returned,
+      citedUrls: [...(urlsByQuery.get(query) ?? [])],
+    }));
+}
 
 export function createSearchSession(input) {
   const { consent, mode = 'live', ask = askGemma, createDiscovery } = input;
   if (!['live', 'fictional'].includes(mode)) throw new RangeError('Choose live or fictional mode.');
   if (mode === 'live' && consent !== true) throw new Error('Consent to search your own public footprint is required.');
   const name = discoveryName(input, mode === 'fictional' ? exampleName : undefined);
+  const identity = { name, profileUrl: '' };
+  if (mode === 'live' && input.firstName !== undefined) {
+    const { firstName, middleName, lastName, nameOrder } = input;
+    Object.assign(identity, { firstName, middleName, lastName, nameOrder });
+  }
+  const nameVariants = identity.firstName !== undefined ? discoveryNameVariants(identity) : undefined;
   const sessionId = randomUUID();
   const listeners = new Set();
   let status = 'idle', prompt = null, findings = [], reason = null;
@@ -42,7 +67,10 @@ export function createSearchSession(input) {
     if (status === 'ended') return;
     status = result?.status === 'complete' ? 'complete' : 'incomplete';
     if (status === 'incomplete') reason = result?.reason || 'provider-failed';
-    audit = reviewPublicEvidence(result ?? {}, name, result?.decisions ?? [], { mode });
+    audit = reviewPublicEvidence(result ?? {}, name, result?.decisions ?? [], { mode, nameVariants });
+    if (identity.firstName !== undefined) {
+      audit.bylineSearches = bylineSearches(result, audit);
+    }
     findings = audit.findings.slice(0, 3);
     if (!findings.length && !reason) reason = 'no-supported-findings';
     prompt = null;
@@ -60,7 +88,7 @@ export function createSearchSession(input) {
     status = 'searching';
     try {
       const create = createDiscovery ?? (mode === 'fictional' ? createExampleDiscovery : createGuidedDiscovery);
-      engine = create({ name, profileUrl: '' }, { identityMode: 'name-only', onQuestion: showQuestion, ask, sessionId });
+      engine = create(identity, { identityMode: 'name-only', onQuestion: showQuestion, ask, sessionId });
       Promise.resolve(engine.start()).then(searchFinished).catch(() => searchFinished(null));
     } catch {
       searchFinished(null);

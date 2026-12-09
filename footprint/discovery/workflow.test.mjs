@@ -247,6 +247,44 @@ for (const nameOrder of ['given-first', 'family-first']) {
   });
 }
 
+test('a permutation and a shortened query can surface the same full byline without attributing a namesake', async () => {
+  const full = 'Mira Jo Vale', short = 'Mira Vale';
+  const credit = full + ' built Lantern Loop for the Harbour Showcase.';
+  const urls = [publicUrl(1), publicUrl(2)];
+  const play = createSearchSession({
+    firstName: 'Mira', middleName: 'Jo', lastName: 'Vale', nameOrder: 'family-first', consent: true,
+    createDiscovery: (identity, options) => createGuidedDiscovery(identity, {
+      ...options,
+      async search(query) {
+        if (query.includes('"' + full + '"')) return [{ url: urls[0], title: full }];
+        if (query.includes('"' + short + '"')) return [{ url: urls[0], title: full }, { url: urls[1], title: short }];
+        return [];
+      },
+      read: async url => url === urls[0] ? credit : short + ' presented Paper Atlas at Harbour Arts.',
+      ask: async (_, data) => data.pages ? { selections: [{ page: 0, excerpt: 0, category: 'project' }] } :
+        { supportedIds: (data.findings ?? []).map(finding => finding.id) },
+    }),
+  });
+  play.start();
+  const state = await play.waitForInput();
+  assert.equal(state.status, 'complete');
+  assert.equal(state.name, 'Vale Mira Jo');
+  assert.equal(state.findings.length, 1);
+  assert.ok(state.findings[0].line.includes(state.name));
+  const [source] = state.findings[0].sources;
+  assert.equal(source.passage, credit);
+  assert.equal(source.matchedName, full);
+  const { bylineSearches } = play.reviewEvidence();
+  assert.deepEqual(new Set(bylineSearches.filter(search => !search.leadOnly).map(search => search.name)), new Set([
+    'Mira Jo Vale', 'Vale Mira Jo', 'Jo Mira Vale', 'Mira Vale Jo', 'Jo Vale Mira', 'Vale Jo Mira',
+  ]));
+  assert.ok(bylineSearches.some(search => search.name === short && search.leadOnly && search.returned === 2));
+  for (const name of [full, short]) {
+    assert.ok(bylineSearches.some(search => search.name === name && search.citedUrls.includes(urls[0])));
+  }
+  assert.ok(bylineSearches.every(search => !search.citedUrls.includes(urls[1])));
+});
+
 test('a live self-search requires explicit consent and a valid exact-phrase name', () => {
   assert.throws(() => createSearchSession({ mode: 'live', name }), /Consent/u);
   for (const badName of ['""', 'someone" else', 'line\nbreak', 'a'.repeat(121)]) {
