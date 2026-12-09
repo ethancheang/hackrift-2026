@@ -5,7 +5,7 @@ import { exaAccountFailure, fetchExaPage, searchExa } from './exa.mjs';
 import { createFixedProvider as createEvidenceProvider, urlKey } from './provider.mjs';
 import { scopedReviewCredits } from './review-passage.mjs';
 import { createLiveDiscovery } from './session.mjs';
-import { createRetrieval, independentQuery, publisher } from './retrieval.mjs';
+import { createRetrieval, independentQuery, openingPageLimit, publisher } from './retrieval.mjs';
 import { createIdentification } from './identify.mjs';
 import { publishedWorkCredit } from './work-credit.mjs';
 import { athleteBioCredit, athleticsCredit } from './athletics-credit.mjs';
@@ -21,7 +21,7 @@ class OriginalUnavailable extends Error {}
 
 export function createGuidedDiscovery(input, {
   search = searchExa, read = fetchExaPage, ask = askGemma, now = () => performance.now(),
-  sessionId = randomUUID(), identityMode = 'profile', onQuestion, shouldClarify = () => true, initialSearches, selfSearch = false, reviewFocus = 'all', requiredCountry,
+  sessionId = randomUUID(), identityMode = 'profile', onQuestion, shouldClarify = () => true, initialSearches, selfSearch = false, reviewFocus = 'all', requiredCountry, profileQuestions = selfSearch,
 } = {}) {
   const name = discoveryName(input);
   const namePlan = input.firstName !== undefined ? discoverySearchNames(input) : undefined;
@@ -30,7 +30,7 @@ export function createGuidedDiscovery(input, {
   const { profileUrl } = input;
   const identity = { name, profileUrl };
   const identify = identityMode === 'name-only'
-    ? createIdentification(name, onQuestion, 'live', multipleForms ? nameVariants : undefined, discoveryFirstName(input)) : null;
+    ? createIdentification(name, onQuestion, 'live', multipleForms ? nameVariants : undefined, discoveryFirstName(input), profileQuestions) : null;
   const confirmedUrls = validateConfirmedSourceUrls(input.confirmedSourceUrls);
   const { searches, candidates, retrieve, recordStatus } = createRetrieval({ identity, search, now, initialSearches, namePlan,
     confirmedSourceUrls: confirmedUrls, referenceSourceUrls: validateReferenceSourceUrls(input.referenceSourceUrls),
@@ -142,7 +142,7 @@ export function createGuidedDiscovery(input, {
       }
     }
     const provider = createEvidenceProvider({
-      evidence: new Map(), broad: true, pageLimit: 12, identityMode, ask: infer,
+      evidence: new Map(), broad: true, pageLimit: openingPageLimit(reviewFocus), identityMode, ask: infer,
       matchContext: identify ? () => activeHop ? '' : identify.context : undefined,
       reviewNamedCandidates: Boolean(identify), read: readOriginal,
       search: (_query, options) => retrieve(followUpQuery, options, followUpDisplay),
@@ -269,10 +269,7 @@ export function createGuidedDiscovery(input, {
       activeHop = planEvidenceHop(baseline, name, multipleForms ? nameVariants : undefined, identify.decisions);
       if (activeHop) {
         followUpQuery = activeHop.query;
-        followUpDisplay = { label: 'Grounded public activity', displayQuery: `"${activeHop.record.matchedName}" [public activity]`,
-          objective: reviewFocus === 'personal'
-            ? 'Find an original public caption, club programme, event result, or interview tying this person to the named activity. Look for another personal fact and an explicit link to the original profile.'
-            : 'Find original public programmes, reports, or publications that credit the named person for this activity. Prefer original results or explicit member links.' };
+        followUpDisplay = { label: 'Grounded public clue', displayQuery: `"${activeHop.record.matchedName}" [public clue]` };
         followUpEvidence.push(activeHop.record);
         await runPass();
       }

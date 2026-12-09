@@ -7,7 +7,8 @@ const actions = {
   project: /\b(?:built|created|designed|developed|launched|work(?:ed|ing|s)? on)\s+/giu,
   present: /\b(?:present(?:ed|ing|s)?|demonstrat(?:e|ed|ing)|showcas(?:e|ed|ing)|exhibit(?:ed|ing)?|gave a (?:talk|presentation) (?:on|about))\s+/giu,
   work: /\b(?:work(?:ed|ing|s)? (?:for|at|with)|intern(?:ed|ing)? (?:at|with)|employed by)\s+/giu,
-  study: /\b(?:studi(?:ed|es)|studying|study) at\s+/giu,
+  study: /\b(?:(?:studi(?:ed|es)|studying|study|enrolled) at|graduated from)\s+/giu,
+  member: /\b(?:(?:a member|part) of|play(?:ed|s)? for)\s+/giu,
   found: /\b(?:co[- ]?founded|founded|helped start|started|set up)\s+/giu,
   represented: /\b(?:represented|representing|spoke for)\s+/giu,
   win: /\b(?:won|winning|took home|winner (?:at|of))\s+/giu,
@@ -34,7 +35,7 @@ function matchesAction(text, relation, target) {
 }
 
 function repeatsProposition(text, p) {
-  if (p.kind === 'label') return matchesAction(text, p.relation, p.text);
+  if (p.kind === 'label' || p.kind === 'profile') return matchesAction(text, p.relation, p.text);
   const predicate = p.predicate || p.text;
   const original = normalise(predicate);
   if (includesPhrase(text, original)) return true;

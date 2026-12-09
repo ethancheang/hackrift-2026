@@ -224,7 +224,7 @@ test('a legacy two-field search binds its name to every question and sourced rev
   const givenName = 'Mira Jo-Anne', familyName = 'de O’Vale';
   const expected = givenName + ' ' + familyName, reverse = familyName + ' ' + givenName;
   const sources = new Map(['Lantern Loop', 'Paper Atlas', 'Reed House'].map((activity, i) =>
-    [publicUrl(i + 1), expected + ' presented ' + activity + ' at the Harbour Showcase.']));
+    [publicUrl(i + 1), expected + ' works at ' + activity + '.']));
   sources.set(publicUrl(4), reverse + ' presented Glass Theatre at the Harbour Showcase.');
   const queries = [];
   const play = createSearchSession({ givenName, familyName, consent: true, reviewFocus: 'all',
@@ -235,8 +235,8 @@ test('a legacy two-field search binds its name to every question and sourced rev
       },
       read: async url => localPage(url === publicUrl(4) ? reverse : expected, sources.get(url)),
       ask: async (_instruction, data) => {
-        if (data.options) return { option: 0 };
-        if (data.pages) return { selections: [{ page: 0, excerpt: 0, category: 'project' }] };
+        if (data.options) return { option: 0, wording: 1 };
+        if (data.pages) return { selections: [{ page: 0, excerpt: 0, category: 'employer' }] };
         return { supportedIds: data.findings.map(row => row.id) };
       },
     }),

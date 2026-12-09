@@ -14,7 +14,7 @@ const credit = (url, title) => {
   return { reviewedOriginal: true, category: 'project', claim, sources: [{ url, passage: claim }] };
 };
 
-test('the new roster collection uses hobby and social channels in both orders without self-disclosure queries', async () => {
+test('the new roster collection uses broad social and blog queries in both name orders', async () => {
   const queries = [];
   const evidence = await collectPublicWork({ firstName: 'Mira', lastName: 'Vale', hint: 'Example Employer' }, {
     reviewFocus: 'personal', search: async query => { queries.push(query); return []; },
@@ -22,11 +22,9 @@ test('the new roster collection uses hobby and social channels in both orders wi
   assert.deepEqual(evidence.bylineSearches.map(row => row.query), queries);
   assert.equal(evidence.reviewFocus, 'personal');
   for (const name of ['Mira Vale', 'Vale Mira']) {
-    assert.ok(queries.includes('"' + name + '" Instagram Singapore'));
-    assert.ok(queries.includes('"' + name + '" Facebook Singapore'));
-    assert.ok(queries.some(query => query.includes('"' + name + '" LinkedIn')));
+    for (const channel of ['Instagram', 'Facebook', 'LinkedIn', 'blog']) assert.ok(queries.includes('"' + name + '" ' + channel));
   }
-  assert.ok(queries.every(query => query.endsWith('Singapore') && !/birthday|family|email|employer/iu.test(query)));
+  assert.ok(queries.every(query => !/Singapore|birthday|family|email|employer/iu.test(query)));
 });
 
 test('reviewer-supplied Instagram examples are checked even with zero search hits, and cannot supply a missing credit', async t => {

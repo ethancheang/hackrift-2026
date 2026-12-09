@@ -228,7 +228,7 @@ test('broad search shares four distinct source searches and spends its read budg
   assert.deepEqual(calls.map(({ query }) => query.includes(identity.profileUrl)), [true, false, false, false, false]);
   assert.match(calls[4].query, /"River Robot"/);
   assert.equal(new Set(calls.slice(0, 4).map(c => c.query)).size, 4);
-  assert.ok(calls.slice(0, 4).some(c => /older|archive/i.test(c.query) && /mistake|regret/i.test(c.options.objective)));
+  assert.ok(calls.slice(0, 4).some(c => c.query.endsWith(' blog') && /signed writing/iu.test(c.options.objective)));
   assert.ok(guided.publishersRead >= 12);
   assert.equal(guided.candidates.length, 40);
   assert.ok(guided.candidates.some(c => c.status === 'deferred' && c.reason));
@@ -263,7 +263,7 @@ test('a broad search with no verified clue uses one independent follow-up withou
   assert.equal(new Set(calls).size, 5);
   assert.ok(calls[4].includes('"' + identity.name + '"'));
   assert.ok(!calls[4].includes(identity.profileUrl));
-  assert.match(calls[4], /first-person|transcript|retrospective/i);
+  assert.equal(calls[4], '"Demo Speaker" interview');
   assert.match(guided.note, /independent/i);
 });
 

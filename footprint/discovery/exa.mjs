@@ -3,12 +3,19 @@ import { instagramPostUrl } from './public-source.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const endpoint = 'https://mcp.exa.ai/mcp';
+const searchEndpoint = 'https://api.exa.ai/search';
 const retryIntervals = [1000, 2000];
 const maxRetryWait = 5000;
 const accountErrors = { 401: 'exa-access-denied', 402: 'exa-payment-required', 403: 'exa-access-denied', 429: 'exa-rate-limited' };
 
 export function exaAccountFailure(error) {
   return Object.values(accountErrors).includes(error?.code) ? error.code : null;
+}
+
+function exaHttpError(status) {
+  const error = new Error(`Exa failed (HTTP ${status}).`);
+  if (accountErrors[status]) error.code = accountErrors[status];
+  return error;
 }
 
 function rpcMessage(body, contentType) {
@@ -57,9 +64,7 @@ async function callExa(name, args, { signal, fetchImpl = fetch, now = Date.now, 
     await wait(ms, undefined, { signal: request.signal });
   }
   if (!message || message.error || message.result?.isError || status >= 400) {
-    const error = new Error(`Exa failed (HTTP ${status}).`);
-    if (accountErrors[status]) error.code = accountErrors[status];
-    throw error;
+    throw exaHttpError(status);
   }
   const content = message.result?.content;
   if (!Array.isArray(content)) throw new Error('Missing Exa result.');
@@ -77,13 +82,54 @@ function pagesFromText(text) {
   });
 }
 
-export async function searchExa(query, { numResults = 5, objective, onRelaxedQuery, ...options } = {}) {
+async function searchDomains(args, { signal, fetchImpl = fetch, now = Date.now, wait = delay }, onRelaxedQuery) {
+  const key = process.env.EXA_API_KEY?.trim();
+  if (!key) throw exaHttpError(401);
+  const deadline = AbortSignal.timeout(25000);
+  const request = { method: 'POST', redirect: 'error',
+    headers: { 'Content-Type': 'application/json', 'x-api-key': key },
+    body: JSON.stringify({ ...args, type: 'auto', contents: { highlights: { maxCharacters: 500 } } }),
+    signal: signal ? AbortSignal.any([signal, deadline]) : deadline };
+  let response;
+  for (let attempt = 0; attempt <= retryIntervals.length; attempt++) {
+    request.signal.throwIfAborted();
+    response = await fetchImpl(searchEndpoint, request);
+    if (response.ok) break;
+    await response.body?.cancel();
+    if (response.status !== 429 || attempt === retryIntervals.length) break;
+    const ms = rateLimitDelay(response.headers.get('retry-after'), now, retryIntervals[attempt]);
+    if (ms > maxRetryWait) break;
+    await wait(ms, undefined, { signal: request.signal });
+  }
+  if (!response.ok) throw exaHttpError(response.status);
+  const data = await response.json();
+  if (!Array.isArray(data?.results)) throw new Error('Missing Exa search results.');
+  if (data.notices?.some(notice => notice.code === 'RESTRICTIONS_RELAXED')) {
+    onRelaxedQuery?.();
+    return [];
+  }
+  return data.results.flatMap(row => {
+    const host = URL.parse(row?.url)?.hostname.toLowerCase();
+    if (!host || !args.includeDomains.some(domain => host === domain || host.endsWith('.' + domain))) return [];
+    const text = Array.isArray(row.highlights) ? row.highlights.filter(part => typeof part === 'string').join('\n') : '';
+    return [{ url: row.url, title: typeof row.title === 'string' ? row.title : '', text }];
+  }).slice(0, args.numResults);
+}
+
+export async function searchExa(query, { numResults = 5, objective, onRelaxedQuery, includeDomains, ...options } = {}) {
   if (typeof query !== 'string' || !query.trim() || query.length > 2000) throw new Error('Invalid Exa query.');
   if (!Number.isInteger(numResults) || numResults < 1 || numResults > 10) throw new Error('Invalid Exa result limit.');
   const args = { query, numResults };
   if (objective !== undefined) {
     if (typeof objective !== 'string' || !objective.trim() || objective.length > 4096) throw new Error('Invalid Exa objective.');
     args.objective = objective;
+  }
+  if (includeDomains !== undefined) {
+    if (!Array.isArray(includeDomains) || !includeDomains.length || includeDomains.some(domain =>
+      typeof domain !== 'string' || !/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/iu.test(domain))) {
+      throw new Error('Exa platform searches need plain domain names.');
+    }
+    return searchDomains({ ...args, includeDomains: includeDomains.map(domain => domain.toLowerCase()) }, options, onRelaxedQuery);
   }
   const content = await callExa('web_search_exa', args, options);
   // The hosted service can return other pages after dropping a quoted name

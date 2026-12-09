@@ -1,8 +1,9 @@
 import { claimId, eligiblePublicPassage, normaliseClaim } from './discover.mjs';
 import { profileKey } from './profile.mjs';
 import { publicSourceUrl } from './public-source.mjs';
+import { signedAffiliation } from './affiliation.mjs';
 
-const action = /^I (?:currently |recently |previously |also )?(?:am (?:a|an|the) |(?:work(?:ed)?|interned|teach|taught|studied|graduated|volunteer(?:ed)?|serve(?:d)?|presented|built|created|designed|developed|founded|co-founded|led|organised|launched|published|wrote|completed|joined|won|participated|attended|enjoy|play)\b)/iu;
+const action = /^I (?:currently |recently |previously |also )?(?:(?:am|was) (?:(?:a|an|the) |(?:studying|enrolled|part of)\b)|(?:work(?:ed)?|interned|teach|taught|study|studied|graduated|volunteer(?:ed)?|serve(?:d)?|presented|built|created|designed|developed|founded|co-founded|led|organised|launched|published|wrote|completed|joined|won|participated|attended|enjoy|play(?:ed)?)\b)/iu;
 const section = /^(?:#{1,6}\s*)?(?:About|Summary)\s*$/iu;
 const sectionEnd = /^(?:#{1,6}\s|activity\b|experience\b|education\b|recommendations?\b|comments?\b|reposts?\b|people also viewed\b)/iu;
 const regionOnly = /^I (?:currently )?(?:work in Singapore|am (?:a |an )?(?:Singaporean|(?:Singapore[- ]based )?resident)(?: (?:of|in) Singapore)?)[.!]?$/iu;
@@ -50,7 +51,8 @@ export function linkedInStatements(text, name, url) {
   for (const paragraph of body.slice(0, 4)) {
     if (sectionEnd.test(paragraph) || !/^I\s/iu.test(paragraph)) break;
     for (const sentence of paragraph.split(/(?<=[.!?])\s+(?=[\p{Lu}“"])/u)) {
-      if (!action.test(sentence) || regionOnly.test(sentence) || !eligiblePublicPassage(sentence) || /[!?]|\b(?:asked|said|told) me to\b/iu.test(sentence)) continue;
+      const excerpt = sentence.length < 18 && signedAffiliation(sentence, name) ? name + ' ' + sentence : sentence;
+      if (!action.test(sentence) || regionOnly.test(sentence) || !eligiblePublicPassage(excerpt) || /[!?]|\b(?:asked|said|told) me to\b/iu.test(sentence)) continue;
       const statement = sentence.trim();
       if (findings.has(normaliseClaim(statement))) continue;
       const claim = name + ' wrote, “' + statement + '”';

@@ -91,7 +91,7 @@ test('name-only playtest follows a bounded pair of owned originals, and reveals 
     session.start();
     const state = await session.waitForInput();
     assert.deepEqual(reads, [bio, post, blocked]);
-    assert.ok(searches.every(query => query.includes('Singapore')));
+    assert.ok(searches.every(query => !query.includes('Singapore')));
     assert.equal(state.status, 'incomplete');
     assert.ok(state.findings.some(row => row.sources.some(source => source.url === post) && row.claim.includes('playing chess')));
     assert.ok(!JSON.stringify(state.findings).includes('Pacific Championship'));

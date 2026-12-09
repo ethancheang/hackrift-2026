@@ -38,7 +38,7 @@ test('one athletics hop keeps independently linked results, filters namesakes, a
   const result = await run.start();
   assert.equal(result.status, 'complete');
   assert.equal(queries.length, 5);
-  assert.match(queries.at(-1), /"Mira VALE" "400m".*race results/iu);
+  assert.match(queries.at(-1), /^"Mira VALE" "400m"$/iu);
   assert.equal(reads.length, 5);
   assert.equal(result.decisions, undefined);
   const review = reviewPublicEvidence(result, name);
@@ -56,7 +56,7 @@ test('an exact-name member biography can lead to a race search but sport alone c
   const result = await run.start();
   assert.equal(result.status, 'complete');
   assert.equal(queries.length, 5);
-  assert.ok(queries.at(-1).includes('race competition results'));
+  assert.match(queries.at(-1), /^"Mira Vale" "track and field athlete"$/iu);
   assert.equal(result.followUpEvidence[0].sourceUrl, biography);
   const review = reviewPublicEvidence(result, name);
   assert.ok(review.findings.some(row => row.sources[0].url === biography && !row.playerConfirmedSource));

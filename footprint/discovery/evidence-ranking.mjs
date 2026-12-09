@@ -1,6 +1,6 @@
 import { rankSources } from './ranking.mjs';
 import { findingLine, npcVoice } from './npc-dialogue.mjs';
-import { affiliationCategory, isAffiliationCategory } from './affiliation.mjs';
+import { isAffiliationCategory, namedAffiliation } from './affiliation.mjs';
 import { fictionalSource } from './fictional-discovery.mjs';
 import { clueWords, publicClue } from './context-credit.mjs';
 import { claimId, isPublicFindingCategory, normaliseClaim } from './discover.mjs';
@@ -66,7 +66,8 @@ export function collectCandidates(arm, name, mode, nameVariants) {
     const { passage } = credit;
     const byline = enhanced ? matchedFullName(passage, variant) : null;
     if (enhanced && (!byline || variants.some(other => other !== variant && containsFullName(passage, other)))) return;
-    const relationship = published?.category === 'employer' ? 'employer' : affiliationCategory(passage, variant);
+    const affiliation = namedAffiliation(passage, variant);
+    const relationship = published?.category === 'employer' ? 'employer' : affiliation?.category;
     if (isAffiliationCategory(category) && category !== relationship) return;
     if (!verified && !relationship && !publicActivity.test(passage)) return;
     // Review-only originals already contain a safe, plain-text excerpt. Their
@@ -82,7 +83,7 @@ export function collectCandidates(arm, name, mode, nameVariants) {
     if (!groups.has(group)) groups.set(group, { profile, rows: new Map() });
     const rows = groups.get(group).rows;
     const key = normaliseClaim(passage);
-    if (!rows.has(key)) rows.set(key, { passage, category: category ?? relationship ?? 'public-mention', verified, sources: [],
+    if (!rows.has(key)) rows.set(key, { passage, category: category ?? (relationship === 'membership' ? 'community' : relationship) ?? 'public-mention', verified, sources: [],
       ...(byline && { matchedName: byline }), ...(byline && profile && { memberUrl: profile }) });
     const row = rows.get(key);
     row.verified ||= verified;

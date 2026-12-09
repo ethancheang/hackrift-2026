@@ -23,14 +23,14 @@ flowchart TD
 
     player -->|"First, optional middle, and last name plus consent"| p1
     p1 -->|"Session and complete name variants"| p2
-    p2 -->|"Singapore-focused queries and original URLs"| exa
+    p2 -->|"Broad name queries and original URLs"| exa
     exa -->|"Search hits, page text, or access failure"| p2
     p2 -->|"Eligible named excerpts"| gemma
     gemma -->|"Claim selections and evidence checks"| p2
     p2 -->|"Named credits, country evidence, citations, and coverage"| session
     session -->|"Named credits, candidate sources, and country evidence"| p3
-    p3 -->|"Candidate public clues when ambiguous"| gemma
-    gemma -->|"Selected question topic"| p3
+    p3 -->|"Candidate profiles and supported affiliations"| gemma
+    gemma -->|"Selected affiliation and Singlish wording"| p3
     p3 -->|"Up to two yes/no identity questions"| player
     player -->|"Yes/no answers"| p3
     p3 -->|"Grounded activity or linked social original"| p2
@@ -77,9 +77,9 @@ The browser uses its speech synthesiser when remote audio is unavailable. Its de
 ## Run a local review
 
 1. Use Node.js 24.18.0 and a Python 3 Jupyter kernel with IPython. For a new Python environment, run `python -m pip install jupyterlab ipykernel`. Open the notebook from the checkout in VS Code or run `python -m jupyterlab live_search.ipynb` from the repository root.
-2. For live use, set `EXA_API_KEY` and `ADAPTION_API_KEY` in the environment or copy the adjacent `.env.example` to `.env.local` and enter your keys there. Exa receives the quoted name and public search terms. An Exa key uses your account’s allowance. Keyless requests share the free service limit. Adaption’s `gemma-4-26b-a4b-it` receives the eligible public options for a question and the evidence needed for selection and grounding. Access and free allowances depend on the providers. Use an account with charging disabled for free-only runs.
+2. For live use, set `EXA_API_KEY` and `ADAPTION_API_KEY` in the environment or copy the adjacent `.env.example` to `.env.local` and enter your keys there. Platform searches require the Exa key and use your account’s allowance. Exa receives the quoted name and public search terms. Adaption’s `gemma-4-26b-a4b-it` receives the eligible public options for a question and the evidence needed for selection and grounding. Access and free allowances depend on the providers. Use an account with charging disabled for free-only runs.
 3. Choose `MODE = "live"`. Enter `FIRST_NAME`, optional `MIDDLE_NAME`, and `LAST_NAME`. Keep compound names together in their field. When you enter a first name at runtime, press Enter to skip the middle name. A single-name user can also leave the last name blank. Select **Run All** and check the full search name before giving consent. The NPC addresses you by your first name, including every part of a compound first name.
-   If the originals point to one profile, review its findings straight away. Where the evidence leaves competing profiles, an NPC can ask up to two questions about a public event, project, or group. Each Singlish question asks about a specific public credit. Reply **yes** or **no**. Other replies keep the current question open. For each finding, enter **mine**, **wrong**, or **unsure**.
+   If the originals point to one profile, review its findings straight away. When multiple profiles remain plausible, the NPC can ask up to two Singlish questions about a documented school, employer, club, or team. Each question asks about one affiliation. Reply **yes** or **no**. Other replies keep the current question open. For each finding, enter **mine**, **wrong**, or **unsure**.
 4. To rehearse offline, use `MODE = "fictional"`. The example contains two namesakes. Try **yes**, then run the example again with **no** to compare which credits remain.
 
 The workflow keeps the run in memory. Jupyter can save cell outputs. Use a working copy under the ignored `build/` directory to keep private results, or clear outputs and any personal input before saving the shared notebook. The automated tests run without credentials or network access.
@@ -149,13 +149,15 @@ Only confirmed **live** findings enter `scoreInputs`. Fictional, unreviewed, rej
 
 Live sessions default to `reviewFocus: 'personal'`. The shortlist favours sourced personal experiences, sports, and hobbies. Where the personal shortlist is empty, a named member's first-person LinkedIn profile or signed post can supply up to two distinct facts. A title, an endorsement, or a repeated identity answer cannot fill a slot. The audit records the choice in `revealPathway`. A selected fallback row carries `revealBasis: 'linkedin-fallback'`. An explicit `reviewFocus: 'all'` selects the broader review.
 
-Live queries prioritise Singapore. A named profile location, an explicit statement of where the person lives or comes from, or the country on that person's World Cube Association competitor record can establish a country link. A competitor's region describes who they represent. A trip, an event venue, an employer's headquarters, or a country mentioned elsewhere on the page has no bearing on this decision.
+The country check runs on the originals after retrieval. A named profile location, an explicit statement of where the person lives or comes from, or the country on that person's World Cube Association competitor record can establish a country link. A competitor's region describes who they represent. A trip, an event venue, an employer's headquarters, or a country mentioned elsewhere on the page has no bearing on this decision.
 
 `audit.region.status` is `supported` when the selected candidate has a Singapore link, `unverified` when their country is unknown or no candidate could be selected, and `excluded` when every otherwise eligible candidate has attributable foreign country evidence. Unknown countries remain eligible for questions and reveals. A foreign country on one namesake's record only affects credits linked to that candidate. Each geographic exclusion in `audit.filteredOut` includes its reason and `regionEvidence` with the original URL, country, and cited passage.
 
 `audit.exposureReview` orders evidence by potential privacy exposure. **High** covers a linked, signed email or birthday disclosure and shows only its kind and source. **Moderate** covers a signed family experience or personal-photo disclosure. **Low** covers public pursuits and profile facts. An excluded identity retains its exclusion reason and has no exposure rating for the player. The levels guide the player's review. The vulnerability scorer receives its existing, separately confirmed inputs.
 
-Personal searches pair each principal quoted name order with Instagram, Facebook, YouTube or TikTok, personal blogs, and hobby or sports terms. With a middle name, both shorter forms also search those channels as leads, and the other complete permutations search for personal interests. Search previews can identify originals to read. A reveal requires evidence on the original. A documented activity can lead to one further search, and an independent link must establish that a new source refers to the same person. Private posts and login-only pages can leave gaps.
+The personal search uses each principal quoted name order by itself and with one channel at a time. LinkedIn, Instagram, Facebook, YouTube, and TikTok searches use Exa’s `includeDomains` filter through its Search API. These requests require an Exa key. The general web and blog lanes keep searching across domains and can return up to ten results per query. With a middle name, the extra complete orders are searched without a channel, and the shortened forms can surface leads. [Exa search reference](https://exa.ai/docs/reference/search)
+
+The opening pass reads up to 20 distinct originals. LinkedIn locale variants of a member profile and alternate URLs for the same post share a reading slot. A follow-up query can pair a complete byline with a documented public activity or affiliation and read up to four more originals. A separate link must connect the additional original to the candidate. The complete name is required on any original used as evidence. Private posts and login-only pages can leave gaps.
 
 When a named original identifies the person's own public social account or post, discovery can read up to two such links directly. Unknown country is eligible. An attributable overseas country excludes the linked candidate. The target must still identify the author and support the finding. `audit.socialLinks` records the referring original, linked URL, ownership wording, and outcome. The player supplies no handle, profile URL, or account export.
 
@@ -171,7 +173,9 @@ Look at each reveal's `dialogueStatus`. A `generated` line was written by Gemma 
 
 ## Evidence and coverage
 
-Discovery checks the original pages for credits containing the complete input name before deciding whether to ask a question. A yes retains candidates with evidence for the stated credit. A no removes those candidates. After up to two questions, the workflow presents up to three distinct findings from the leading compatible profile for individual review. Unresolved matches are provisional. If no original contains an eligible credit, the run returns zero findings. A labelled fallback question is available when model wording is unavailable or unsuitable. Provider failures can leave the run incomplete with usable evidence.
+Discovery checks the original pages before deciding whether to ask a question. It assembles the supported affiliations for the competing profiles and sends Gemma a compact comparison of those profiles, the earlier answers, and up to six question options. Code shortlists affiliations that distinguish the profiles and supplies two natural Singlish wordings for each. Gemma returns the option and wording indices. A local choice covers invalid output or unavailable inference. This applies the research distinction between detecting ambiguity and selecting a question that resolves it, with a constrained response and one worked example in the prompt. [Clarification research](https://aclanthology.org/2023.findings-emnlp.772/) · [Prompt design guidance](https://ai.google.dev/gemini-api/docs/prompting-strategies)
+
+A yes favours the profiles with supporting evidence. Missing evidence remains unknown. A no removes candidates whose originals directly support the denied affiliation. The NPC stops asking once one profile has the strongest affirmative support or there is no useful question. The workflow can still present provisional findings when identity is unresolved. If no original contains an eligible credit, the run returns zero findings. Provider failures can leave the run incomplete with usable evidence.
 
 When multiple compatible candidates remain, the ranking considers corroborating originals, member links labelled with the full name, and grounded credits. An exact tie keeps the original search order. A provisional finding can still be reviewed and confirmed individually.
 
@@ -192,4 +196,4 @@ node footprint/discovery/roster-review.mjs issue build/roster-review/roster.json
 node footprint/discovery/roster-review.mjs answer build/roster-review/roster.json 1 1 yes
 ```
 
-For a new roster, `collect` searches the public social and hobby channels in both name orders. It can read a supplied profile as an identity reference. Older checkpoints retain their original searches and review scope. The driver saves each search once and writes the current questions to `findings-review.md`. Rerun `review` to resume. Use `issue` to preserve the exact prompt when you ask it. The final command records the reviewer’s actual reply to question 1 for person 1. The Markdown lists each retained or filtered credit with its source. Career-only credits stay available for inspection. Public roster answers are the reviewer’s assessment, separate from a player’s own consent or scoring verdicts.
+For a new roster, `collect` runs broad public searches in both name orders. It can read a supplied profile as an identity reference. Older checkpoints retain their original searches and review scope. The driver saves each search once and writes the current questions to `findings-review.md`. Rerun `review` to resume. Use `issue` to preserve the exact prompt when you ask it. The final command records the reviewer’s actual reply to question 1 for person 1. The Markdown lists each retained or filtered credit with its source. Career-only credits stay available for inspection. Public roster answers are the reviewer’s assessment, separate from a player’s own consent or scoring verdicts.

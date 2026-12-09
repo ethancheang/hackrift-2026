@@ -5,6 +5,8 @@ import { containsFullName } from './full-name.mjs';
 import { exaAccountFailure } from './exa.mjs';
 import { personalSearchQueries } from './personal-search.mjs';
 
+export const openingPageLimit = (reviewFocus) => reviewFocus === 'personal' ? 20 : 12;
+
 export function namedPreview(hit, name) {
   return containsFullName(hit.title ?? '', name) || containsFullName(hit.text ?? '', name);
 }
@@ -28,22 +30,32 @@ export function publisher(url) {
   return host;
 }
 
+function originalReadKey(url) {
+  const key = urlKey(url);
+  if (!key) return null;
+  const member = profileKey(key);
+  if (member) return 'https://linkedin.com' + member;
+  const page = new URL(key);
+  if (publisher(key) === 'linkedin.com') {
+    const activity = /^\/posts\/[^/]+-activity-(\d+)-[\w-]+$/u.exec(page.pathname)?.[1] ??
+      /^\/feed\/update\/urn:li:activity:(\d+)$/u.exec(page.pathname)?.[1];
+    if (activity) return 'https://linkedin.com/feed/update/urn:li:activity:' + activity;
+  }
+  return key;
+}
+
 function initialQueries({ name, profileUrl }) {
   const who = `"${name}"`;
-  const baseline = [who, profileUrl, 'original work, staff or alumni biography, or personal website'].filter(Boolean).join(' ');
+  const baseline = [who, 'profile', profileUrl].filter(Boolean).join(' ');
   return [
-    { label: 'Identity and original work', query: baseline,
-      objective: 'Find original personal sites, published work, staff biographies, or university alumni profiles. Prefer the original publisher and explicit named credits for employment or study.' },
-    { label: 'Creative work and interviews', query: `${who} performance exhibition interview video transcript podcast`,
-      objective: 'Find creative portfolios, recordings, performance programmes, first-person podcast or video interviews, and exhibition credits. Prefer independent publishers and original transcripts.' },
-    { label: 'Clubs, events, and community', query: `${who} community festival volunteering club competition event programme newsletter`,
-      objective: 'Find public community newsletters, club publications, arts and sporting events, or competition reports naming a participant. Seek publicly accessible originals.' },
-    { label: 'Older posts and retrospectives', query: `${who} older blog forum essay archive retrospective "I learned"`,
-      objective: 'Find original signed blog posts, public forum entries, and archived essays where the author reflects on an old post, mistake, change of mind, or unexpected experience. Prefer the first-person account.' },
+    { label: 'Profiles', query: baseline, objective: 'Find original profiles, biographies, or portfolios naming the person.' },
+    { label: 'Media', query: `${who} media`, objective: 'Find original interviews, recordings, or transcripts naming the person.' },
+    { label: 'Community', query: `${who} community`, objective: 'Find original public programmes, reports, or club records naming the person.' },
+    { label: 'Blogs', query: `${who} blog`, objective: 'Find original signed writing by the named author.' },
   ];
 }
 
-export const independentQuery = name => `"${name}" first-person podcast interview transcript reflection mistake lesson learned`;
+export const independentQuery = name => `"${name}" interview`;
 
 // Cycle through query families. A publisher gets another slot only after all
 // remaining publishers with fewer selections have had an opportunity.
@@ -79,7 +91,7 @@ export function createRetrieval({ identity, search, now, initialSearches, namePl
   const personal = reviewFocus === 'personal';
   const singapore = requiredCountry === 'SG';
   const topics = initialSearches?.length ? initialSearches : initialQueries(identity);
-  const opening = personal && !initialSearches ? personalSearchQueries(identity.name, namePlan, allowMemberPages) :
+  const opening = personal && !initialSearches ? personalSearchQueries(identity.name, namePlan) :
     !namePlan ? [...(initialSearches ?? topics)] : Array.from({ length: Math.max(topics.length, names.length) }, (_, i) => {
     const topic = topics[i % topics.length];
     const searchedName = names[i % names.length];
@@ -88,26 +100,28 @@ export function createRetrieval({ identity, search, now, initialSearches, namePl
     return { ...topic, query, searchedName, leadOnly: namePlan.leads.includes(searchedName) };
   });
 
-  if (singapore) {
+  if (singapore && (!personal || initialSearches)) {
     const profiles = (namePlan?.full ?? [identity.name]).slice(0, 2).map(searchedName => ({
-      label: 'Singapore profile and first-person statements', searchedName, leadOnly: false,
-      query: '"' + searchedName + '" LinkedIn profile About public posts',
-      objective: 'Find the named person’s public member profile or signed posts, including their current country of residence or base, and their own statements.',
+      label: 'LinkedIn', searchedName, leadOnly: false,
+      query: '"' + searchedName + '" LinkedIn',
+      objective: 'Find the named member’s profile and signed posts.',
+      includeDomains: ['linkedin.com'],
     }));
     opening.unshift(...profiles);
   }
 
   async function run(spec, signal) {
     const started = now();
-    const suffix = singapore ? ' Singapore' : '';
-    const trace = { started, label: spec.label, query: (spec.displayQuery ?? spec.query) + suffix, status: 'pending', returned: null, elapsedMs: 0 };
+    const trace = { started, label: spec.label, query: spec.displayQuery ?? spec.query, status: 'pending', returned: null, elapsedMs: 0 };
     if (spec.searchedName) Object.assign(trace, { searchedName: spec.searchedName, leadOnly: spec.leadOnly });
+    if (spec.includeDomains) trace.includeDomains = [...spec.includeDomains];
     searches.push(trace);
     try {
-      const objective = singapore ? spec.objective + ' Look for original sources about the named person, including those with no stated country. Distinguish the person’s own country from event venues.' : spec.objective;
-      const options = { signal, objective, numResults: personal ? 5 : 8,
+      const numResults = personal ? spec.includeDomains ? 5 : 10 : 8;
+      const options = { signal, objective: spec.objective, numResults,
+        ...(spec.includeDomains && { includeDomains: spec.includeDomains }),
         onRelaxedQuery: () => { trace.relaxedResultsDiscarded = true; } };
-      const hits = await search(spec.query + suffix, options);
+      const hits = await search(spec.query, options);
       signal.throwIfAborted();
       const results = hits.slice(0, options.numResults);
       Object.assign(trace, { status: 'complete', returned: results.length });
@@ -141,7 +155,7 @@ export function createRetrieval({ identity, search, now, initialSearches, namePl
     signal.throwIfAborted();
     const roundKeys = new Set(selectedKeys);
     function eligible({ hit, candidate }) {
-      const key = urlKey(hit.url);
+      const key = personal ? originalReadKey(hit.url) : urlKey(hit.url);
       if (!key || (!allowMemberPages && !singapore && profileKey(key))) {
         candidate.status = 'excluded';
         return [];
@@ -154,13 +168,13 @@ export function createRetrieval({ identity, search, now, initialSearches, namePl
       return [{ key, host: publisher(key), hit, candidate }];
     }
     const selection = [];
-    const limit = followUpQuery ? 4 : 12;
+    const limit = followUpQuery ? 4 : openingPageLimit(reviewFocus);
     if (!followUpQuery) {
       const seeds = [...confirmedSourceUrls.map(url => ({ url, origin: 'confirmed' })),
         ...referenceSourceUrls.map(url => ({ url, origin: 'reference' }))];
       for (const { url, origin } of seeds) {
         if (personal && isPeopleDirectory(url)) continue;
-        const key = urlKey(url);
+        const key = personal ? originalReadKey(url) : urlKey(url);
         if (roundKeys.has(key)) continue;
         const candidate = { url, origin, status: 'pending', query: origin === 'confirmed' ? 'Player-confirmed original' : 'Reviewer reference' };
         candidates.push(candidate);

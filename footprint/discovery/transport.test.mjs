@@ -74,6 +74,32 @@ test('broad searches forward their ranking objective and honour their result lim
   assert.equal((await searchExa(query, { objective, numResults: 8, fetchImpl })).length, 8);
 });
 
+test('platform searches send Exa a domain filter and return only results on those domains', async t => {
+  const previous = process.env.EXA_API_KEY;
+  t.after(() => {
+    if (previous === undefined) delete process.env.EXA_API_KEY;
+    else process.env.EXA_API_KEY = previous;
+  });
+  process.env.EXA_API_KEY = 'exa-domain-fixture';
+  const query = '"Mira Vale" Instagram';
+  const original = 'https://www.instagram.com/p/example/';
+  const response = [{ url: original, title: 'Mira Vale', highlights: ['Signed post.'] },
+    { url: 'https://www.linkedin.com/in/fixture' }, { url: 'https://instagram.com.example.org/' }, {}];
+  let calls = 0, relaxed = 0;
+  const run = () => searchExa(query, { includeDomains: ['instagram.com'], onRelaxedQuery: () => { relaxed++; },
+    fetchImpl: async (url, options) => {
+      assert.equal(url, 'https://api.exa.ai/search');
+      assert.equal(options.headers['x-api-key'], 'exa-domain-fixture');
+      assert.deepEqual(JSON.parse(options.body), { query, numResults: 5, includeDomains: ['instagram.com'],
+        type: 'auto', contents: { highlights: { maxCharacters: 500 } } });
+      return Response.json({ results: response, ...(calls++ && { notices: [{ code: 'RESTRICTIONS_RELAXED' }] }) });
+    },
+  });
+  assert.deepEqual(await run(), [{ url: original, title: 'Mira Vale', text: 'Signed post.' }]);
+  assert.deepEqual(await run(), []);
+  assert.equal(relaxed, 1);
+});
+
 test('a fallback that drops the requested phrase counts as zero exact hits', async () => {
   const notice = 'Note: No results matched the site restriction site:example.org, exact phrase "Mira Vale" in the query; these results come from a search with those restrictions removed.';
   let relaxed = false;

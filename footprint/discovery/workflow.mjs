@@ -25,9 +25,10 @@ function bylineSearches(result, audit) {
     urlsByQuery.get(query).add(source);
   }
   return (result?.searches ?? []).filter(search => search.searchedName)
-    .map(({ searchedName, leadOnly, status, returned, query, relaxedResultsDiscarded }) => ({
+    .map(({ searchedName, leadOnly, status, returned, query, relaxedResultsDiscarded, includeDomains }) => ({
       name: searchedName, leadOnly: Boolean(leadOnly), status, returned, query,
       ...(relaxedResultsDiscarded && { relaxedResultsDiscarded }),
+      ...(includeDomains && { includeDomains }),
       citedUrls: [...(urlsByQuery.get(query) ?? [])],
     }));
 }

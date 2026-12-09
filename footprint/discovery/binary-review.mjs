@@ -6,6 +6,7 @@ import { urlKey } from './provider.mjs';
 import { findingLine, npcVoice, questionLine } from './npc-dialogue.mjs';
 import { markAnsweredFindings } from './answered-credit.mjs';
 import { assessCandidateRegion } from './singapore-evidence.mjs';
+import { profileProposition, profileQuestionForms, selectProfileQuestion, supportsProfileFact } from './profile-questions.mjs';
 
 export function binaryAnswer(value) {
   const word = typeof value === 'string' ? value.trim().toLowerCase() : '';
@@ -71,6 +72,12 @@ function propositionKey(proposition) {
 }
 
 function carries(group, proposition, name) {
+  if (proposition.kind === 'profile') {
+    return group.rows.some(row => {
+      const fact = profileProposition(row, name);
+      return fact && supportsProfileFact(fact, proposition);
+    });
+  }
   return group.rows.some(row => namedPropositions(row, name)
     .some(candidate => propositionKey(candidate) === propositionKey(proposition)));
 }
@@ -81,17 +88,22 @@ export function supportsProposition(groups, proposition, name) {
 
 function candidates(result, name, mode, decisions, groups, unlinkedCopies, nameVariants) {
   if (decisions.length > 2 || decisions.some(({ proposition, question, answer }) =>
-    !['yes', 'no'].includes(answer) || !['credit', 'label'].includes(proposition?.kind) ||
+    !['yes', 'no'].includes(answer) || !['credit', 'label', 'profile'].includes(proposition?.kind) ||
+    (proposition.kind === 'profile' && (!['study', 'work', 'member'].includes(proposition.relation) || typeof proposition.past !== 'boolean')) ||
     typeof proposition.text !== 'string' || !proposition.text.trim() || typeof question !== 'string')) {
     throw new TypeError('Supply up to two saved questions with a yes or no answer for each.');
   }
   const ranked = rankIdentityCandidates(result, name, mode, groups, unlinkedCopies, nameVariants);
   const confirmed = confirmedCandidateSources(ranked, result.confirmedSourceUrls);
   return ranked.map(group => {
-    const mismatch = decisions.find(({ proposition, answer }) => carries(group, proposition, name) !== (answer === 'yes'));
+    const mismatch = decisions.find(({ proposition, answer }) => proposition.kind === 'profile'
+      ? answer === 'no' && carries(group, proposition, name)
+      : carries(group, proposition, name) !== (answer === 'yes'));
+    const agreements = decisions.filter(({ proposition, answer }) =>
+      proposition.kind === 'profile' && answer === 'yes' && carries(group, proposition, name)).length;
     const region = result.requiredCountry === 'SG' ? assessCandidateRegion(group, result) : undefined;
-    return { group, mismatch, region, confirmedUrls: confirmed.get(group), outsideConfirmed: confirmed.size > 0 && !confirmed.has(group) };
-  });
+    return { group, mismatch, agreements, region, confirmedUrls: confirmed.get(group), outsideConfirmed: confirmed.size > 0 && !confirmed.has(group) };
+  }).sort((a, b) => b.agreements - a.agreements);
 }
 
 function propositions(groups, name) {
@@ -111,15 +123,22 @@ function propositions(groups, name) {
 }
 
 export function npcQuestion(proposition, options) {
-  return questionLine(proposition, npcVoice(options));
+  return renderQuestion(proposition, npcVoice(options));
 }
 
-export async function nextIdentityQuestion(result, name, decisions = [], { displayName = name, firstName, mode = 'live', ask, signal, groups: suppliedGroups, nameVariants } = {}) {
-  const groups = candidates(result, name, mode, decisions, suppliedGroups, undefined, nameVariants)
-    .filter(eligibleCandidate).map(row => row.group);
+function renderQuestion(proposition, voice) {
+  return proposition.kind === 'profile'
+    ? profileQuestionForms(proposition, voice.address)[proposition.wording === 1 ? 1 : 0]
+    : questionLine(proposition, voice);
+}
+
+export async function nextIdentityQuestion(result, name, decisions = [], { displayName = name, firstName, mode = 'live', ask, signal, groups: suppliedGroups, nameVariants, profileQuestions = false } = {}) {
+  const eligible = candidates(result, name, mode, decisions, suppliedGroups, undefined, nameVariants).filter(eligibleCandidate);
+  const groups = eligible.filter(row => !profileQuestions || row.agreements === eligible[0].agreements).map(row => row.group);
   if (decisions.length === 2 || groups.length < 2) return null;
   const voice = npcVoice({ firstName, displayName, nameVariants: [name, ...(nameVariants ?? []),
     ...groups.flatMap(group => group.rows.map(row => row.matchedName))] });
+  if (profileQuestions) return selectProfileQuestion(groups, name, decisions, voice, ask, signal);
   const options = propositions(groups, name).filter(({ proposition }) =>
     voice.canSay(proposition.kind === 'credit' ? proposition.predicate : proposition.text));
   if (!options.length) return null;
@@ -175,12 +194,17 @@ export function reviewPublicEvidence(result, name, decisions = [], { displayName
     ...ranked.flatMap(({ group }) => group.rows.map(row => row.matchedName))] });
   const remaining = ranked.filter(eligibleCandidate);
   const winner = remaining[0]?.group;
+  const profileMatch = remaining[0]?.agreements > (remaining[1]?.agreements ?? 0);
   const findings = [], filteredOut = [];
   for (const { group, mismatch, confirmedUrls, outsideConfirmed, region } of ranked) {
     for (const row of group.rows) {
-      const direct = group === winner && remaining.length === 1 && row.verified && permitsDirectAttribution(row, group, name) && decisions.some(decision =>
-        decision.answer === 'yes' && carries({ rows: [row] }, decision.proposition, name));
+      const legacyMatch = remaining.length === 1 && decisions.some(decision =>
+        decision.proposition.kind !== 'profile' && decision.answer === 'yes' && carries({ rows: [row] }, decision.proposition, name));
+      const linkedProfile = profileMatch && group.profile && row.memberUrl === group.profile;
+      const direct = group === winner && row.verified && permitsDirectAttribution(row, group, name) && (legacyMatch || linkedProfile);
       const finding = findingFor(row, name, voice, direct);
+      const used = decisions.findIndex(({ proposition }) => proposition.kind === 'profile' && carries({ rows: [row] }, proposition, name));
+      if (used >= 0) finding.identityQuestionNumber = used + 1;
       if (group === winner && confirmedUrls && row.sources.some(source => isConfirmedSource(source.url, confirmedUrls))) {
         finding.playerConfirmedSource = true;
       }
@@ -207,7 +231,7 @@ export function reviewPublicEvidence(result, name, decisions = [], { displayName
       filteredOut.push({ ...row, reason: 'The follow-up original has no independently supported link to the starting profile.' });
     }
   }
-  const questions = decisions.map(({ proposition, answer }) => ({ question: questionLine(proposition, voice), answer }));
+  const questions = decisions.map(({ proposition, answer }) => ({ question: renderQuestion(proposition, voice), answer }));
   return { findings: markAnsweredFindings(findings, decisions), filteredOut: markAnsweredFindings(filteredOut, decisions), questions,
     ...(result.socialLinks?.length && { socialLinks: structuredClone(result.socialLinks) }),
     ...(result.requiredCountry === 'SG' && { region: reviewRegion(ranked, remaining[0]) }),

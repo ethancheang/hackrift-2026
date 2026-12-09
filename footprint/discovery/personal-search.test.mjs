@@ -34,16 +34,47 @@ test('personal channels use both name orders and shorter leads only when a middl
   const publicPlan = personalSearchQueries(names.full[0], names);
   for (const name of [names.full[0], names.full[1], ...names.leads]) {
     const queries = publicPlan.filter(row => row.searchedName === name);
-    assert.equal(new Set(queries.map(row => row.label)).size, 5);
-    assert.ok(queries.every(row => row.query.startsWith('"' + name + '" ') && row.leadOnly === names.leads.includes(name)));
+    assert.deepEqual(queries.map(row => row.query), [' LinkedIn', ' Instagram', ' Facebook', ' YouTube', ' TikTok', ' blog', '']
+      .map(suffix => '"' + name + '"' + suffix));
+    assert.ok(queries.every(row => row.leadOnly === names.leads.includes(name)));
+    assert.deepEqual(queries.map(row => row.includeDomains),
+      [['linkedin.com'], ['instagram.com'], ['facebook.com'], ['youtube.com', 'youtu.be'], ['tiktok.com'], undefined, undefined]);
   }
   assert.ok(names.full.every(form => publicPlan.some(row => row.searchedName === form)));
-  assert.ok(publicPlan.every(row => !/birthday|family|email|linkedin/iu.test(row.query)));
-  const selfPlan = personalSearchQueries(names.full[0], names, true);
-  for (const form of names.full.slice(0, 2)) {
-    assert.ok(selfPlan.some(row => row.searchedName === form && /birthday/iu.test(row.query)));
-    assert.ok(selfPlan.some(row => row.searchedName === form && /email/iu.test(row.query)));
-  }
+  assert.ok(publicPlan.every(row => !/birthday|family|email|Singapore/iu.test(row.query)));
+});
+
+test('personal retrieval spends up to twenty original reads after merging LinkedIn URL aliases', async () => {
+  const member = 'https://www.linkedin.com/in/mira-vale';
+  const localMember = 'https://sg.linkedin.com/in/mira-vale/';
+  const post = 'https://linkedin.com/posts/fixture-post-activity-123456789-a';
+  const feed = 'https://www.linkedin.com/feed/update/urn:li:activity:123456789';
+  const reads = [];
+  let web = 0;
+  const session = createGuidedDiscovery({ firstName: 'Mira', lastName: 'Vale' }, {
+    identityMode: 'name-only', reviewFocus: 'personal', requiredCountry: 'SG', shouldClarify: () => false,
+    async search(query, options) {
+      if (options.includeDomains?.includes('linkedin.com')) {
+        return [{ url: query.startsWith('"Mira Vale"') ? member : localMember }, { url: query.startsWith('"Mira Vale"') ? post : feed }];
+      }
+      if (options.includeDomains) return [];
+      assert.equal(options.numResults, 10);
+      if (query.endsWith('"Paper Lanterns"')) return [];
+      return Array.from({ length: 10 }, () => ({ url: `https://page${++web}.example/report`, title: 'Mira Vale' }));
+    },
+    async read(url) {
+      reads.push(url);
+      return 'Mira Vale presented Paper Lanterns at the public arts festival.';
+    },
+    ask: async () => ({ selections: [], supportedIds: [] }),
+  });
+  const result = await session.start();
+  assert.equal(reads.length, 20);
+  assert.equal(reads.filter(url => url === member || url === localMember).length, 1);
+  assert.equal(reads.filter(url => url === post || url === feed).length, 1);
+  assert.ok(result.matchesForReview.some(row => row.url === reads[19]));
+  assert.ok(result.searches.some(row => row.label === 'Instagram' && row.includeDomains.includes('instagram.com')));
+  assert.ok(result.candidates.some(row => row.status === 'deferred'));
 });
 
 test('the personal notebook checks a signed disclosure locally and excludes people directories before reading', async () => {
@@ -66,7 +97,7 @@ test('the personal notebook checks a signed disclosure locally and excludes peop
     const result = await session.waitForInput();
     assert.equal(result.status, 'complete');
     assert.deepEqual(reads, [url]);
-    assert.ok(queries.includes('"Vale Mira" Instagram Singapore'));
+    assert.ok(queries.includes('"Vale Mira" Instagram'));
     const audit = session.reviewEvidence();
     assert.deepEqual(audit.selfExposures, [{ kind: 'email', matchedName: 'Vale Mira', url, playerConfirmedSource: false }]);
     assert.deepEqual(result.findings, []);
