@@ -15,4 +15,5 @@ Thumbs.db
 /build/
 /dist/
 /coverage/
+.ipynb_checkpoints/
 *.log
