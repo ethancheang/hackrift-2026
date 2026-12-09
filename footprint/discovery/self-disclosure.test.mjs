@@ -5,7 +5,10 @@ import { createFixedProvider } from './provider.mjs';
 
 test('retained public source links exclude contact, secret, and local URLs', () => {
   assert.equal(publicSourceUrl('https://zine.example/watch?v=film'), true);
+  assert.equal(publicSourceUrl('https://zine.example/programme#student-credits'), true);
   for (const url of ['https://127.0.0.1:9000', 'https://local.lan.local/', 'https://x.example/?sig=abc',
+    'https://localhost./page', 'https://x.example/#/page?api_key=example', 'https://x.example/?tel=87650000',
+    'https://x.example/#%73ig=example', 'https://x.example/%2B6587650000',
     'https://x.example/u/avery%40example.org', 'https://x.example/#access_token=abc']) assert.equal(publicSourceUrl(url), false);
 });
 
