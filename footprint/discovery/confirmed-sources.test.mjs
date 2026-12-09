@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { confirmedCandidateGroups, isConfirmedSource, validateConfirmedSourceUrls } from './confirmed-sources.mjs';
+import { confirmedCandidateSources, isConfirmedSource, validateConfirmedSourceUrls } from './confirmed-sources.mjs';
 import { createSearchSession } from './workflow.mjs';
 
 const url = 'https://festival.example/programme';
@@ -17,8 +17,9 @@ test('confirmed source links must be public and keep their original fragment', (
 
 test('recognising a shared programme alone cannot identify either namesake', () => {
   const a = group(url), b = group(url);
-  assert.equal(confirmedCandidateGroups([a, b], [url]).size, 0);
-  assert.deepEqual([...confirmedCandidateGroups([a, group(url + '/other')], [url])], [a]);
+  assert.equal(confirmedCandidateSources([a, b], [url]).size, 0);
+  a.rows[0].sources.push({ url: url + '/own' });
+  assert.deepEqual([...confirmedCandidateSources([a, b], [url, url + '/own'])], [[a, [url + '/own']]]);
 });
 
 test('only a live session with consent can forward recognised originals for a self-search', async () => {

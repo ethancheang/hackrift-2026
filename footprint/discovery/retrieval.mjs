@@ -72,7 +72,7 @@ function selectDiverse(groups, limit, publisherCounts) {
   return selected;
 }
 
-export function createRetrieval({ identity, search, now, initialSearches = initialQueries(identity), namePlan }) {
+export function createRetrieval({ identity, search, now, initialSearches = initialQueries(identity), namePlan, confirmedSourceUrls = [], allowMemberPages = false }) {
   const searches = [], candidates = [], selectedKeys = new Set(), publisherCounts = new Map();
   const names = namePlan ? [...namePlan.full, ...namePlan.leads] : [identity.name];
   const topics = initialSearches.length ? initialSearches : initialQueries(identity);
@@ -126,7 +126,7 @@ export function createRetrieval({ identity, search, now, initialSearches = initi
     const roundKeys = new Set(selectedKeys);
     function eligible({ hit, candidate }) {
       const key = urlKey(hit.url);
-      if (!key || profileKey(key)) {
+      if (!key || (!allowMemberPages && profileKey(key))) {
         candidate.status = 'excluded';
         return [];
       }
@@ -139,6 +139,18 @@ export function createRetrieval({ identity, search, now, initialSearches = initi
     }
     const selection = [];
     const limit = followUpQuery ? 4 : 12;
+    if (!followUpQuery) {
+      for (const url of confirmedSourceUrls) {
+        const key = urlKey(url);
+        if (roundKeys.has(key)) continue;
+        const candidate = { url, status: 'pending', query: 'Player-confirmed original' };
+        candidates.push(candidate);
+        roundKeys.add(key);
+        const host = publisher(url);
+        publisherCounts.set(host, (publisherCounts.get(host) ?? 0) + 1);
+        selection.push({ key, host, hit: { url }, candidate });
+      }
+    }
     // Read one distinct original per non-empty spelling query before another
     // query consumes the remaining slots. The same URL is read only once.
     if (namePlan && !followUpQuery) {

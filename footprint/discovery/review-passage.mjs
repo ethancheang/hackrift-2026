@@ -3,6 +3,7 @@ import { eligiblePublicPassage } from './discover.mjs';
 import { containsFullName } from './full-name.mjs';
 import { profileKey } from './profile.mjs';
 import { publicSourceUrl } from './public-source.mjs';
+import { athleticsProfileUrl } from './athletics-credit.mjs';
 
 const privateMaterial = /\b(?:leaked|hacked|stolen) (?:private )?(?:messages?|recordings?|diar(?:y|ies)|footage|emails?|correspondence|documents?)\b/i;
 const markdownLink = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/giu;
@@ -19,6 +20,8 @@ const gitHubSitePages = new Set(('about account apps blog collections contact cu
 
 export function publicMemberUrl(value) {
   if (!publicSourceUrl(value)) return null;
+  const athlete = athleticsProfileUrl(value);
+  if (athlete) return athlete;
   const linkedIn = profileKey(value);
   if (linkedIn) return 'https://www.linkedin.com' + linkedIn;
   const url = new URL(value);

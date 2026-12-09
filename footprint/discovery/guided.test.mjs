@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createGuidedDiscovery } from './guided.mjs';
 import { discoverySearchNames } from './full-name.mjs';
+import { reviewPublicEvidence } from './binary-review.mjs';
 
 test('guided discovery keeps searching when the model returns no usable title for a personal anecdote', async () => {
   const queries = [];
@@ -415,7 +416,10 @@ test('a single original returns a named credit without a question or an assertio
   assert.equal(result.status, 'complete');
   assert.equal(result.decisions, undefined);
   assert.equal(questions.length, 0);
-  assert.equal(queries.length, 4);
+  assert.equal(queries.length, 5);
+  assert.match(queries.at(-1), /"Demo Speaker" "River Robot"/u);
+  assert.equal(result.followUpEvidence[0].basis, 'named original; provisional lead');
+  assert.equal(result.followUpEvidence[0].sourceUrl, first);
   assert.deepEqual(reads, [first]);
   assert.deepEqual(result.findings.map(f => f.claim), [page.original]);
   assert.doesNotMatch(result.findings[0].sources[0].attribution, /volunteer confirmed/i);
@@ -443,7 +447,11 @@ test('name-only identification selects a distinguishing credit on an original an
   assert.equal(queries.length, 5);
   assert.deepEqual(reads, [first, second, next]);
   assert.equal(run.rankingClue, 'River Robot');
-  assert.deepEqual(result.findings.map(f => f.sources[0].url), [first, second, next]);
+  assert.deepEqual(result.findings.map(f => f.sources[0].url), [first, second]);
+  const review = reviewPublicEvidence(result, identity.name, result.decisions);
+  assert.deepEqual(review.findings.map(f => f.sources[0].url), [first]);
+  assert.ok(review.filteredOut.some(f => f.sources[0].url === next && /no independently supported link/u.test(f.reason)));
+  assert.equal(result.candidates.find(candidate => candidate.url === next).status, 'unlinked-follow-up');
   assert.equal(result.status, 'complete');
 });
 

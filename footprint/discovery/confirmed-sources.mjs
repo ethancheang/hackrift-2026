@@ -17,11 +17,18 @@ export function isConfirmedSource(url, urls = []) {
   return Boolean(key) && urls.some(confirmed => originalKey(confirmed) === key);
 }
 
-export function confirmedCandidateGroups(groups, urls = []) {
-  const confirmed = new Set();
+export function confirmedCandidateSources(groups, urls = []) {
+  const confirmed = new Map();
   for (const url of urls) {
     const owners = groups.filter(group => group.rows.some(row => row.sources.some(source => isConfirmedSource(source.url, [url]))));
-    if (owners.length === 1) confirmed.add(owners[0]);
+    if (owners.length !== 1) continue;
+    const group = owners[0];
+    if (!confirmed.has(group)) confirmed.set(group, []);
+    confirmed.get(group).push(url);
   }
   return confirmed;
+}
+
+export function confirmedCandidateGroups(groups, urls) {
+  return new Set(confirmedCandidateSources(groups, urls).keys());
 }

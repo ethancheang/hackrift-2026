@@ -1,6 +1,7 @@
 import { publicClueTitle } from './context-credit.mjs';
 import { claimId, normaliseClaim } from './discover.mjs';
 import { permitsDirectAttribution, rankIdentityCandidates } from './evidence-ranking.mjs';
+import { confirmedCandidateSources, isConfirmedSource } from './confirmed-sources.mjs';
 import { urlKey } from './provider.mjs';
 import { findingLine, npcVoice, questionLine } from './npc-dialogue.mjs';
 
@@ -28,6 +29,7 @@ const compound = /(?:[;|!?\r\n]|\b(?:whereas|while|although|but|according to|alo
 const action = /^(?:[a-z][a-z-]{2,}ed|built|drew|gave|held|led|made|ran|sang|spoke|taught|took|won|wrote)\s+\p{L}/u;
 
 export function namedPropositions(row, canonicalName) {
+  if (row.sources?.some(source => source.selfDisclosure)) return [];
   const name = row.matchedName ?? canonicalName;
   const clean = row.passage.replace(/\[([^\]]+)\]\(https?:\/\/[^\s)]+\)/gu, '$1').replace(/\*\*/gu, '').trim();
   if (clean.slice(0, name.length).toLowerCase() !== name.toLowerCase() ||
@@ -81,9 +83,11 @@ function candidates(result, name, mode, decisions, groups, unlinkedCopies, nameV
     typeof proposition.text !== 'string' || !proposition.text.trim() || typeof question !== 'string')) {
     throw new TypeError('Supply up to two saved questions with a yes or no answer for each.');
   }
-  return rankIdentityCandidates(result, name, mode, groups, unlinkedCopies, nameVariants).map(group => {
+  const ranked = rankIdentityCandidates(result, name, mode, groups, unlinkedCopies, nameVariants);
+  const confirmed = confirmedCandidateSources(ranked, result.confirmedSourceUrls);
+  return ranked.map(group => {
     const mismatch = decisions.find(({ proposition, answer }) => carries(group, proposition, name) !== (answer === 'yes'));
-    return { group, mismatch };
+    return { group, mismatch, confirmedUrls: confirmed.get(group), outsideConfirmed: confirmed.size > 0 && !confirmed.has(group) };
   });
 }
 
@@ -108,7 +112,8 @@ export function npcQuestion(proposition, options) {
 }
 
 export async function nextIdentityQuestion(result, name, decisions = [], { displayName = name, firstName, mode = 'live', ask, signal, groups: suppliedGroups, nameVariants } = {}) {
-  const groups = candidates(result, name, mode, decisions, suppliedGroups, undefined, nameVariants).filter(row => !row.mismatch).map(row => row.group);
+  const groups = candidates(result, name, mode, decisions, suppliedGroups, undefined, nameVariants)
+    .filter(row => !row.mismatch && !row.outsideConfirmed).map(row => row.group);
   if (decisions.length === 2 || groups.length < 2) return null;
   const voice = npcVoice({ firstName, displayName, nameVariants: [name, ...(nameVariants ?? []),
     ...groups.flatMap(group => group.rows.map(row => row.matchedName))] });
@@ -145,18 +150,22 @@ export function reviewPublicEvidence(result, name, decisions = [], { displayName
   const ranked = candidates(result, name, mode, decisions, groups, unlinkedCopies, nameVariants);
   const voice = npcVoice({ firstName, displayName, nameVariants: [name, ...(nameVariants ?? []),
     ...ranked.flatMap(({ group }) => group.rows.map(row => row.matchedName))] });
-  const remaining = ranked.filter(row => !row.mismatch);
+  const remaining = ranked.filter(row => !row.mismatch && !row.outsideConfirmed);
   const winner = remaining[0]?.group;
   const findings = [], filteredOut = [];
-  for (const { group, mismatch } of ranked) {
+  for (const { group, mismatch, confirmedUrls, outsideConfirmed } of ranked) {
     for (const row of group.rows) {
       const direct = group === winner && remaining.length === 1 && row.verified && permitsDirectAttribution(row, group, name) && decisions.some(decision =>
         decision.answer === 'yes' && carries({ rows: [row] }, decision.proposition, name));
       const finding = findingFor(row, name, voice, direct);
+      if (group === winner && confirmedUrls && row.sources.some(source => isConfirmedSource(source.url, confirmedUrls))) {
+        finding.playerConfirmedSource = true;
+      }
       if (group === winner) findings.push(finding);
       else {
         const number = mismatch && decisions.indexOf(mismatch) + 1;
-        const reason = !mismatch ? 'A different candidate ranked higher on the available evidence.' :
+        const reason = outsideConfirmed ? 'This candidate has no established link to the player-confirmed original.' :
+          !mismatch ? 'A different candidate ranked higher on the available evidence.' :
           mismatch.answer === 'no' ? `Question ${number}: the reviewer denied this candidate’s credit.` :
             `Question ${number}: the sources do not link this candidate to the confirmed credit.`;
         filteredOut.push({ ...finding, reason });
@@ -167,6 +176,14 @@ export function reviewPublicEvidence(result, name, decisions = [], { displayName
     filteredOut.push({ ...findingFor(row, name, voice, false),
       reason: 'This copy repeats a credit shared by several profiles. Its source does not establish which profile it belongs to.' });
   }
+  if (result.unlinkedFollowUp) {
+    const others = reviewPublicEvidence({ findings: result.unlinkedFollowUp.findings, matchesForReview: result.unlinkedFollowUp.matchesForReview },
+      name, [], { mode, nameVariants, firstName, displayName });
+    for (const row of [...others.findings, ...others.filteredOut]) {
+      filteredOut.push({ ...row, reason: 'The follow-up original has no independently supported link to the starting profile.' });
+    }
+  }
   const questions = decisions.map(({ proposition, answer }) => ({ question: questionLine(proposition, voice), answer }));
-  return { findings, filteredOut, questions };
+  return { findings, filteredOut, questions,
+    ...(result.followUpEvidence?.length && { followUpEvidence: structuredClone(result.followUpEvidence) }) };
 }

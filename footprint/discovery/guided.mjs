@@ -8,13 +8,17 @@ import { createLiveDiscovery } from './session.mjs';
 import { createRetrieval, independentQuery, publisher } from './retrieval.mjs';
 import { createIdentification } from './identify.mjs';
 import { publishedWorkCredit } from './work-credit.mjs';
+import { athleteBioCredit, athleticsCredit } from './athletics-credit.mjs';
+import { isConfirmedSource, validateConfirmedSourceUrls } from './confirmed-sources.mjs';
+import { independentlyLinked, planEvidenceHop } from './evidence-hop.mjs';
+import { playerMemoryFinding } from './player-memory.mjs';
 
 const planningInstruction = 'Select one distinctive public work, activity, event, club, or publication title named in the supplied verified passages. Copy the title verbatim. Omit contact details, locations of regular activities, people’s names, and private identifiers. Return only JSON {"clue":"exact title"}, or an empty clue if none qualifies.';
 class OriginalUnavailable extends Error {}
 
 export function createGuidedDiscovery(input, {
   search = searchExa, read = fetchExaPage, ask = askGemma, now = () => performance.now(),
-  sessionId = randomUUID(), identityMode = 'profile', onQuestion, shouldClarify = () => true, initialSearches,
+  sessionId = randomUUID(), identityMode = 'profile', onQuestion, shouldClarify = () => true, initialSearches, selfSearch = false,
 } = {}) {
   const name = discoveryName(input);
   const namePlan = input.firstName !== undefined ? discoverySearchNames(input) : undefined;
@@ -24,7 +28,13 @@ export function createGuidedDiscovery(input, {
   const identity = { name, profileUrl };
   const identify = identityMode === 'name-only'
     ? createIdentification(name, onQuestion, 'live', multipleForms ? nameVariants : undefined, discoveryFirstName(input)) : null;
-  const { searches, candidates, retrieve, recordStatus } = createRetrieval({ identity, search, now, initialSearches, namePlan });
+  const confirmedUrls = validateConfirmedSourceUrls(input.confirmedSourceUrls);
+  const { searches, candidates, retrieve, recordStatus } = createRetrieval({ identity, search, now, initialSearches, namePlan,
+    confirmedSourceUrls: confirmedUrls, allowMemberPages: selfSearch });
+  const recognised = new Set();
+  const followUpEvidence = [], unlinkedFollowUp = { findings: [], matchesForReview: [] };
+  const unlinkedUrls = new Set(), acceptedUrls = new Set();
+  let activeHop;
   const publishersRead = new Set();
   const originalMentions = new Map();
   let startedAt, stoppedAt, firstVerifiedMs = null, completion;
@@ -53,6 +63,8 @@ export function createGuidedDiscovery(input, {
     const findings = state?.findings ?? [];
     return {
       status, reason, findings, firstVerifiedMs, elapsedMs: elapsed(),
+      ...(recognised.size > 0 && { confirmedSourceUrls: [...recognised] }),
+      ...(followUpEvidence.length && { followUpEvidence: structuredClone(followUpEvidence), unlinkedFollowUp: structuredClone(unlinkedFollowUp) }),
       ...(multipleForms && { nameVariants: [...nameVariants] }),
       matchesForReview: status === 'pending' ? [] : matchesForReview(findings),
       ...(identify?.decisions.length && { decisions: identify.decisions }),
@@ -97,15 +109,37 @@ export function createGuidedDiscovery(input, {
     }
     const provider = createEvidenceProvider({
       evidence: new Map(), broad: true, pageLimit: 12, identityMode, ask: infer,
-      matchContext: identify ? () => identify.context : undefined,
+      matchContext: identify ? () => activeHop ? '' : identify.context : undefined,
       reviewNamedCandidates: Boolean(identify), read: readOriginal,
       search: (_query, options) => retrieve(followUpQuery, options, followUpDisplay),
     });
+    function acceptFinding(finding, subject) {
+      signal.throwIfAborted();
+      // The signed-caption parser preserves a short, attributable disclosure.
+      // A model category must never reintroduce the original as an ordinary credit.
+      if (finding.sources.some(source => !source.selfDisclosure && playerMemoryFinding(source.passage, subject, source.url))) return;
+      if (multipleForms) for (const source of finding.sources) source.matchedName = matchedFullName(source.passage, subject.name);
+      if (activeHop && !finding.sources.every(source => independentlyLinked(source, activeHop, nameVariants, confirmedUrls))) {
+        unlinkedFollowUp.findings.push(finding);
+        for (const source of finding.sources) unlinkedUrls.add(source.url);
+        return;
+      }
+      callbacks.onFinding(finding);
+      for (const source of finding.sources) {
+        acceptedUrls.add(source.url);
+        if (isConfirmedSource(source.url, confirmedUrls)) recognised.add(source.url);
+        recordStatus(source.url, 'verified');
+      }
+      if (session.snapshot().findings.length) firstVerifiedMs ??= elapsed();
+    }
     const eventsFor = (subject, searchHits) => ({
-      ...callbacks,
-      searchHits,
+      ...callbacks, searchHits,
       onReviewableOriginal(url, text) {
         if (signal.aborted) return;
+        const athlete = athleticsCredit(text, subject.name, url) || (selfSearch && athleteBioCredit(text, subject.name, url));
+        if (athlete) acceptFinding(athlete, subject);
+        const memory = selfSearch && playerMemoryFinding(text, subject, url);
+        if (memory) acceptFinding(memory, subject);
         const credits = scopedReviewCredits(text, subject, Boolean(identify));
         if (identify) {
           const firstLine = text.trimStart().split(/\r?\n/u, 1)[0];
@@ -113,23 +147,24 @@ export function createGuidedDiscovery(input, {
           if (headline && !credits.some(credit => credit.passage === headline.passage)) credits.push({ passage: headline.passage });
         }
         for (const credit of identify ? credits : credits.slice(0, 1)) {
+          if (playerMemoryFinding(credit.passage, subject, url)) continue;
           const matchedName = multipleForms && matchedFullName(credit.passage, subject.name);
           const original = { url, ...credit, ...(matchedName && { matchedName }) };
-          originalMentions.set(mentionKey(url, original), original);
+          if (activeHop && !independentlyLinked(original, activeHop, nameVariants, confirmedUrls)) {
+            unlinkedFollowUp.matchesForReview.push(original);
+            unlinkedUrls.add(url);
+          } else {
+            originalMentions.set(mentionKey(url, original), original);
+            acceptedUrls.add(url);
+            if (isConfirmedSource(url, confirmedUrls)) recognised.add(url);
+          }
         }
       },
       onAssessmentFailure: identify ? () => { assessmentFailed = true; } : undefined,
-      onFinding(finding) {
-        signal.throwIfAborted();
-        if (multipleForms) {
-          for (const source of finding.sources) source.matchedName = matchedFullName(source.passage, subject.name);
-        }
-        callbacks.onFinding(finding);
-        for (const source of finding.sources) recordStatus(source.url, 'verified');
-        if (session.snapshot().findings.length) firstVerifiedMs ??= elapsed();
-      },
+      onFinding: finding => acceptFinding(finding, subject),
       onCandidate(candidate) {
-        if (!signal.aborted) recordStatus(candidate.url, candidate.status);
+        if (!signal.aborted) recordStatus(candidate.url,
+          unlinkedUrls.has(candidate.url) && !acceptedUrls.has(candidate.url) ? 'unlinked-follow-up' : candidate.status);
       },
     });
     async function assess(subject, hits) {
@@ -168,16 +203,20 @@ export function createGuidedDiscovery(input, {
     const firstPass = session.snapshot();
     if (identify) {
       const baseline = { findings: firstPass.findings, matchesForReview: matchesForReview(firstPass.findings),
+        confirmedSourceUrls: [...recognised],
         ...(multipleForms && { nameVariants: [...nameVariants] }) };
       if (shouldClarify(baseline)) {
         for (let turn = 0; turn < 2; turn++) {
           if (!await identify.askNext(baseline, infer, signal)) break;
         }
-        if (identify.context) {
-          followUpQuery = `"${bound.name}" "${identify.context}" original publication or event`;
-          followUpDisplay = { label: 'Confirmed public credit', displayQuery: `"${bound.name}" [confirmed public credit]` };
-          await runPass();
-        }
+      }
+      activeHop = planEvidenceHop(baseline, name, multipleForms ? nameVariants : undefined, identify.decisions);
+      if (activeHop) {
+        followUpQuery = activeHop.query;
+        followUpDisplay = { label: 'Grounded public activity', displayQuery: `"${activeHop.record.matchedName}" [public activity]`,
+          objective: 'Find original public programmes, reports, or publications that credit the named person for this activity. Prefer original results or explicit member links.' };
+        followUpEvidence.push(activeHop.record);
+        await runPass();
       }
       if (missingOriginal || assessmentFailed || searches.some(s => s.status === 'failed')) throw new Error('Search coverage is incomplete.');
       return;
