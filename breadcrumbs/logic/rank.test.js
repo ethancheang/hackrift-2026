@@ -1,9 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { exposureScore, revealQueue } from '../client/ui/flow.js';
-import { FINDINGS } from '../data/persona.js';
 import { CATEGORIES, validateFinding } from '../shared/findings.js';
 import { COMBOS, FULL_SCORE_POINTS, SEVERITY, TIPS, rank } from './rank.js';
+
+const personaFindings = [
+  { id: 'home-block', category: 'home_area', claim: 'Lives near Block 123 in Sengkang (fictional)', sourceUrl: 'https://www.instagram.com/sample-profile/', sourceType: 'Instagram story highlight showing a block number', confidence: 0.9 },
+  { id: 'run-routine', category: 'routine', claim: 'Runs 5 km from home most mornings around 6:30', sourceUrl: 'https://www.strava.com/athletes/sample-profile', sourceType: 'Strava public activities', confidence: 0.6 },
+  { id: 'birthday', category: 'dob', claim: 'Birthday is 14 March', sourceUrl: 'https://www.facebook.com/sample-profile', sourceType: 'Facebook public About section and birthday wishes', confidence: 0.95 },
+  { id: 'bank-internship', category: 'employer', claim: "Interned in a bank's payments team", sourceUrl: 'https://www.linkedin.com/in/sample-profile', sourceType: 'LinkedIn experience', confidence: 0.95 },
+  { id: 'futsal', category: 'routine', claim: 'Plays futsal Thursday nights in Punggol', sourceUrl: 'https://www.instagram.com/p/sample-profile/', sourceType: 'Instagram post with location tag', confidence: 0.9 },
+  { id: 'studies', category: 'course', claim: 'Studies Year 2 Computer Science at SIT', sourceUrl: 'https://www.linkedin.com/in/sample-profile', sourceType: 'LinkedIn public profile', confidence: 0.95 },
+];
 
 function finding(overrides = {}) {
   return {
@@ -14,17 +21,6 @@ function finding(overrides = {}) {
     sourceType: 'profile',
     confidence: 0.9,
     ...overrides,
-  };
-}
-
-function personaFinding(entry) {
-  return {
-    id: entry.id,
-    category: entry.category,
-    claim: entry.fact,
-    sourceUrl: entry.sourceUrl,
-    sourceType: entry.source,
-    confidence: entry.confidence,
   };
 }
 
@@ -199,8 +195,8 @@ test('every category has a severity and tips, and every combo is a real set', ()
   }
 });
 
-test('ranks the six persona fixtures', () => {
-  const fixtures = FINDINGS.map(personaFinding);
+test('ranks the six sample findings', () => {
+  const fixtures = personaFindings;
   assert.equal(fixtures.length, 6);
   for (const fixture of fixtures) assert.equal(validateFinding(fixture).ok, true, fixture.id);
 
@@ -227,7 +223,6 @@ test('ranks the six persona fixtures', () => {
   assert.ok(result.ranked.every(item => item.tips.length > 0));
   assert.equal(result.score, 66);
   assert.equal(result.band, 'high');
-  assert.equal(exposureScore(FINDINGS), 66);
 
   const reversed = rank([...fixtures].reverse());
   assert.deepEqual(
@@ -236,17 +231,17 @@ test('ranks the six persona fixtures', () => {
   );
 });
 
-test('the exposure meter counts delivered findings only and starts at 0', () => {
-  const queue = revealQueue(FINDINGS);
-  assert.equal(exposureScore(queue.slice(0, 0)), 0);
-  const afterOne = exposureScore(queue.slice(0, 1));
-  const afterTwo = exposureScore(queue.slice(0, 2));
-  const afterQueue = exposureScore(queue.slice(0, queue.length));
-  assert.ok(afterOne > 0);
-  assert.ok(afterTwo >= afterOne);
-  assert.ok(afterQueue >= afterTwo);
-  assert.ok(exposureScore(FINDINGS) >= afterQueue);
-  assert.ok(exposureScore(FINDINGS, { 'run-routine': 'no' }) < exposureScore(FINDINGS));
-  assert.ok(exposureScore(FINDINGS, {}, ['studies']) < exposureScore(FINDINGS));
-  assert.ok(exposureScore(FINDINGS, {}, ['home-block']) < exposureScore(FINDINGS));
+test('adding accepted findings never lowers the score and leaving one out never raises it', () => {
+  assert.equal(rank([]).score, 0);
+  let previous = 0;
+  for (let count = 1; count <= personaFindings.length; count++) {
+    const score = rank(personaFindings.slice(0, count)).score;
+    assert.ok(score >= previous);
+    previous = score;
+  }
+  const full = rank(personaFindings).score;
+  assert.equal(full, 66);
+  for (const id of ['run-routine', 'studies', 'home-block']) {
+    assert.ok(rank(personaFindings.filter(finding => finding.id !== id)).score < full);
+  }
 });

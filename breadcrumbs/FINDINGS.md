@@ -1,42 +1,26 @@
-# Findings handoff
+# Campus receipt
 
-The backend should return FINDINGS in the shape defined in `data/persona.js`. These six findings are fictional; links and evidence are samples.
+A walk ends in a receipt. The player consents, the search runs while they move around campus, and strangers may ask up to two yes/no questions before speaking sourced lines. Ending the walk asks the server for the receipt. `client/ui/campus-receipt.js` renders it. `client/campus/game.js` owns the walk and calls that receipt. There is no separate debrief screen.
 
-```js
-{
-  id: 'run-routine',
-  fact: 'Runs 5 km from home most mornings around 6:30',
-  source: 'Strava public activities',
-  url: 'https://www.strava.com/athletes/sample-profile',
-  evidence: 'Morning Run · 5.02 km · 6:31 AM · Sengkang',
-  harm: 8,
-  why: 'Repeated routes and times can reveal where you will be.',
-  fix: 'Hide route start and end points and limit activity visibility.',
-  confidence: 0.6,
-  clarify: name => `Eh ${name}, you run here in the morning or not?`,
-  line: name => `Morning ${name}! Six thirty run again ah?`
-}
-```
+## What the receipt shows
 
-- `id`: unique stable string, used for answers and choices.
-- `fact`: description; `source`: source name; `url`: exact public HTTP(S) source link.
-- `evidence`: exact source text, without surrounding quote marks. UI adds quotation marks and renders text safely.
-- `harm`: integer 1–10, potential harm if a stranger knows this. `why` explains the rank; `fix` gives a practical optional action.
-- `confidence`: number 0–1 indicating whether the source belongs to this player. It does not multiply harm or score.
-- `line`: function accepting the player's name; samples use the first name. Optional `clarify` is a question function with the same argument.
+- Header: Breadcrumbs · SIT Punggol, the title, and the mode. Live play is "Live self-search". The fictional example is "Fictional walk".
+- Coverage: "Search complete", "Search incomplete", or "Walk ended early".
+- A count of findings and how many of them were heard on campus.
+- When the search is incomplete but some evidence is present, a short note about that coverage.
+- One row per finding: category, the claim, whether it was heard, used to tell profiles apart, or only found during the search, and the sources. A heard row also shows the line the stranger said.
+- On a live walk, a direct finding is "Linked to the selected profile". Anything else is "Possible match".
+- When `rank()` accepts at least one direct finding, the footer shows "Estimated exposure" as that score out of 100. The score is null when nothing direct was accepted, including a fictional walk and a receipt that only has possible matches. Provisional rows stay on the receipt and are not scored.
+- Play again reloads the page and returns to the consent form.
 
-HTTP JSON cannot carry functions. Return text templates and adapt them to these functions on the client. Never evaluate server-supplied JavaScript.
+The score comes from `logic/rank.js`. Category severity is weighted by confidence, and a bonus applies when a risky set of categories is present together. Only findings with `attribution` `direct` are passed in. The receipt shows the integer. It does not yet list a tier, tips, or a band.
 
-## Flow integration
+## Planned separately
 
-Reveal the top three by harm, in third/second/first order. With fewer than three, reveal all lowest first. Input order breaks ties; arrays are not mutated. Remaining findings appear only in the debrief.
+These are not part of the receipt described above:
 
-Below confidence 0.7, a finding with a question requires clarification. Buttons and keys 1/2/3 resolve `yes`, `no`, or `unsure`. `hideClarify` clears controls/listeners and settles any pending request as `unsure`. After awaiting, the game must check the encounter is still active before speaking, including after end/restart.
-
-A `no` skips speech and drops that finding from the score. The debrief score comes from `logic/rank.js`: category severity weighted by confidence, plus a bonus when a risky set of categories is present together. Prepared fixture score: 66. Saying "no" to the morning run scores 54, because the futsal routine still completes the home-area combination. Empty findings: 0. The exposure meter counts only findings a stranger has already delivered, so it starts at 0.
-
-`showDebrief({ findings, answers, prepared })` displays all findings ranked. Keep/change choices start unset, do not alter the score or account settings, and exclude rejected rows. The existing `#again` node is preserved; game.js owns replay.
-
-The shared API has no separate spoken IDs. For accurate spoken labels, the caller must record `yes` for unambiguous findings once delivered, and expose clarified `yes`/`unsure` only once delivered. Missing answers display “Not recorded as spoken”; `no` displays “Not you”. Do not pass a pre-speech answer as delivery evidence on early exit. Only top-three findings can be marked spoken. If answers must be stored immediately, the shared contract needs a separate spoken-ID field in a later integration change.
-
-Use PREPARED_LABEL in HUD and debrief for prepared runs. HUD includes the initial sample label; hide it for future live runs. The prepared encounter and refill helpers are in `client/ui/flow.js`. The integrated campus run and replay are in `client/campus/game.js`.
+- Show each scored finding's tier and "What you can do" tips, plus the overall band.
+- Say when live search is not configured, instead of a generic incomplete search.
+- Label an unconfirmed match as not scored, and say when there is no confirmed finding to score.
+- Show a live exposure meter during the walk for direct findings already heard.
+- Let the player mark scored findings to lock down and see the score before and after, without a new search.
