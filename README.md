@@ -5,7 +5,7 @@
 <p align="center">
   <img alt="HackRift 2026" src="https://img.shields.io/badge/HackRift-2026-b3261e?style=for-the-badge">
   <img alt="three.js r160" src="https://img.shields.io/badge/three.js-r160-17202a?style=for-the-badge&amp;logo=threedotjs&amp;logoColor=white">
-  <img alt="Node 18 or newer" src="https://img.shields.io/badge/Node-18%2B-17202a?style=for-the-badge&amp;logo=nodedotjs&amp;logoColor=white">
+  <img alt="Node.js 24.18.0" src="https://img.shields.io/badge/Node-24.18.0-17202a?style=for-the-badge&amp;logo=nodedotjs&amp;logoColor=white">
   <img alt="Voices by ElevenLabs" src="https://img.shields.io/badge/Voices-ElevenLabs-b3261e?style=for-the-badge">
 </p>
 
@@ -19,51 +19,51 @@
 
 ---
 
-A tagged photo, a running route, a workplace on a profile. In the AI era, a stranger can join scattered public details in seconds and use them for scams, impersonation or stalking. This game is for every Singaporean: see what your own trail reveals, learn how to remove it, and choose what stays public. The aim is a safer online Singapore.
+A tagged photo, a shared hobby, or a workplace on a profile can connect details that appear on separate public pages. Breadcrumbs lets you explore what a stranger could learn about you and inspect the evidence yourself.
 
-**Demo status:** the game uses a fictional sample profile. The Exa and Gemma self-search pipeline is built on its own branch, but is not yet wired into the game. No live search runs in this demo.
+Choose a live self-search or a clearly labelled fictional run.
 
 ## How a run works
 
 ```mermaid
 flowchart LR
     subgraph S1["Before you play"]
-        A["Your name<br/>and LinkedIn"] --> B{"Search<br/>yourself only?"}
+        A["First, optional middle,<br/>and last name"] --> B["Consent to<br/>a live self-search"]
     end
     subgraph S2["On campus"]
-        C["Search and rank<br/>public findings"] --> D["Three strangers<br/>say them, worst last"]
-        D --> E{"Is this you?"}
+        C["Walk around SIT while<br/>the search runs"] --> D{"Can a question<br/>distinguish namesakes?"}
+        D -- "yes" --> E["Up to two<br/>yes/no questions"]
+        D -- "no" --> F["Strangers share<br/>sourced findings"]
+        E --> F
     end
     subgraph S3["Debrief"]
-        F["Score, source,<br/>why and fix"] --> G{"Keep or<br/>change?"}
+        G["Itemised receipt<br/>with exact sources"]
     end
-    B -- "yes" --> C
-    E -- "yes · meter rises" --> F
-    E -. "not me · dropped" .-> F
-    G -- "change · replay" --> D
+    B --> C
+    F --> G
+    C -. "end the walk at any point" .-> G
     classDef risk fill:#b3261e,stroke:#7a1f17,color:#fff
     classDef score fill:#f2a93b,stroke:#9a5b10,color:#17202a
     classDef safe fill:#2e7d5b,stroke:#1d5a40,color:#fff
-    classDef wip fill:#5b6470,stroke:#c9ced6,stroke-dasharray:5 4,color:#fff
-    class B,E safe
-    class D risk
-    class F,G score
+    class B safe
+    class F risk
+    class G score
 ```
 
 <table>
   <tr>
-    <td width="50%" valign="top"><b>1 &middot; Consent and search</b><br>Enter your name and LinkedIn URL, then agree to search yourself only. The intended search checks public sources; the current demo loads a fictional sample profile.</td>
-    <td width="50%" valign="top"><b>2 &middot; Rank the findings</b><br>Category severity, confidence and risky combinations determine the exposure score. Findings below the confidence floor are rejected.</td>
+    <td width="50%" valign="top"><b>1 &middot; Consent and search</b><br>Enter your first name, optional middle name, and last name. Consent to start a search for your own public information.</td>
+    <td width="50%" valign="top"><b>2 &middot; Walk around SIT</b><br>The search runs as you explore. A stranger may ask up to two yes/no questions if a public affiliation can distinguish namesakes.</td>
   </tr>
   <tr>
-    <td valign="top"><b>3 &middot; Meet three strangers</b><br>Walk around campus as strangers reveal findings in Singlish, with escalating grey, amber and red bubbles and a live exposure meter. An “is this you?” check helps separate namesakes.</td>
-    <td valign="top"><b>4 &middot; Choose what stays public</b><br>See your score and each finding's source, why it matters and how to fix it. Choose keep or change, then replay with changes to watch the score drop.</td>
+    <td valign="top"><b>3 &middot; Hear sourced reveals</b><br>Strangers approach and say what the sources show in Singlish. Use Keep walking to continue.</td>
+    <td valign="top"><b>4 &middot; Open your receipt</b><br>End the walk whenever you like. The receipt itemises the findings available at the end, shows which you heard, and links to the evidence. An empty or incomplete search has its own status.</td>
   </tr>
 </table>
 
 <p align="center"><img src="docs/images/campus-node.png" alt="The Node plaza in the SIT Punggol floor-plan game map" width="100%"><br><sub>The Node plaza on the measured SIT Punggol map.</sub></p>
 
-Replay simulates removing the findings you chose to change. It does not change your accounts or delete public posts for you.
+Select **Try a fictional run** to rehearse with a sample profile. Try answering the identity question differently on a second walk to see how the results change.
 
 ## How scoring works
 
@@ -97,60 +97,63 @@ flowchart LR
 | Full name + date of birth | Identity theft | +20 |
 | Employer + full name | Targeted phishing | +15 |
 
-The overall exposure score scales the sum of accepted vulnerability points against 600 points, capped at 100. It is a learning rubric, not a probability of harm. The demo orders encounters by each sample finding's `harm` value, revealing the three highest from lower to higher harm; the exposure meter and final score use the ranking logic above.
+The overall exposure score scales the sum of accepted vulnerability points against 600 points, capped at 100. The live receipt shows an estimated score when eligible, profile-linked findings are available. It labels provisional findings as possible matches. The score is a learning rubric. Actual harm depends on context.
 
 ### Where the AI fits
 
 ```mermaid
 flowchart LR
-    subgraph WEB["Public web · public pages only"]
-        S1["Exa search<br/>finds public pages"] --> S2["Gemma checks<br/>you or a namesake?"]
+    subgraph WEB["External providers"]
+        S1["Exa retrieves<br/>public originals"]
+        S2["Adaption Gemma checks evidence<br/>and drafts NPC dialogue"]
+        SP["ElevenLabs<br/>voices NPC lines"]
     end
-    subgraph SRV["Our server · no data stored"]
-        RK["Rank<br/>logic/rank.js"] --> SP["ElevenLabs voices<br/>key stays here"]
+    subgraph SRV["Server · in-memory session"]
+        C["Discovery and<br/>identity matching"] --> RK["Assess verified findings"]
     end
     subgraph DEV["Your browser"]
-        P["Consent<br/>search yourself only"]
-        G["Strangers on campus<br/>debrief and replay"]
+        P["Name and consent"]
+        G["Campus dialogue<br/>and receipt"]
     end
-    P -- "your name only" --> S1
-    S2 -- "findings with sources" --> RK
-    SP -- "audio and ranked findings" --> G
+    P --> C
+    C <-->|"quoted queries and originals"| S1
+    C <-->|"evidence and wording"| S2
+    C <-->|"NPC text and audio"| SP
+    C <-->|"questions, answers, and reveals"| G
+    RK -- "eligible findings and estimate" --> G
     classDef risk fill:#b3261e,stroke:#7a1f17,color:#fff
     classDef score fill:#f2a93b,stroke:#9a5b10,color:#17202a
     classDef safe fill:#2e7d5b,stroke:#1d5a40,color:#fff
-    classDef wip fill:#5b6470,stroke:#c9ced6,stroke-dasharray:5 4,color:#fff
-    class S1,S2 wip
     class P safe
     class G risk
     class RK score
 ```
 
-Only the consenting player is searched, and only public pages. Every finding keeps its source, and nothing is stored on a server. The public-web steps are built on their own branch and not yet wired into the game, so the demo starts at Rank with a fictional sample profile.
-
-<sub>Colours: red marks risk, gold marks scoring, green marks a privacy safeguard, and dashed grey marks steps not yet wired into the game.</sub>
+The search is for the consenting player and reads public pages. Each finding keeps its source. Server sessions live in memory and are discarded when the walk ends or the session expires.
 
 ## Two maps
 
 | Map | Open locally | Preview |
 |---|---|---|
-| Default campus | [localhost:8765](http://localhost:8765) | [Campus spawn with the SIT sign](docs/images/spawn.png) |
-| Measured SIT Punggol floor-plan map | [localhost:8765/?map=floorplan](http://localhost:8765/?map=floorplan) | [Indoor cutaway after a lift](docs/images/indoor.png) |
+| Default SIT Punggol map, including Campus Court and Campus Heart | [localhost:8765](http://localhost:8765) | [Indoor cutaway after a lift](docs/images/indoor.png) |
+| Original Campus Heart | [localhost:8765/?map=heart](http://localhost:8765/?map=heart) | [Campus spawn with the SIT sign](docs/images/spawn.png) |
 
 ## Run locally
 
-Requires **Node 18+**. No dependency install or build step. The browser loads three.js from a CDN, so an internet connection is needed.
+Requires **Node.js 24.18.0**. No dependency install or build step. The browser loads three.js from a CDN, so an internet connection is needed.
 
 From the repository root:
 
 ```sh
 cd footprint
 cp .env.example .env
-# Optional: add ELEVENLABS_API_KEY to .env for ElevenLabs voices.
+# Set EXA_API_KEY, ADAPTION_API_KEY, and ELEVENLABS_API_KEY in .env.
 node server.js
 ```
 
-In PowerShell, use `Copy-Item .env.example .env` for the copy step. Open **http://localhost:8765**, or add **?map=floorplan** for the measured map. Without a key, the game falls back to browser speech where supported.
+In PowerShell, use `Copy-Item .env.example .env` for the copy step. Open [the game](http://localhost:8765). A fictional run needs no discovery keys. Without an ElevenLabs key, dialogue remains visible and uses local browser speech where available.
+
+Keep the keys in the ignored `footprint/.env` file. Set `FOOTPRINT_ENV_FILE` to the absolute path of that file when you want to share the same provider settings with another local checkout.
 
 Run the tests from `footprint/`:
 
@@ -165,15 +168,13 @@ npm test
 | 3D world | three.js r160 through an import map; no build step |
 | Server and voices | Node `server.js` serves the game and proxies ElevenLabs text-to-speech; the key never reaches the browser |
 | Voice fallback | Browser speech synthesis |
-| Public self-search | Exa and Gemma pipeline on a separate branch; game integration pending |
+| Public self-search | Exa reads public originals, and Adaption Gemma checks evidence and drafts dialogue |
 | Assets | Kenney CC0 characters and props; see [asset credits](footprint/assets/CREDITS.md) |
 | Tests | Node's built-in runner, `node --test`, through `npm test` |
 
 ## Privacy
 
-Search is for the consenting player only. The stage demo uses a fictional sample profile, with illustrative sources and evidence. Every finding shows its source in the debrief.
-
-The game stores no player findings on the server. Replay choices stay in the browser's session storage. When ElevenLabs voices are enabled, spoken text is sent to ElevenLabs through the server proxy.
+The live session sends name-based queries to Exa and selected public evidence to Adaption. When ElevenLabs voices are enabled, NPC lines go to ElevenLabs through the server proxy. The game keeps player information in memory for the walk and does not persist findings. The fictional run uses sample evidence.
 
 <a id="getting-started"></a>
 

@@ -1,18 +1,19 @@
-# Footprint (HackRift 2026)
+# Breadcrumbs
 
-Walk around SIT Campus Heart. Strangers come up and tell you things about yourself that they found online. At the end you see your digital footprint score, where each item came from, and how to remove it.
-
-Prototype: uses a fictional sample profile (`persona.js`). No real search yet.
+Walk around SIT Punggol while strangers share what public sources reveal. End the walk at any time for an itemised receipt with the evidence.
 
 ## Run
-1. Node 18+.
-2. Copy `.env.example` to `.env` and put the ElevenLabs key in it (ask the team; never commit it). Without it, the game falls back to the browser's voice.
-3. `node server.js`, then open http://localhost:8765.
 
-The default view is the original Campus Heart block. Open http://localhost:8765/?map=floorplan for the floor-plan campus covering Campus Court and Campus Heart.
+1. Use Node.js 24.18.0.
+2. From this directory, copy `.env.example` to `.env`. Set `EXA_API_KEY`, `ADAPTION_API_KEY`, and `ELEVENLABS_API_KEY` there. The file is ignored by Git. To share it across local checkouts, set `FOOTPRINT_ENV_FILE` to its absolute path before starting the game or notebook.
+3. Run `npm start` and open [the game](http://localhost:8765). The full SIT Punggol map is the default. Open [Campus Heart](http://localhost:8765/?map=heart) to use the original map.
 
-Controls: WASD or arrow keys to walk, drag to look around, Space to reply. Press E at a red lift to change floor.
+Enter your first name, optional middle name, and last name, then consent to a live self-search. Walk while the search runs. A stranger may ask up to two yes/no questions to distinguish namesakes before sharing sourced findings in Singlish. After a reveal, select **Keep walking**. Select **End run** whenever you want to see the receipt. It shows the evidence available at that point and labels empty or incomplete searches.
+
+**Try a fictional run** rehearses the walk without Exa or Adaption credentials. If ElevenLabs is unavailable, the game keeps the captions and uses a local browser voice where available.
+
+Walk with WASD or the arrow keys, hold Shift to sprint, and drag to look around. Press E near a lift to choose a floor. On touch devices, use the joystick, drag to look, and tap the lift prompt.
 
 ## Test
 
-From this directory, `npm test` runs the ranking checks with Node's built-in test runner. No install step.
+Run `npm test` from this directory. Node's built-in runner covers discovery, the game session API, and scoring. For manual inspection of the search, use the [discovery notebook](../live_search.ipynb) and its [documentation](discovery/README.md).
