@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { addAbortListener } from 'node:events';
 import { askGemma } from './adaption.mjs';
 import { discoveryFirstName, discoveryName, discoverySearchNames, matchedFullName } from './full-name.mjs';
 import { exaAccountFailure, fetchExaPage, searchExa } from './exa.mjs';
@@ -15,13 +16,18 @@ import { playerMemoryFinding, signedExposure } from './player-memory.mjs';
 import { extractSingaporeEvidence } from './singapore-evidence.mjs';
 import { ownedSocialLinks, socialOriginalBody, socialOriginalStatus, socialTarget } from './social-links.mjs';
 import { linkedInStatements } from './linkedin-fallback.mjs';
+import { selectedIdentityCandidate } from './binary-review.mjs';
+import { profileProposition } from './profile-questions.mjs';
 
 const planningInstruction = 'Select one distinctive public work, activity, event, club, or publication title named in the supplied verified passages. Copy the title verbatim. Omit contact details, locations of regular activities, people’s names, and private identifiers. Return only JSON {"clue":"exact title"}, or an empty clue if none qualifies.';
 class OriginalUnavailable extends Error {}
+const revealCoverageTimeoutMs = 20_000;
+const coverageReadConcurrency = 4;
 
 export function createGuidedDiscovery(input, {
   search = searchExa, read = fetchExaPage, ask = askGemma, now = () => performance.now(),
   sessionId = randomUUID(), identityMode = 'profile', onQuestion, shouldClarify = () => true, initialSearches, selfSearch = false, reviewFocus = 'all', requiredCountry, profileQuestions = selfSearch,
+  needsRevealCoverage,
 } = {}) {
   const name = discoveryName(input);
   const namePlan = input.firstName !== undefined ? discoverySearchNames(input) : undefined;
@@ -32,7 +38,7 @@ export function createGuidedDiscovery(input, {
   const identify = identityMode === 'name-only'
     ? createIdentification(name, onQuestion, 'live', multipleForms ? nameVariants : undefined, discoveryFirstName(input), profileQuestions) : null;
   const confirmedUrls = validateConfirmedSourceUrls(input.confirmedSourceUrls);
-  const { searches, candidates, retrieve, recordStatus } = createRetrieval({ identity, search, now, initialSearches, namePlan,
+  const { searches, candidates, retrieve, retrieveRevealCoverage, recordStatus } = createRetrieval({ identity, search, now, initialSearches, namePlan,
     confirmedSourceUrls: confirmedUrls, referenceSourceUrls: validateReferenceSourceUrls(input.referenceSourceUrls),
     allowMemberPages: selfSearch, reviewFocus, requiredCountry });
   const recognised = new Set();
@@ -48,12 +54,12 @@ export function createGuidedDiscovery(input, {
   const originalMentions = new Map();
   let startedAt, stoppedAt, firstVerifiedMs = null, completion;
   let pageReads = 0, inferenceCalls = 0, note = '', followUpQuery;
-  let missingOriginal = false, assessmentFailed = false;
+  let missingOriginal = false, assessmentFailed = false, coverageTimedOut = false;
   let readAccountFailure;
   let followUpDisplay;
   const elapsed = () => startedAt === undefined ? 0 : Math.round((stoppedAt ?? now()) - startedAt);
 
-  const mentionKey = (url, credit) => identify ? JSON.stringify([urlKey(url), credit.passage, credit.profileLinks ?? [], credit.matchedName]) : urlKey(url);
+  const mentionKey = (url, credit) => identify ? JSON.stringify([urlKey(url), credit.passage, credit.profileLinks ?? [], credit.matchedName, credit.biographyClaim]) : urlKey(url);
   function matchesForReview(findings) {
     const attributed = new Set(findings.flatMap(finding => finding.sources.flatMap(source => identify
       ? scopedReviewCredits(source.passage, { name: source.matchedName ?? name, profileUrl }).map(credit =>
@@ -66,15 +72,16 @@ export function createGuidedDiscovery(input, {
     const status = state?.searchState ?? 'pending';
     const failed = searches.some(s => s.status === 'failed');
     const accountIssue = searches.find(s => s.reason && s.reason !== 'search-failed')?.reason ?? readAccountFailure;
-    const coverageIssue = accountIssue ?? (failed ? 'search-failed' : missingOriginal ? 'original-unavailable' :
-      assessmentFailed ? 'evidence-check-failed' : null);
+    const coverageIssue = accountIssue ?? (failed ? 'search-failed' : coverageTimedOut ? 'reveal-coverage-timeout' :
+      missingOriginal ? 'original-unavailable' : assessmentFailed ? 'evidence-check-failed' : null);
     const reason = state?.reason === 'provider-failed' ? coverageIssue ?? state.reason : state?.reason ?? coverageIssue;
     const findings = state?.findings ?? [];
     return {
       status, reason, findings, firstVerifiedMs, elapsedMs: elapsed(), ...region(),
       ...(recognised.size > 0 && { confirmedSourceUrls: [...recognised] }),
       ...(selfExposures.size && { selfExposures: [...selfExposures.values()].map(row => ({ ...row })) }),
-      ...(followUpEvidence.length && { followUpEvidence: structuredClone(followUpEvidence), unlinkedFollowUp: structuredClone(unlinkedFollowUp) }),
+      ...(followUpEvidence.length && { followUpEvidence: structuredClone(followUpEvidence) }),
+      ...(followUpEvidence.length || unlinkedUrls.size ? { unlinkedFollowUp: structuredClone(unlinkedFollowUp) } : {}),
       ...(multipleForms && { nameVariants: [...nameVariants] }),
       matchesForReview: status === 'pending' ? [] : matchesForReview(findings),
       ...(identify?.decisions.length && { decisions: identify.decisions }),
@@ -88,13 +95,15 @@ export function createGuidedDiscovery(input, {
       duplicates: candidates.filter(c => c.status === 'duplicate').length,
       unresolved: candidates.filter(c => c.status === 'unresolved').length,
       note: [note, failed && 'Some search requests failed.', missingOriginal && 'Some original pages could not be retrieved.',
+        coverageTimedOut && 'The additional public credit search reached its time limit.',
         assessmentFailed && 'Some original credits could not be checked by the model.',
         !failed && !missingOriginal && !assessmentFailed && state?.reason === 'provider-failed' && 'A provider could not complete the search or evidence check.'].filter(Boolean).join(' '),
     };
   }
 
   const session = createLiveDiscovery(async (bound, callbacks) => {
-    const { signal } = callbacks;
+    const { signal: sessionSignal } = callbacks;
+    let signal = sessionSignal;
     const infer = (instruction, data) => {
       signal.throwIfAborted();
       inferenceCalls++;
@@ -104,14 +113,15 @@ export function createGuidedDiscovery(input, {
     const ownedLinks = new Map();
     const assessedOriginals = new Set();
     let collectSocialLinks = Boolean(identify && requiredCountry === 'SG' && reviewFocus === 'personal');
-    async function readOriginal(url, options) {
+    async function readOriginal(url, options, cache = multipleForms || requiredCountry === 'SG') {
       const key = urlKey(url) + new URL(url).hash;
+      const requestSignal = options?.signal ?? signal;
+      requestSignal.throwIfAborted();
       if (originalCache.has(key)) return originalCache.get(key);
-      signal.throwIfAborted();
       pageReads++;
       try {
         let original = await read(url, options);
-        signal.throwIfAborted();
+        requestSignal.throwIfAborted();
         publishersRead.add(publisher(url));
         if (socialTarget(url)) original = socialOriginalBody(original);
         if (requiredCountry === 'SG') {
@@ -133,10 +143,10 @@ export function createGuidedDiscovery(input, {
             original = 'By ' + exposure.matchedName;
           }
         }
-        if (multipleForms || requiredCountry === 'SG') originalCache.set(key, original);
+        if (cache) originalCache.set(key, original);
         return original;
       } catch (error) {
-        signal.throwIfAborted();
+        requestSignal.throwIfAborted();
         readAccountFailure ??= exaAccountFailure(error);
         throw new OriginalUnavailable('Original unavailable.');
       }
@@ -167,7 +177,7 @@ export function createGuidedDiscovery(input, {
       if (session.snapshot().findings.length) firstVerifiedMs ??= elapsed();
     }
     const eventsFor = (subject, searchHits) => ({
-      ...callbacks, searchHits,
+      ...callbacks, signal, searchHits,
       onReviewableOriginal(url, text) {
         if (signal.aborted) return;
         assessedOriginals.add(JSON.stringify([urlKey(url), subject.name]));
@@ -180,7 +190,7 @@ export function createGuidedDiscovery(input, {
         if (athlete) acceptFinding(athlete, subject);
         const memory = selfSearch && playerMemoryFinding(text, subject, url);
         if (memory) acceptFinding(memory, subject);
-        const credits = scopedReviewCredits(text, subject, Boolean(identify));
+        const credits = scopedReviewCredits(text, subject, Boolean(identify), url);
         if (identify) {
           const firstLine = text.trimStart().split(/\r?\n/u, 1)[0];
           const headline = publishedWorkCredit({ url, passage: firstLine }, subject.name);
@@ -214,29 +224,43 @@ export function createGuidedDiscovery(input, {
         missingOriginal = true;
       }
     }
-    async function runPass() {
-      if (!multipleForms) return assess(bound);
-      const hits = await retrieve(followUpQuery, { signal }, followUpDisplay);
+    async function runPass(suppliedHits) {
+      if (!multipleForms && !suppliedHits) return assess(bound);
+      const hits = suppliedHits ?? await retrieve(followUpQuery, { signal }, followUpDisplay);
       const matches = new Map(nameVariants.map(form => [form, []]));
-      for (const hit of hits) {
-        let text;
-        try { text = await readOriginal(hit.url, { signal }); }
+      async function readHit(hit) {
+        try { return await readOriginal(hit.url, { signal }, true); }
         catch (error) {
           if (!(error instanceof OriginalUnavailable)) throw error;
           recordStatus(hit.url, 'unavailable');
           missingOriginal = true;
-          continue;
-        }
-        const forms = nameVariants.filter(form => matchedFullName(text, form));
-        for (const form of forms) matches.get(form).push(hit);
-        if (!forms.length) {
-          const shortened = namePlan.leads.some(form => matchedFullName(text, form));
-          recordStatus(hit.url, shortened ? 'shortened-name-only' : 'name-mismatch');
+          return null;
         }
       }
-      for (const [form, matchedHits] of matches) {
-        if (matchedHits.length) await assess({ ...bound, name: form }, matchedHits);
+      const batchSize = suppliedHits ? coverageReadConcurrency : 1;
+      async function assessMatches() {
+        for (const [form, matchedHits] of matches) {
+          if (matchedHits.length) await assess({ ...bound, name: form }, matchedHits);
+          matchedHits.length = 0;
+        }
       }
+      for (let start = 0; start < hits.length; start += batchSize) {
+        const batch = hits.slice(start, start + batchSize);
+        const originals = await Promise.all(batch.map(readHit));
+        signal.throwIfAborted();
+        for (const [index, text] of originals.entries()) {
+          if (text === null) continue;
+          const hit = batch[index];
+          const forms = nameVariants.filter(form => matchedFullName(text, form));
+          for (const form of forms) matches.get(form).push(hit);
+          if (!forms.length) {
+            const shortened = namePlan?.leads.some(form => matchedFullName(text, form));
+            recordStatus(hit.url, shortened ? 'shortened-name-only' : 'name-mismatch');
+          }
+        }
+        if (suppliedHits) await assessMatches();
+      }
+      if (!suppliedHits) await assessMatches();
     }
     await runPass();
     signal.throwIfAborted();
@@ -275,7 +299,35 @@ export function createGuidedDiscovery(input, {
         followUpEvidence.push(activeHop.record);
         await runPass();
       }
-      if (missingOriginal || assessmentFailed || searches.some(s => s.status === 'failed')) throw new Error('Search coverage is incomplete.');
+      const accountBlocked = readAccountFailure || searches.some(s => s.reason && s.reason !== 'search-failed');
+      if (needsRevealCoverage && !accountBlocked) {
+        const current = snapshot();
+        const evidence = { ...current, matchesForReview: matchesForReview(current.findings) };
+        if (await needsRevealCoverage(evidence)) {
+          signal.throwIfAborted();
+          const selected = selectedIdentityCandidate(evidence, name, evidence.nameVariants);
+          const anchored = selected && (selected.group.profile || selected.confirmedUrls?.length || selected.agreements);
+          // A public account, confirmed original, or answered affiliation pins
+          // the selected candidate. An unanchored provisional lead can be reranked.
+          activeHop = anchored ? { group: selected.group, record: { matchedName: name } } : undefined;
+          const clue = selected?.group.rows.map(row => profileProposition(row, name)?.text).find(Boolean);
+          const timeout = AbortSignal.timeout(revealCoverageTimeoutMs);
+          signal = AbortSignal.any([sessionSignal, timeout]);
+          const aborted = Promise.withResolvers();
+          const listener = addAbortListener(signal, () => aborted.reject(signal.reason));
+          const coverage = async () => runPass(await retrieveRevealCoverage({ signal, clue }));
+          try {
+            await Promise.race([coverage(), aborted.promise]);
+          } catch (error) {
+            sessionSignal.throwIfAborted();
+            if (!timeout.aborted) throw error;
+            coverageTimedOut = true;
+          } finally {
+            listener[Symbol.dispose]();
+          }
+        }
+      }
+      if (coverageTimedOut || missingOriginal || assessmentFailed || searches.some(s => s.status === 'failed')) throw new Error('Search coverage is incomplete.');
       return;
     }
     if (searches.every(s => s.status === 'failed')) throw new Error('Search unavailable.');

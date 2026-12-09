@@ -3,7 +3,8 @@ import { askGemma } from './adaption.mjs';
 import { binaryAnswer, reviewPublicEvidence } from './binary-review.mjs';
 import { createExampleDiscovery, exampleName } from './fictional-discovery.mjs';
 import { createGuidedDiscovery } from './guided.mjs';
-import { generateNpcReveals } from './npc-reveals.mjs';
+import { generateNpcReveals, hasGroundedRevealCoverage } from './npc-reveals.mjs';
+import { normaliseClaim } from './discover.mjs';
 import { prioritisePersonalFindings, rankExposureInventory } from './personal-review.mjs';
 import { npcFindingCandidates, npcRevealLimit, npcRevealPathway } from './linkedin-fallback.mjs';
 import { singaporeExposureEvidence } from './singapore-evidence.mjs';
@@ -34,7 +35,8 @@ function bylineSearches(result, audit) {
 }
 
 export function createSearchSession(input) {
-  const { consent, mode = 'live', ask = askGemma, createDiscovery, reviewFocus = mode === 'live' ? 'personal' : 'all' } = input;
+  const { consent, mode = 'live', ask = askGemma, createDiscovery, extendRevealCoverage = false,
+    reviewFocus = mode === 'live' ? 'personal' : 'all' } = input;
   if (!['live', 'fictional'].includes(mode)) throw new RangeError('Choose live or fictional mode.');
   if (!['all', 'personal'].includes(reviewFocus)) throw new RangeError('Choose all or personal for the review focus.');
   if (mode === 'live' && consent !== true) throw new Error('Consent to search your own public trail is required.');
@@ -53,6 +55,8 @@ export function createSearchSession(input) {
     Object.assign(identity, { givenName, familyName });
   }
   const nameVariants = mode === 'live' && identity.firstName !== undefined ? discoveryNameVariants(identity) : undefined;
+  const fillSpeechSlots = mode === 'live' && reviewFocus === 'personal';
+  const campusCoverage = fillSpeechSlots && extendRevealCoverage;
   const sessionId = randomUUID();
   const controller = new AbortController();
   const listeners = new Set();
@@ -80,20 +84,33 @@ export function createSearchSession(input) {
     return snapshot();
   }
 
+  function reviewForDialogue(result) {
+    const evidence = mode === 'live' ? { ...result, requiredCountry: 'SG' } : result ?? {};
+    const reviewed = reviewPublicEvidence(evidence, name, evidence.decisions ?? [], { mode, nameVariants, firstName });
+    if (reviewFocus === 'personal') reviewed.findings = prioritisePersonalFindings(reviewed.findings, name);
+    return reviewed;
+  }
+
+  function needsRevealCoverage(result) {
+    const { findings: reviewed } = reviewForDialogue(result);
+    return !hasGroundedRevealCoverage(npcFindingCandidates(reviewed, name, reviewFocus), npcRevealLimit, {
+      displayName: name, firstName, nameVariants, decisions: result?.decisions,
+    });
+  }
+
   async function searchFinished(result) {
     if (status === 'ended') return;
-    const evidence = mode === 'live' ? { ...result, requiredCountry: 'SG' } : result ?? {};
-    const nextAudit = reviewPublicEvidence(evidence, name, evidence.decisions ?? [], { mode, nameVariants, firstName });
+    const nextAudit = reviewForDialogue(result);
+    const evidence = result ?? {};
     if (mode === 'live' && evidence.selfExposures?.length) {
       const selfExposures = evidence.selfExposures.filter(item => singaporeExposureEvidence(item, evidence, nextAudit.region, nextAudit.findings));
       if (selfExposures.length) nextAudit.selfExposures = selfExposures;
     }
     if (nameVariants) nextAudit.bylineSearches = bylineSearches(result, nextAudit);
-    if (reviewFocus === 'personal') nextAudit.findings = prioritisePersonalFindings(nextAudit.findings, name);
     const candidates = npcFindingCandidates(nextAudit.findings, name, reviewFocus);
     const presented = new Map();
     const reveals = [];
-    const fillSpeechSlots = mode === 'live' && reviewFocus === 'personal';
+    const spoken = new Set();
     let offset = 0;
     while (offset < candidates.length && reveals.length < npcRevealLimit) {
       const selected = candidates.slice(offset, offset + npcRevealLimit - reveals.length);
@@ -102,11 +119,19 @@ export function createSearchSession(input) {
         ask, signal: controller.signal, displayName: name, firstName, nameVariants,
         decisions: result?.decisions ?? [],
         confirmedIds: selected.filter(row => row.playerConfirmedSource).map(row => row.id),
+        ...(fillSpeechSlots && { usedLineKeys: spoken }),
       }) : selected.map(row => ({ ...row, dialogueStatus: 'source-fallback', dialogueReason: 'offline-fixture' }));
       if (status === 'ended') return;
       for (const row of voiced) {
         presented.set(row.id, row);
-        if (!fillSpeechSlots || row.line && row.dialogueStatus !== 'withheld') reveals.push(row);
+        if (!fillSpeechSlots) {
+          reveals.push(row);
+        } else if (row.line && row.dialogueStatus !== 'withheld') {
+          const key = normaliseClaim(row.line);
+          if (spoken.has(key)) continue;
+          spoken.add(key);
+          reveals.push(row);
+        }
       }
     }
     nextAudit.revealPathway = npcRevealPathway(reveals, reviewFocus);
@@ -116,6 +141,10 @@ export function createSearchSession(input) {
     findings = reveals;
     status = result?.status === 'complete' ? 'complete' : 'incomplete';
     if (status === 'incomplete') reason = result?.reason || 'provider-failed';
+    if (status === 'complete' && campusCoverage && reveals.length < npcRevealLimit) {
+      status = 'incomplete';
+      reason = nextAudit.region?.status === 'excluded' ? 'outside-singapore' : 'insufficient-sourced-reveals';
+    }
     if (!findings.length && !reason) {
       reason = nextAudit.region?.status === 'excluded' ? 'outside-singapore' :
         nextAudit.findings.some(row => !row.identityQuestionNumber) ? 'no-personal-reveals' :
@@ -137,6 +166,7 @@ export function createSearchSession(input) {
     try {
       const create = createDiscovery ?? (mode === 'fictional' ? createExampleDiscovery : createGuidedDiscovery);
       engine = create(identity, { identityMode: 'name-only', onQuestion: showQuestion, ask, sessionId, reviewFocus, selfSearch: mode === 'live',
+        ...(campusCoverage && { needsRevealCoverage }),
         ...(mode === 'live' && { requiredCountry: 'SG' }) });
       Promise.resolve(engine.start()).then(searchFinished).catch(() => searchFinished(null));
     } catch {

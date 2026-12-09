@@ -65,7 +65,7 @@ export function independentlyLinked(source, hop, nameVariants, confirmedSourceUr
   const byline = nameVariants.find(name => (!source.matchedName || source.matchedName.toLowerCase() === name.toLowerCase()) &&
     matchedFullName(source.passage, name));
   if (!byline) return false;
-  const links = new Set([...(source.profileLinks ?? []), ...scopedReviewCredits(source.passage, { name: byline, profileUrl: '' })
+  const links = new Set([source.memberUrl, ...(source.profileLinks ?? []), ...scopedReviewCredits(source.passage, { name: byline, profileUrl: '' })
     .flatMap(credit => credit.profileLinks ?? []), source.url].map(publicMemberUrl).filter(Boolean));
   if (links.size > 1 || (hop.group.profile && links.size && !links.has(hop.group.profile))) return false;
   if ((isConfirmedSource(source.url, confirmedSourceUrls) && anchors.some(anchor => isConfirmedSource(source.url, [anchor.url]))) ||

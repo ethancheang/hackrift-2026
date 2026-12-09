@@ -1,7 +1,7 @@
 import { claimId, eligiblePublicPassage, normaliseClaim } from './discover.mjs';
 import { linkedInActivityId, profileKey } from './profile.mjs';
 import { publicSourceUrl } from './public-source.mjs';
-import { signedAffiliation } from './affiliation.mjs';
+import { namedAffiliation, signedAffiliation } from './affiliation.mjs';
 import { originalRole } from './role-candidates.mjs';
 
 const action = /^I (?:currently |recently |previously |also )?(?:(?:am|was) (?:(?:a|an|the) |(?:studying|enrolled|part of)\b)|(?:work(?:ed)?|interned|teach|taught|study|studied|graduated|volunteer(?:ed)?|serve(?:d)?|presented|built|created|designed|developed|founded|co-founded|led|organised|launched|published|wrote|completed|joined|won|participated|attended|enjoy|play(?:ed)?)\b)/iu;
@@ -80,26 +80,39 @@ export function linkedInStatementFor(row, name) {
 
 export const npcRevealLimit = 3;
 
+function revealFactKey(row, statement, name) {
+  const affiliation = statement ? signedAffiliation(statement, name) : namedAffiliation(row.claim, name);
+  if (affiliation) {
+    const { category, organisation, past, title } = affiliation;
+    const role = category === 'employer' && row.sources.map(source =>
+      originalRole(source, source.matchedName ?? name)).find(Boolean);
+    const years = row.claim.match(/\b(?:19|20)\d{2}\b/gu) ?? [];
+    return JSON.stringify([category, role || normaliseClaim(organisation), past, ...(title && !role ? [normaliseClaim(title)] : []), ...years]);
+  }
+  if (!statement) return normaliseClaim(row.claim);
+  return normaliseClaim(statement).replace(/^i (?:also |recently )?/u, '')
+    .replace(/^(?:developed|created|built) (?:the |a |an )?/u, 'built ')
+    .replace(/^(?:presented|demonstrated|showcased) (?:the |a |an )?/u, 'presented ');
+}
+
 export function npcFindingCandidates(rows, name, focus) {
   const independent = rows.filter(row => !row.identityQuestionNumber && !row.reason && row.sources?.length);
   if (focus !== 'personal') return independent;
 
-  const personal = [], linkedIn = [], publicCredits = [];
+  const personal = [], linkedIn = [], publicCredits = [], publicMentions = [];
   for (const row of independent) {
     const statement = linkedInStatementFor(row, name);
-    const role = row.category === 'employer' && row.sources.map(source =>
-      originalRole(source, source.matchedName ?? row.matchedName ?? name)).find(Boolean);
-    const period = row.claim.match(/\b(?:formerly|previously|was|worked|served|(?:19|20)\d{2})\b/giu)?.join(' ').toLowerCase() ?? '';
-    const key = role ? JSON.stringify([role, period]) : statement ? normaliseClaim(statement).replace(/^i (?:also |recently )?/u, '')
-      .replace(/^(?:developed|created|built) (?:the |a |an )?/u, 'built ')
-      .replace(/^(?:presented|demonstrated|showcased) (?:the |a |an )?/u, 'presented ') : normaliseClaim(row.claim);
+    const key = revealFactKey(row, statement, row.matchedName ?? name);
     if (row.personalReview?.eligible) personal.push({ row, key });
     else if (statement) linkedIn.push({ row: { ...row, revealBasis: 'linkedin-fallback' }, key });
-    else if (row.category !== 'public-mention') publicCredits.push({ row: { ...row, revealBasis: 'public-fallback' }, key });
+    else {
+      const fallback = { row: { ...row, revealBasis: 'public-fallback' }, key };
+      (row.category === 'public-mention' ? publicMentions : publicCredits).push(fallback);
+    }
   }
 
   const seen = new Set();
-  return [...personal, ...linkedIn, ...publicCredits].flatMap(({ row, key }) => {
+  return [...personal, ...linkedIn, ...publicCredits, ...publicMentions].flatMap(({ row, key }) => {
     if (seen.has(key)) return [];
     seen.add(key);
     return [row];

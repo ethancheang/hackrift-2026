@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { nextIdentityQuestion, reviewPublicEvidence } from './binary-review.mjs';
+import { namedAffiliation } from './affiliation.mjs';
 import { rosterCandidateGroups } from './roster-evidence.mjs';
 import { publishedWorkCredit } from './work-credit.mjs';
 
@@ -40,6 +41,27 @@ test('neighbouring people, reposted bylines, directories, and empty activity upd
   assert.deepEqual(reviewPublicEvidence({ matchesForReview: [feed], findings: [
     { category: 'project', claim: feed.passage, sources: [feed] },
   ] }, name).findings, []);
+});
+
+test('separated profile cards expose named work and education while posts and ambiguous companions stay out', () => {
+  const employment = name + ' | Product Designer at Cedar Labs.';
+  const education = name + ' | PhD candidate at North Harbour University.';
+  const memberUrl = 'https://www.linkedin.com/in/mira-lee-vale';
+  for (const [passage, category, organisation, title] of [
+    [employment, 'employer', 'Cedar Labs', 'Product Designer'],
+    [education, 'school', 'North Harbour University', 'PhD candidate'],
+  ]) {
+    const expected = { passage, category, organisation, past: false, title };
+    assert.deepEqual(publishedWorkCredit({ url: memberUrl, passage }, name), expected);
+    assert.deepEqual(publishedWorkCredit(source(passage), name), expected);
+    assert.equal(publishedWorkCredit({ url: 'https://www.linkedin.com/posts/mira_harbour', passage }, name), null);
+  }
+  const affiliation = ', CIO at Singapore Customs since August 2009, gave an overview.';
+  const interview = 'Speaking in an exclusive interview with Civic News, ';
+  assert.deepEqual(namedAffiliation(interview + name + affiliation, name), {
+    category: 'employer', organisation: 'Singapore Customs', past: true, title: 'CIO',
+  });
+  assert.equal(namedAffiliation(interview + 'another speaker told ' + name + affiliation, name), null);
 });
 
 test('long reviewed career excerpts preserve named context and still exclude private details', () => {

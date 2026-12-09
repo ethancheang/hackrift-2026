@@ -55,6 +55,7 @@ function findingItem(finding, heard, mode) {
 
 function emptyReason({ status, reason, mode }) {
   if (status === 'interrupted') return 'The walk ended before any findings were ready.';
+  if (reason === 'insufficient-sourced-reveals') return 'There were too few details in the available sources for an NPC reveal.';
   if (status === 'incomplete') return 'The search could not finish. There were no sourced findings to show.';
   if (mode === 'fictional') return 'There were no findings for this example profile.';
   if (reason === 'wrong-person') return 'The available evidence pointed to a different person.';
@@ -80,7 +81,10 @@ export function showReceipt(receipt, spokenLines) {
   summary.append(findingTitle, element('span', heardCount + ' heard on campus'));
   contents.append(summary);
   if (receipt.status === 'incomplete' && findings.length) {
-    contents.append(element('p', 'The search could not finish. This receipt includes the findings it had already sourced.', 'receipt-note'));
+    const note = receipt.reason === 'insufficient-sourced-reveals'
+      ? 'The search found fewer than three distinct details the NPCs could share. The available evidence is below.'
+      : 'Search coverage was incomplete. This receipt includes the evidence available for this walk.';
+    contents.append(element('p', note, 'receipt-note'));
   }
   if (findings.length) {
     const list = element('ol', undefined, 'receipt-list');

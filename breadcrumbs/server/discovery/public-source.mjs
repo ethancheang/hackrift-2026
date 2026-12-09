@@ -20,7 +20,7 @@ export function instagramPostUrl(url) {
 
 export function isPeopleDirectory(url) {
   const host = new URL(url).hostname.toLowerCase().replace(/\.$/u, '');
-  return /(?:^|\.)(?:rocketreach\.co|signalhire\.com|contactout\.com|hunter\.io|apollo\.io|zoominfo\.com|leadiq\.com|lusha\.com|wiza\.co|spokeo\.com|whitepages\.com|truepeoplesearch\.com|fastpeoplesearch\.com|thatsthem\.com|peekyou\.com|idcrawl\.com|radaris\.com|beenverified\.com|clustrmaps\.com|contactinfo\.com)$/u.test(host);
+  return /(?:^|\.)(?:aeroleads\.com|rocketreach\.co|signalhire\.com|contactout\.com|hunter\.io|apollo\.io|zoominfo\.com|leadiq\.com|lusha\.com|wiza\.co|spokeo\.com|whitepages\.com|truepeoplesearch\.com|fastpeoplesearch\.com|thatsthem\.com|peekyou\.com|idcrawl\.com|radaris\.com|beenverified\.com|clustrmaps\.com|contactinfo\.com)$/u.test(host);
 }
 
 export function publicSourceUrl(value) {

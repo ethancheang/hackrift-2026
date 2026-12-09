@@ -1,5 +1,6 @@
 import { discoveryFirstName } from './full-name.mjs';
 import { originalRole } from './role-candidates.mjs';
+import { isAffiliationCategory, namedAffiliation } from './affiliation.mjs';
 
 const words = value => value.normalize('NFKC').toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
 const spokenPunctuation = text => text.replace(/\s*\u2014\s*/gu, ', ');
@@ -72,6 +73,22 @@ export function athleticsPerformanceLine({ season, event, mark }, { address }, d
     'Eh ' + address + ', someone with your name clocked ' + mark + ' seconds for the ' + event + '. ' + season + ' season best on World Athletics leh.';
 }
 
+export function affiliationFindingLine(proof, voice, direct) {
+  if (!isAffiliationCategory(proof?.category) || !voice.canSay(proof.organisation)) return '';
+  const education = proof.category === 'school';
+  if (education && proof.past && voice.canSay(proof.title) && /\b(?:degree|bachelor|master|doctorate|PhD|diploma)\b/iu.test(proof.title)) {
+    const graduation = 'graduated from ' + proof.organisation + ' with a ' + proof.title;
+    return direct ? voice.address + ', you ' + graduation + ' ah?' :
+      voice.address + ', I read about someone with your name who ' + graduation + ' leh.';
+  }
+  const [secondPerson, thirdPerson, past] = education ? ['study', 'studies', 'studied'] : ['work', 'works', 'worked'];
+  const action = proof.past ? past : direct ? secondPerson : thirdPerson;
+  const title = !education && voice.canSay(proof.title) ? ' as ' + proof.title : '';
+  const credit = action + ' at ' + proof.organisation + title;
+  if (direct) return voice.address + ', you ' + credit + ' ah?';
+  return voice.address + ', I read about someone with your name who ' + credit + ' leh.';
+}
+
 export function findingLine(row, byline, voice, direct) {
   const { address, canSay } = voice;
   const statement = row.passage.trim().replace(/[.!]+$/u, '');
@@ -121,6 +138,8 @@ export function findingLine(row, byline, voice, direct) {
         `${address}, the listing gives the role as ${credit}.`;
     }
   }
+  const affiliation = affiliationFindingLine(namedAffiliation(statement, byline), voice, direct);
+  if (affiliation) return affiliation;
   const header = row.passage.trim();
   const endByline = ' | ' + byline;
   if (header.toLowerCase().endsWith(endByline.toLowerCase())) {

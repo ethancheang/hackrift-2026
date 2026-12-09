@@ -173,6 +173,10 @@ function eligibleCandidate(row) {
   return !row.mismatch && !row.outsideConfirmed && row.region?.status !== 'excluded';
 }
 
+export function selectedIdentityCandidate(result, name, nameVariants) {
+  return candidates(result, name, 'live', result.decisions ?? [], undefined, undefined, nameVariants).find(eligibleCandidate);
+}
+
 function countryExclusion(region) {
   const proof = region.sources.find(item => item.state === 'conflicting');
   if (proof.basis === 'competition-region') return 'The competitor record lists ' + proof.country + ' as its region.';

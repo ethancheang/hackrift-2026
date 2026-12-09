@@ -1,12 +1,13 @@
 import { askGemma, maxAdaptionInputBytes } from './adaption.mjs';
 import { athleticsCredit, athleticsPerformanceCredit } from './athletics-credit.mjs';
-import { eligiblePublicPassage } from './discover.mjs';
+import { eligiblePublicPassage, normaliseClaim } from './discover.mjs';
 import { containsFullName, visibleText } from './full-name.mjs';
-import { athleticsFindingLine, athleticsPerformanceLine, findingLine, npcVoice, tidyNpcLine } from './npc-dialogue.mjs';
+import { affiliationFindingLine, athleticsFindingLine, athleticsPerformanceLine, findingLine, npcVoice, tidyNpcLine } from './npc-dialogue.mjs';
 import { playerMemoryFinding } from './player-memory.mjs';
 import { publicSourceUrl } from './public-source.mjs';
 import { answeredQuestionNumber, markAnsweredFindings } from './answered-credit.mjs';
 import { linkedInStatementFor } from './linkedin-fallback.mjs';
+import { biographyAffiliations } from './review-passage.mjs';
 
 export const NPC_DIALOGUE_MODEL = 'gemma-4-26b-a4b-it';
 export const NPC_DIALOGUE_REVISION = 7;
@@ -19,6 +20,7 @@ Follow these examples for voice and scope. The names and facts are made up. Use 
 - Direct, creative: designed a light-up chessboard => "you designed that light-up chessboard ah?"
 - Direct, group project: helped build Tide Notes => "you helped build Tide Notes leh."
 - Direct, event: attended a robotics showcase => "you went to the robotics showcase ah?"
+- Provisional, public mention: a programme credits a same-name volunteer for a ceramics fair => "the ceramics fair programme credits someone with your name as a volunteer leh."
 - Provisional, education: a same-name author studied design at Harbour Institute => "I saw a bio for someone with your name. Studied design at Harbour Institute leh."
 - Provisional, signed post: a title says the author had a chance to attend a ceramics fair => "someone with your name posted about going to the ceramics fair leh."
 For athleticsEvents, mention exactly the distances and units, including hurdles. Say what the profile shows. A list alone doesn't establish racing, winning, or a current sporting role.
@@ -132,6 +134,12 @@ function prepare(row, id, options, voice, personal, decisions) {
     const line = athleticsPerformanceLine(timed.performance, voice, personal);
     return { entry, line: localCheck(line, entry, voice, decisions) ? line : '' };
   }
+  const biographySource = sources.find(source => source.biographyClaim === row.claim);
+  if (biographySource) {
+    const proof = biographyAffiliations(biographySource.passage, byline, biographySource.url).find(fact => fact.claim === row.claim);
+    const line = affiliationFindingLine(proof, voice, personal);
+    if (localCheck(line, entry, voice, decisions)) return { entry, line };
+  }
   if (row.revealBasis === 'linkedin-fallback' || sources.some(source => source.linkedInSelfStatement)) {
     const statement = linkedInStatementFor({ ...row, sources }, byline);
     if (statement) {
@@ -162,18 +170,41 @@ function modelBatches(items, budget) {
   return batches;
 }
 
+function revealVoice(rows, options) {
+  return npcVoice({ ...options, nameVariants: [...(options.nameVariants ?? []), ...rows.map(row => row.matchedName)] });
+}
+
+function preparesForPlayer(row, confirmed) {
+  return !row.reason && (row.attribution === 'direct' || row.playerConfirmedSource || confirmed.has(row.id));
+}
+
+// A local source-backed line can still be delivered during a model outage.
+export function hasGroundedRevealCoverage(rows, target, { decisions = [], ...options }) {
+  const voice = revealVoice(rows, options);
+  const keys = new Set(), confirmed = new Set();
+  for (const row of markAnsweredFindings(rows, decisions)) {
+    if (row.identityQuestionNumber) continue;
+    const line = prepare(row, 0, options, voice, preparesForPlayer(row, confirmed), decisions)?.line;
+    if (!line) continue;
+    keys.add(normaliseClaim(line));
+    if (keys.size >= target) return true;
+  }
+  return false;
+}
+
 // Generate only the speech. Attributions, citations, finding IDs, and player
 // verdicts remain the caller's evidence and travel through unchanged.
-export async function generateNpcReveals(rows, { ask = askGemma, signal, confirmedIds = [], decisions = [], ...options } = {}) {
+export async function generateNpcReveals(rows, { ask = askGemma, signal, confirmedIds = [], decisions = [], usedLineKeys, ...options } = {}) {
   const confirmed = new Set(confirmedIds);
   const answeredCredits = decisions.filter(d => d.proposition && ['yes', 'no'].includes(d.answer))
     .map(d => d.question);
   const novelty = answeredCredits.length ? ' The player has already answered the supplied identity questions. Omit paraphrases of those facts. A different action, result, or detail about the same topic can be used.' : '';
-  const voice = npcVoice({ ...options, nameVariants: [...(options.nameVariants ?? []), ...rows.map(r => r.matchedName)] });
+  const voice = revealVoice(rows, options);
   const entries = [];
+  const verifiedLines = new Map();
   const output = markAnsweredFindings(rows, decisions).map((row, id) => {
     if (row.identityQuestionNumber) return row;
-    const personal = !row.reason && (row.attribution === 'direct' || confirmed.has(row.id));
+    const personal = preparesForPlayer(row, confirmed);
     const prepared = prepare(row, id, options, voice, personal, decisions);
     if (prepared) entries.push(prepared.entry);
     const { dialogueModel, ...evidence } = row;
@@ -207,10 +238,20 @@ export async function generateNpcReveals(rows, { ask = askGemma, signal, confirm
       const supported = new Set(Array.isArray(result?.supported) ? result.supported : []);
       for (const { id, line } of eligible) {
         if (!supported.has(id)) { output[id].dialogueReason = 'unsupported-wording'; continue; }
-        const { dialogueReason, ...row } = output[id];
-        output[id] = { ...row, line, dialogueModel: NPC_DIALOGUE_MODEL, dialogueStatus: 'generated' };
+        verifiedLines.set(id, line);
       }
     } catch { signal?.throwIfAborted(); }
   }
-  return output;
+  const assigned = usedLineKeys && new Set(usedLineKeys);
+  return output.map((fallback, id) => {
+    const line = verifiedLines.get(id);
+    const key = line && normaliseClaim(line);
+    if (!line || assigned?.has(key)) {
+      if (fallback.line) assigned?.add(normaliseClaim(fallback.line));
+      return fallback;
+    }
+    assigned?.add(key);
+    const { dialogueReason, ...row } = fallback;
+    return { ...row, line, dialogueModel: NPC_DIALOGUE_MODEL, dialogueStatus: 'generated' };
+  });
 }

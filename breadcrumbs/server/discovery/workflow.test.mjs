@@ -413,3 +413,59 @@ test('ending a live session cancels pending dialogue and prevents reopening a co
   assert.equal(play.snapshot().status, 'ended');
   assert.throws(() => play.reviewEvidence(), /Finish the search/u);
 });
+
+test('a ranked public mention, work card, and education card can fill three sourced encounters', async () => {
+  const url = publicUrl(1);
+  const mentions = [
+    'Mira Vale, Software Engineer at Harbour Labs.',
+    'Mira Vale | Graduate of Cedar Institute.',
+    'Harbour Programme credits Mira Vale as a volunteer for the Robotics Showcase.',
+  ];
+  const result = passages => ({
+    status: 'complete', regionEvidence: localEvidence(url),
+    matchesForReview: passages.map(passage => ({ url, passage })),
+  });
+  const session = createSearchSession({ name, consent: true, extendRevealCoverage: true, ask: async () => ({}),
+    createDiscovery: (_, { needsRevealCoverage }) => ({
+      async start() {
+        assert.equal(needsRevealCoverage(result(mentions.slice(0, 1))), true);
+        assert.equal(needsRevealCoverage(result(mentions)), false);
+        return result(mentions);
+      },
+    }),
+  });
+  try {
+    session.start();
+    const state = await session.waitForInput();
+    assert.equal(state.status, 'complete');
+    assert.equal(state.findings.length, 3);
+    assert.deepEqual(new Set(state.findings.map(row => row.category)), new Set(['employer', 'school', 'public-mention']));
+    assert.equal(new Set(state.findings.map(row => row.line)).size, 3);
+    assert.deepEqual(new Set(state.findings.map(row => row.sources[0].passage)), new Set(mentions));
+  } finally { session.end(); }
+});
+
+test('paraphrased work credits trigger more coverage and count only once in a partial campus run', async () => {
+  const url = publicUrl(1);
+  const original = {
+    status: 'complete', regionEvidence: localEvidence(url),
+    matchesForReview: ['Mira Vale worked at Harbour Labs.', 'Mira Vale previously worked at Harbour Labs.', 'Mira Vale studied at Cedar Institute.']
+      .map(passage => ({ url, passage })),
+  };
+  const session = createSearchSession({ name, consent: true, extendRevealCoverage: true, ask: async () => ({}),
+    createDiscovery: (_, { needsRevealCoverage }) => ({
+      async start() {
+        assert.equal(needsRevealCoverage(original), true);
+        return original;
+      },
+    }),
+  });
+  try {
+    session.start();
+    const state = await session.waitForInput();
+    assert.equal(state.status, 'incomplete');
+    assert.equal(state.reason, 'insufficient-sourced-reveals');
+    assert.equal(state.findings.length, 2);
+    assert.equal(session.reviewEvidence().findings.length, 3);
+  } finally { session.end(); }
+});

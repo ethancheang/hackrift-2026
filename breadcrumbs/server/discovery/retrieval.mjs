@@ -6,6 +6,7 @@ import { exaAccountFailure } from './exa.mjs';
 import { personalSearchQueries } from './personal-search.mjs';
 
 export const openingPageLimit = (reviewFocus) => reviewFocus === 'personal' ? 20 : 12;
+const coveragePageLimit = 8;
 
 export function namedPreview(hit, name) {
   return containsFullName(hit.title ?? '', name) || containsFullName(hit.text ?? '', name);
@@ -142,6 +143,28 @@ export function createRetrieval({ identity, search, now, initialSearches, namePl
       label: followUpQuery === independentQuery(identity.name) ? 'Independent follow-up' : 'Evidence-guided follow-up',
       query: followUpQuery, objective: 'Find additional original writing or first-person audio and video transcripts on the topic. Include an author’s own reflections on mistakes, previous posts, or lessons learned when relevant. Prefer independent and archival publications.',
       ...followUpDisplay }];
+    return retrievePlan(plan, { signal, openingPass: !followUpQuery, limit: followUpQuery ? 4 : openingPageLimit(reviewFocus) });
+  }
+
+  function retrieveRevealCoverage({ signal, clue }) {
+    const affiliation = clue ? ' "' + clue + '"' : '';
+    const plan = (namePlan?.full ?? [identity.name]).slice(0, 2).flatMap(searchedName => [{
+      label: 'Work and education',
+      query: '"' + searchedName + '" employer role education degree biography' + affiliation,
+      searchedName,
+      leadOnly: false,
+      objective: 'Find original employer or school profiles, named roles, degrees, and career or education biographies.',
+    }, {
+      label: 'Public credits',
+      query: '"' + searchedName + '" author speaker contributor project public profile',
+      searchedName,
+      leadOnly: false,
+      objective: 'Find original programmes, publications, and team pages that explicitly credit the named person.',
+    }]);
+    return retrievePlan(plan, { signal, limit: coveragePageLimit });
+  }
+
+  async function retrievePlan(plan, { signal, openingPass, limit }) {
     const groups = [];
     for (let index = 0; index < plan.length; index += 4) {
       signal.throwIfAborted();
@@ -163,8 +186,7 @@ export function createRetrieval({ identity, search, now, initialSearches, namePl
       return [{ key, host: publisher(key), hit, candidate }];
     }
     const selection = [];
-    const limit = followUpQuery ? 4 : openingPageLimit(reviewFocus);
-    if (!followUpQuery) {
+    if (openingPass) {
       const seeds = [...confirmedSourceUrls.map(url => ({ url, origin: 'confirmed' })),
         ...referenceSourceUrls.map(url => ({ url, origin: 'reference' }))];
       for (const { url, origin } of seeds) {
@@ -180,7 +202,7 @@ export function createRetrieval({ identity, search, now, initialSearches, namePl
       }
     }
     // Give each spelling one slot across its channels, favouring named previews.
-    if (namePlan && !followUpQuery) {
+    if (namePlan && openingPass) {
       const bySpelling = new Map();
       for (const [i, group] of groups.entries()) {
         const spelling = plan[i].searchedName;
@@ -214,5 +236,5 @@ export function createRetrieval({ identity, search, now, initialSearches, namePl
     const entry = candidates.find(c => c.url === url && !['duplicate', 'deferred', 'excluded'].includes(c.status));
     if (entry && entry.status !== 'verified') entry.status = status;
   }
-  return { searches, candidates, retrieve, recordStatus };
+  return { searches, candidates, retrieve, retrieveRevealCoverage, recordStatus };
 }

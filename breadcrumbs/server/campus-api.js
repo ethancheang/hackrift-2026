@@ -59,12 +59,15 @@ function presentState(snapshot) {
   const speakable = findings.filter(row => row.line && row.dialogueStatus !== 'withheld').length;
   const notes = [];
   if (status === 'complete' || status === 'incomplete') {
-    const available = status === 'incomplete'
-      ? 'Eh, some pages wouldn’t load. I left what I found in your receipt.'
-      : 'Eh, that’s everything I managed to find on this walk.';
+    let available = 'Eh, that’s everything I managed to find on this walk.';
+    if (reason === 'insufficient-sourced-reveals') {
+      available = 'Eh, I found fewer than three things I could trace to a source.';
+    } else if (status === 'incomplete') {
+      available = 'Eh, the search was incomplete. I left what I found in your receipt.';
+    }
     const fallbacks = [
       available,
-      'Got other people with the same name also. The receipt shows which pages I saw.',
+      'Your receipt shows the pages I could check.',
       'You can open your receipt whenever you’re done walking, okay?',
     ];
     for (const [index, line] of fallbacks.slice(0, Math.max(0, npcRevealLimit - speakable)).entries()) {
@@ -188,7 +191,7 @@ export function createCampusHandler({
 
     let session;
     try {
-      session = createSession({ mode, firstName, middleName, lastName, consent });
+      session = createSession({ mode, firstName, middleName, lastName, consent, extendRevealCoverage: mode === 'live' });
     } catch (error) {
       if (!(error instanceof TypeError || error instanceof RangeError)) throw error;
       return json(res, 400, { error: 'Check the name fields and try again.' });

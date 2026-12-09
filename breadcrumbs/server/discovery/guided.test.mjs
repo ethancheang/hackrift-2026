@@ -356,6 +356,147 @@ const namesakes = [
   { url: second, original: 'Demo Speaker built the Mountain Robot project.' },
 ];
 
+test('optional reveal coverage is bounded and keeps the original public profile pinned', async () => {
+  const linked = 'https://work.example/credit';
+  const rivals = Array.from({ length: 10 }, (_, index) => 'https://work.example/namesake-' + index);
+  const hits = [first, linked, ...rivals].map(url => ({ url, title: 'Demo Speaker' }));
+  const startingSearch = { label: 'Start', query: '"Demo Speaker" profile' };
+  for (const needsMore of [false, true]) {
+    const reads = [], queries = [];
+    let checks = 0, questions = 0;
+    const run = createGuidedDiscovery({ firstName: 'Demo', lastName: 'Speaker', profileUrl: '' }, {
+      identityMode: 'name-only', reviewFocus: 'personal', selfSearch: true, initialSearches: [startingSearch],
+      onQuestion: () => { questions++; },
+      needsRevealCoverage: evidence => {
+        checks++;
+        assert.ok(evidence.findings.some(finding => finding.sources[0].url === first));
+        return needsMore;
+      },
+      search: async query => {
+        queries.push(query);
+        if (/degree biography|contributor project public profile/u.test(query)) return hits;
+        return query === startingSearch.query ? [hits[0]] : [];
+      },
+      read: async url => {
+        reads.push(url);
+        if (url === first) return credit('River Robot');
+        if (url === linked) return credit('Solar Watch');
+        return '[Demo Speaker](https://www.linkedin.com/in/other-demo-speaker) built the Mountain Robot project.';
+      },
+      ask: async (_instruction, data) => data.pages ? { selections: [{ page: 0, excerpt: 0, category: 'project' }] } :
+        { supportedIds: data.findings.map(finding => finding.id) },
+    });
+    const result = await run.start();
+    assert.equal(checks, 1);
+    assert.equal(questions, 0);
+    assert.equal(result.status, 'complete');
+    assert.equal(reads.length, needsMore ? 9 : 1);
+    assert.equal(reads.length, new Set(reads).size);
+    assert.equal(queries.filter(query => /degree biography|contributor project public profile/u.test(query)).length, needsMore ? 4 : 0);
+    const review = reviewPublicEvidence(result, identity.name, result.decisions, { nameVariants: result.nameVariants });
+    assert.deepEqual(review.findings.map(finding => finding.sources[0].url), needsMore ? [first, linked] : [first]);
+    if (needsMore) {
+      assert.ok(queries.some(query => query.startsWith('"Speaker Demo" employer')));
+      assert.ok(result.candidates.some(candidate => candidate.status === 'unlinked-follow-up'));
+      assert.ok(review.filteredOut.some(finding => /no independently supported link/u.test(finding.reason)));
+    }
+  }
+});
+
+test('interrupting reveal coverage keeps the accepted original and stops new pages from entering', async () => {
+  const requested = Promise.withResolvers(), release = Promise.withResolvers();
+  const run = createGuidedDiscovery({ name: identity.name, profileUrl: '' }, {
+    identityMode: 'name-only', needsRevealCoverage: () => true,
+    search: async query => {
+      if (/degree biography|contributor project public profile/u.test(query)) {
+        requested.resolve();
+        return release.promise;
+      }
+      return query === '"Demo Speaker" profile' ? [{ url: first }] : [];
+    },
+    read: async () => credit('River Robot'),
+    ask: async (_instruction, data) => data.pages ? { selections: [{ page: 0, excerpt: 0, category: 'project' }] } :
+      { supportedIds: data.findings.map(finding => finding.id) },
+  });
+  const completion = run.start();
+  await requested.promise;
+  const interrupted = run.interrupt();
+  assert.equal(interrupted.reason, 'interrupted');
+  assert.equal(interrupted.findings.length, 1);
+  release.resolve([{ url: second }]);
+  assert.deepEqual(await completion, interrupted);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(run.snapshot(), interrupted);
+});
+
+test('reveal coverage expires even when a search request ignores cancellation', async t => {
+  const requested = Promise.withResolvers(), release = Promise.withResolvers();
+  const timeout = new AbortController();
+  t.mock.method(AbortSignal, 'timeout', milliseconds => {
+    assert.equal(milliseconds, 20_000);
+    return timeout.signal;
+  });
+  const run = createGuidedDiscovery({ name: identity.name, profileUrl: '' }, {
+    identityMode: 'name-only', needsRevealCoverage: () => true,
+    search: async (query, { signal }) => {
+      if (/degree biography|contributor project public profile/u.test(query)) {
+        requested.resolve(signal);
+        return release.promise;
+      }
+      return query === '"Demo Speaker" profile' ? [{ url: first }] : [];
+    },
+    read: async () => credit('River Robot'),
+    ask: async (_instruction, data) => data.pages ? { selections: [{ page: 0, excerpt: 0, category: 'project' }] } :
+      { supportedIds: data.findings.map(finding => finding.id) },
+  });
+  const completion = run.start();
+  const requestSignal = await requested.promise;
+  timeout.abort(new DOMException('Coverage timeout', 'TimeoutError'));
+  const result = await completion;
+  assert.ok(requestSignal.aborted);
+  assert.equal(result.status, 'incomplete');
+  assert.equal(result.reason, 'reveal-coverage-timeout');
+  assert.deepEqual(result.findings.map(finding => finding.sources[0].url), [first]);
+  release.resolve([{ url: second }]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(run.snapshot(), result);
+});
+
+test('a later coverage read timeout retains originals from the first assessed batch', async t => {
+  const timeout = new AbortController(), requested = Promise.withResolvers(), release = Promise.withResolvers();
+  t.mock.method(AbortSignal, 'timeout', () => timeout.signal);
+  const extras = Array.from({ length: 5 }, (_, index) => 'https://work-' + index + '.example/credit');
+  const names = ['River Robot', 'Solar Lantern', 'Tide Notes', 'Harbour Map', 'Circuit Tones', 'Sky Atlas'];
+  const run = createGuidedDiscovery({ name: identity.name, profileUrl: '' }, {
+    identityMode: 'name-only', needsRevealCoverage: () => true,
+    search: async query => {
+      if (/degree biography|contributor project public profile/u.test(query)) return extras.map(url => ({ url }));
+      return query === '"Demo Speaker" profile' ? [{ url: first }] : [];
+    },
+    async read(url) {
+      if (url === extras[4]) {
+        requested.resolve();
+        return release.promise;
+      }
+      return credit(names[extras.indexOf(url) + 1]);
+    },
+    ask: async (_, data) => data.pages ? { selections: data.pages.map((_, page) => ({ page, excerpt: 0, category: 'project' })) } :
+      { supportedIds: data.findings.map(finding => finding.id) },
+  });
+  const completion = run.start();
+  await requested.promise;
+  timeout.abort(new DOMException('Coverage timeout', 'TimeoutError'));
+  const result = await completion;
+  assert.equal(result.reason, 'reveal-coverage-timeout');
+  const observed = reviewPublicEvidence(result, identity.name, result.decisions);
+  for (const url of [first, ...extras.slice(0, 4)]) {
+    assert.ok(observed.findings.some(finding => finding.sources.some(source => source.url === url)), url);
+  }
+  release.resolve(credit(names.at(-1)));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(run.snapshot(), result);
+});
+
 test('the initial and clue-led queries quote the complete name, and traces omit the private answer', async () => {
   const name = 'Amélie Rose O’Dean-Smith';
   const pages = namesakes.map(page => ({ ...page, original: page.original.replace(identity.name, name) }));

@@ -83,6 +83,22 @@ test('attendance cannot become a win, and an unconfirmed credit cannot be addres
   assert.doesNotMatch(result[1].line, /\byou\b/u);
 });
 
+test('campus dialogue keeps a distinct source fallback when narration repeats a previous line', async () => {
+  const passage = 'Vale Mei Lin attended the Harbour Robotics Showcase as a volunteer.';
+  const rows = [credit('arrival'), credit('volunteer', {
+    claim: passage,
+    sources: [{ url: 'https://festival.example/volunteers', passage, matchedName: 'Vale Mei Lin' }],
+  })];
+  const result = await generateNpcReveals(rows, { ...name, usedLineKeys: new Set(), ask: async (_, request) =>
+    request.task === 'write-reveals' ? { lines: [{ id: 0, line: publicLine }, { id: 1, line: publicLine }] } :
+      { supported: [0, 1] },
+  });
+  assert.equal(result[0].dialogueStatus, 'generated');
+  assert.equal(result[1].dialogueStatus, 'source-fallback');
+  assert.match(result[1].line, /as a volunteer/u);
+  assert.equal(result[1].sources[0].passage, passage);
+});
+
 test('the verifier rejects an unsupported event and API errors preserve the original source', async () => {
   const ask = async (_, data) => data.task === 'write-reveals' ?
     { lines: [{ id: 0, line: 'Mei Lin, the programme lists an attendee at Singapore Robot Day.' }] } : { supported: [] };

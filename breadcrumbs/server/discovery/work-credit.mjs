@@ -1,5 +1,7 @@
+import { isAffiliationCategory, namedAffiliation } from './affiliation.mjs';
 import { eligiblePublicPassage } from './discover.mjs';
 import { matchedFullName } from './full-name.mjs';
+import { profileKey } from './profile.mjs';
 import { isPeopleDirectory, publicSourceUrl } from './public-source.mjs';
 import { originalRole } from './role-candidates.mjs';
 import { describesPersonalActivity } from './personal-review.mjs';
@@ -36,11 +38,17 @@ export function publishedWorkCredit(source, name) {
       return { passage: headline, category: 'community' };
     }
   }
-  // Directory-style role summaries injected into a social post cannot prove employment.
-  if (social.test(host)) return null;
   const card = line.split(/\s+As (?:a|an|the)\s/u, 1)[0].trim();
   const byline = matchedFullName(card, name);
   if (!byline || !card.startsWith(byline) || !eligiblePublicPassage(card) || card.length > 155) return null;
+  // A public member's named title card is evidence. An activity post's
+  // scraped profile summaries can belong to other participants.
+  const member = profileKey(source.url);
+  if (social.test(host) && !member) return null;
+  const labelled = /^\s*(?:,|[|\u2013\u2014])/u.test(card.slice(byline.length));
+  const affiliation = (labelled || member) && namedAffiliation(card, byline);
+  if (affiliation && isAffiliationCategory(affiliation.category)) return { passage: card, ...affiliation };
+  if (social.test(host)) return null;
   const employer = /(?:\s+(?:at|with|for)\s+|[,|]\s*)([\p{Lu}][\p{L}\p{M}\d&'-]*(?:\s+(?:(?:of|and|the)\s+)?[\p{Lu}][\p{L}\p{M}\d&'-]*){0,6})\.?$/u.exec(card)?.[1];
   if (!employer || !orgMarker.test(employer) || !originalRole({ url: source.url, passage: card }, name)) return null;
   const role = card.slice(byline.length).replace(/^[\s,|:]+/u, '');
