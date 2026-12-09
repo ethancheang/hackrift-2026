@@ -47,7 +47,7 @@ test('roster fields search both name directions and replay a historical family-f
   assert.deepEqual(pending, []);
   const markdown = await readFile(report, 'utf8');
   assert.match(markdown, /### 1\. Lee Kai Ming/u);
-  assert.match(markdown, /^- Kai Ming, .*Paper Atlas.*original byline \*\*Lee Kai Ming\*\*/mu);
+  assert.match(markdown, /\| Kai Ming, .*Paper Atlas.* · Lee Kai Ming \|/u);
   await updateReview(folder, [oldEntry]);
   await assert.rejects(updateReview(folder, [{ ...entry, firstName: 'Kai Bin' }]), /search inputs changed/u);
 });
@@ -88,14 +88,10 @@ test('an approved literal byline accompanies the complete permutations and short
   const { report: final } = await updateReview(folder, [person], 0, 1, 'no', async () => ({ option: 0 }));
   const md = await readFile(final, 'utf8');
   assert.ok(md.includes(first) && md.includes(second));
-  assert.match(md, /original byline \*\*Jade Vale Mira \(May\)\*\*/u);
-  const speech = md.split('\n').filter(line => line.startsWith('- Q1.') || line.startsWith('- Mira (May),'));
-  assert.equal(speech.length, 3);
-  for (const line of speech) {
-    const spoken = line.split(' [')[0];
-    assert.match(spoken, /Mira \(May\), /u);
-    assert.doesNotMatch(spoken, /\b(?:Jade|Vale)\b/u);
-  }
+  assert.match(md, / · Jade Vale Mira \(May\) \|/u);
+  const spoken = md.split('\n').map(line => line.split(' | ')[1]).filter(cell => cell?.startsWith('Mira (May),'));
+  assert.equal(spoken.length, 2);
+  assert.ok(spoken.every(line => !/\b(?:Jade|Vale)\b/u.test(line)));
 });
 
 test('the local review resumes an issued question after new evidence and reports both sides of the answer', async t => {
@@ -130,7 +126,7 @@ test('the local review resumes an issued question after new evidence and reports
   await assert.rejects(run(0, 1, 'not sure'), /yes or no/u);
   assert.deepEqual((await run(0, 1, 'NO')).pending, []);
   const final = await readFile(report, 'utf8');
-  assert.ok(final.includes(issued + ' **no**'));
+  assert.ok(final.includes(issued + ' | no |'));
   assert.ok(final.includes(first));
   assert.ok(final.includes(second));
   assert.match(final, /Filtered-out findings/u);
@@ -140,7 +136,8 @@ test('the local review resumes an issued question after new evidence and reports
   historical.decisions[0].question = legacy.pending.question;
   await writeFile(checkpoint, JSON.stringify(historical));
   await run();
-  assert.equal(await readFile(report, 'utf8'), final);
+  const historicalReport = await readFile(report, 'utf8');
+  assert.ok(historicalReport.includes(issued + ' | ' + legacy.pending.question + ' | no |'));
   assert.deepEqual(JSON.parse(await readFile(checkpoint, 'utf8')).decisions, historical.decisions);
 });
 
@@ -156,7 +153,7 @@ test('a supplied employer requires a named original before asking or presenting 
   assert.deepEqual(pending, []);
   let [leading, filtered] = (await readFile(report, 'utf8')).split('**Filtered-out findings**');
   assert.match(leading, /target profile is unverified/u);
-  assert.match(leading, /\*\*Findings for the leading profile\*\*\s+- None\./u);
+  assert.match(leading, /\| No eligible finding \|/u);
   assert.ok(filtered.includes(first) && filtered.includes(second));
   assert.match(filtered, /originals do not link/u);
   const role = 'Mira Vale works for Harbour Arts.';
@@ -251,11 +248,62 @@ test('a single citation can support separate automatic, reviewed, and jointly ex
   for (let i = 1; page.pending.length && i <= 2; i++) page = await run(0, i, 'yes');
   assert.deepEqual(page.pending, []);
   const markdown = await readFile(page.report, 'utf8');
-  const rows = markdown.split('\n').filter(line => line.includes('](<' + first + '>)'));
-  assert.ok(rows.some(line => line.includes('Lantern Loop') && line.endsWith('*automatic extraction*')));
-  assert.ok(rows.some(line => line.includes('Paper Atlas') && line.endsWith('*reviewed extract*')));
-  assert.ok(rows.some(line => line.includes('Solar Canopy') && line.endsWith('*automatic extraction and reviewed extract*')));
+  const rows = markdown.split('<details>')[0].split('\n').filter(line => line.includes('](<' + first + '>)'));
+  assert.ok(rows.some(line => line.includes('Lantern Loop') && line.endsWith(' automatic extraction |')));
+  assert.ok(rows.some(line => line.includes('Paper Atlas') && line.endsWith(' reviewed extract |')));
+  assert.ok(rows.some(line => line.includes('Solar Canopy') && line.endsWith(' automatic extraction and reviewed extract |')));
   assert.equal(rows.filter(line => line.includes('Solar Canopy')).length, 1);
   assert.equal(rows.filter(line => line.includes('queries')).length, 1);
   assert.ok(rows.some(line => line.includes('3 queries · 3 hits (failed) · 1 cited')));
+});
+
+test('a confirmed original adds only its own credit, and accepted dialogue is cached per eligible finding', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'roster-confirmed-page-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const other = 'https://studio.example/projects/another';
+  const evidence = { status: 'complete', requests: 4, pageReads: 3, matchesForReview: [],
+    findings: [credit(first, 'Lantern Loop'), credit(second, 'Paper Atlas'), credit(other, 'Solar Canopy')] };
+  await writeFile(join(folder, 'subject-1.json'), JSON.stringify({ person, evidence, decisions: [] }));
+  const ask = async () => ({ option: 0 });
+  let page = await updateReview(folder, [person], undefined, undefined, undefined, ask);
+  for (let i = 1; page.pending.length && i <= 2; i++) page = await updateReview(folder, [person], 0, i, 'yes', ask);
+  const [leading, excluded] = (await readFile(page.report, 'utf8')).split('**Filtered-out findings**');
+  assert.ok(leading.includes(first) && excluded.includes(second) && excluded.includes(other));
+  const roster = [{ ...person, confirmedSourceUrls: [second + '?utm_source=fixture'] }];
+  const calls = [];
+  const engine = { model: 'offline', revision: 1, async generate(rows, options) {
+    calls.push(rows.map(row => row.id));
+    assert.ok(rows.filter(row => options.confirmedIds.includes(row.id)).every(row => row.sources.every(source => source.url === second)));
+    return rows.map(row => ({ ...row, line: 'Mira, the public programme has this credit.', dialogueStatus: 'generated', dialogueModel: 'offline' }));
+  } };
+  const regenerate = () => updateReview(folder, roster, undefined, undefined, undefined, ask, engine);
+  page = await regenerate();
+  const [kept, filtered] = (await readFile(page.report, 'utf8')).split('**Filtered-out findings**');
+  assert.ok(kept.includes(second) && kept.includes('Reviewer-confirmed source'));
+  assert.ok(kept.includes('Generated by offline') && filtered.includes(other) && !filtered.includes(second));
+  assert.ok(!filtered.includes('Generated by offline'));
+  assert.equal(calls[0].length, 2);
+  await regenerate();
+  assert.equal(calls.length, 1);
+  engine.revision++;
+  await regenerate();
+  assert.equal(calls.length, 2);
+
+  // Retry a provider outage without regenerating the other checked utterance.
+  engine.revision++;
+  const generated = engine.generate;
+  const retryIds = [];
+  engine.generate = async (rows, options) => {
+    const checked = await generated(rows, options);
+    if (retryIds.length) { assert.deepEqual(rows.map(row => row.id), retryIds); return checked; }
+    retryIds.push(checked[0].id);
+    checked[0] = { ...rows[0], line: '', dialogueStatus: 'withheld', dialogueReason: 'model-unavailable' };
+    return checked;
+  };
+  const withOutage = await regenerate();
+  assert.match(await readFile(withOutage.report, 'utf8'), /Withheld · model unavailable/u);
+  assert.equal(withOutage.stats.withheld, 1);
+  const recovered = await regenerate();
+  assert.equal(recovered.stats.generated, 2);
+  assert.equal(calls.length, 4);
 });
