@@ -217,7 +217,7 @@ test('a matching search preview without a named original yields no question or r
   play.start();
   const state = await play.waitForInput();
   assert.deepEqual([state.status, state.prompt, state.reason, state.findings],
-    ['complete', null, 'singapore-base-unverified', []]);
+    ['complete', null, 'no-supported-findings', []]);
 });
 
 test('a legacy two-field search binds its name to every question and sourced reveal', async () => {

@@ -70,7 +70,7 @@ test('roster searches fetch public work with the exact supplied name and report 
   assert.equal(evidence.pageReads, 1);
 });
 
-test('the Singapore roster reports two self-stated fallback facts and keeps a recognised source without country evidence in the exclusions', async t => {
+test('the Singapore roster reports two self-stated fallback facts with or without a country on the recognised original', async t => {
   const folder = await mkdtemp(join(tmpdir(), 'singapore-roster-'));
   t.after(() => rm(folder, { recursive: true, force: true }));
   const url = 'https://www.linkedin.com/in/mira-vale';
@@ -84,15 +84,15 @@ test('the Singapore roster reports two self-stated fallback facts and keeps a re
   await writeFile(path, JSON.stringify(record));
   const first = await updateReview(folder, [entry], undefined, undefined, undefined, ask);
   const report = await readFile(first.report, 'utf8');
-  assert.match(report, /Singapore base · supported/);
+  assert.match(report, /Country evidence · supported/);
   assert.match(report, /NPC uses self-stated LinkedIn facts/);
   assert.match(report, /Privacy exposure/);
   evidence.regionEvidence = [];
   await writeFile(path, JSON.stringify(record));
   const second = await updateReview(folder, [entry], undefined, undefined, undefined, ask);
-  assert.match(await readFile(second.report, 'utf8'), /Singapore base · unverified/);
-  assert.equal(second.stats.retained, 0);
-  assert.ok(second.stats.filtered >= 2);
+  assert.match(await readFile(second.report, 'utf8'), /Country evidence · unverified/);
+  assert.equal(second.stats.retained, 2);
+  assert.equal(second.stats.filtered, 0);
 });
 
 test('roster fields search both name directions and replay a historical family-first interview', async t => {

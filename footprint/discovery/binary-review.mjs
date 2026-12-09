@@ -5,7 +5,7 @@ import { confirmedCandidateSources, isConfirmedSource } from './confirmed-source
 import { urlKey } from './provider.mjs';
 import { findingLine, npcVoice, questionLine } from './npc-dialogue.mjs';
 import { markAnsweredFindings } from './answered-credit.mjs';
-import { singaporeGroupEvidence } from './singapore-evidence.mjs';
+import { assessCandidateRegion } from './singapore-evidence.mjs';
 
 export function binaryAnswer(value) {
   const word = typeof value === 'string' ? value.trim().toLowerCase() : '';
@@ -89,8 +89,8 @@ function candidates(result, name, mode, decisions, groups, unlinkedCopies, nameV
   const confirmed = confirmedCandidateSources(ranked, result.confirmedSourceUrls);
   return ranked.map(group => {
     const mismatch = decisions.find(({ proposition, answer }) => carries(group, proposition, name) !== (answer === 'yes'));
-    const regionSources = result.requiredCountry === 'SG' ? singaporeGroupEvidence(group, result) : undefined;
-    return { group, mismatch, regionSources, confirmedUrls: confirmed.get(group), outsideConfirmed: confirmed.size > 0 && !confirmed.has(group) };
+    const region = result.requiredCountry === 'SG' ? assessCandidateRegion(group, result) : undefined;
+    return { group, mismatch, region, confirmedUrls: confirmed.get(group), outsideConfirmed: confirmed.size > 0 && !confirmed.has(group) };
   });
 }
 
@@ -116,7 +116,7 @@ export function npcQuestion(proposition, options) {
 
 export async function nextIdentityQuestion(result, name, decisions = [], { displayName = name, firstName, mode = 'live', ask, signal, groups: suppliedGroups, nameVariants } = {}) {
   const groups = candidates(result, name, mode, decisions, suppliedGroups, undefined, nameVariants)
-    .filter(row => !row.mismatch && !row.outsideConfirmed && row.regionSources?.length !== 0).map(row => row.group);
+    .filter(eligibleCandidate).map(row => row.group);
   if (decisions.length === 2 || groups.length < 2) return null;
   const voice = npcVoice({ firstName, displayName, nameVariants: [name, ...(nameVariants ?? []),
     ...groups.flatMap(group => group.rows.map(row => row.matchedName))] });
@@ -148,15 +148,35 @@ function findingFor(row, name, voice, direct) {
     attribution: direct ? 'direct' : 'provisional' };
 }
 
+function eligibleCandidate(row) {
+  return !row.mismatch && !row.outsideConfirmed && row.region?.status !== 'excluded';
+}
+
+function countryExclusion(region) {
+  const proof = region.sources.find(item => item.state === 'conflicting');
+  if (proof.basis === 'competition-region') return 'The competitor record lists ' + proof.country + ' as its region.';
+  if (proof.basis === 'stated-origin') return 'The original identifies ' + proof.country + ' as this candidate’s country of origin.';
+  return 'The original identifies this candidate’s base as ' + (proof.country ?? 'outside Singapore') + '.';
+}
+
+function reviewRegion(ranked, selected) {
+  if (selected) return { country: 'SG', ...selected.region };
+  const plausible = ranked.filter(row => !row.mismatch && !row.outsideConfirmed);
+  if (plausible.length && plausible.every(row => row.region.status === 'excluded')) {
+    return { country: 'SG', status: 'excluded', sources: [...new Set(plausible.flatMap(row => row.region.sources))] };
+  }
+  return { country: 'SG', status: 'unverified', sources: [] };
+}
+
 export function reviewPublicEvidence(result, name, decisions = [], { displayName = name, firstName, mode = 'live', groups, nameVariants } = {}) {
   const unlinkedCopies = [];
   const ranked = candidates(result, name, mode, decisions, groups, unlinkedCopies, nameVariants);
   const voice = npcVoice({ firstName, displayName, nameVariants: [name, ...(nameVariants ?? []),
     ...ranked.flatMap(({ group }) => group.rows.map(row => row.matchedName))] });
-  const remaining = ranked.filter(row => !row.mismatch && !row.outsideConfirmed && row.regionSources?.length !== 0);
+  const remaining = ranked.filter(eligibleCandidate);
   const winner = remaining[0]?.group;
   const findings = [], filteredOut = [];
-  for (const { group, mismatch, confirmedUrls, outsideConfirmed, regionSources } of ranked) {
+  for (const { group, mismatch, confirmedUrls, outsideConfirmed, region } of ranked) {
     for (const row of group.rows) {
       const direct = group === winner && remaining.length === 1 && row.verified && permitsDirectAttribution(row, group, name) && decisions.some(decision =>
         decision.answer === 'yes' && carries({ rows: [row] }, decision.proposition, name));
@@ -167,12 +187,12 @@ export function reviewPublicEvidence(result, name, decisions = [], { displayName
       if (group === winner) findings.push(finding);
       else {
         const number = mismatch && decisions.indexOf(mismatch) + 1;
-        const reason = regionSources?.length === 0 ? 'The originals do not establish a current Singapore base for this candidate.' :
+        const reason = region?.status === 'excluded' ? countryExclusion(region) :
           outsideConfirmed ? 'This candidate has no established link to the player-confirmed original.' :
           !mismatch ? 'A different candidate ranked higher on the available evidence.' :
           mismatch.answer === 'no' ? `Question ${number}: the reviewer denied this candidate’s credit.` :
             `Question ${number}: the sources do not link this candidate to the confirmed credit.`;
-        filteredOut.push({ ...finding, reason });
+        filteredOut.push({ ...finding, reason, ...(region?.status === 'excluded' && { regionEvidence: region.sources }) });
       }
     }
   }
@@ -190,6 +210,6 @@ export function reviewPublicEvidence(result, name, decisions = [], { displayName
   const questions = decisions.map(({ proposition, answer }) => ({ question: questionLine(proposition, voice), answer }));
   return { findings: markAnsweredFindings(findings, decisions), filteredOut: markAnsweredFindings(filteredOut, decisions), questions,
     ...(result.socialLinks?.length && { socialLinks: structuredClone(result.socialLinks) }),
-    ...(result.requiredCountry === 'SG' && { region: { country: 'SG', status: winner ? 'supported' : 'unverified', sources: remaining[0]?.regionSources ?? [] } }),
+    ...(result.requiredCountry === 'SG' && { region: reviewRegion(ranked, remaining[0]) }),
     ...(result.followUpEvidence?.length && { followUpEvidence: structuredClone(result.followUpEvidence) }) };
 }

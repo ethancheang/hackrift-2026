@@ -84,7 +84,7 @@ export function createSearchSession(input) {
     const evidence = mode === 'live' ? { ...result, requiredCountry: 'SG' } : result ?? {};
     const nextAudit = reviewPublicEvidence(evidence, name, evidence.decisions ?? [], { mode, nameVariants, firstName });
     if (mode === 'live' && evidence.selfExposures?.length) {
-      const selfExposures = evidence.selfExposures.filter(item => singaporeExposureEvidence(item, evidence, nextAudit.region));
+      const selfExposures = evidence.selfExposures.filter(item => singaporeExposureEvidence(item, evidence, nextAudit.region, nextAudit.findings));
       if (selfExposures.length) nextAudit.selfExposures = selfExposures;
     }
     if (nameVariants) nextAudit.bylineSearches = bylineSearches(result, nextAudit);
@@ -118,7 +118,7 @@ export function createSearchSession(input) {
     status = result?.status === 'complete' ? 'complete' : 'incomplete';
     if (status === 'incomplete') reason = result?.reason || 'provider-failed';
     if (!findings.length && !reason) {
-      reason = nextAudit.region?.status === 'unverified' ? 'singapore-base-unverified' :
+      reason = nextAudit.region?.status === 'excluded' ? 'outside-singapore' :
         nextAudit.findings.some(row => !row.identityQuestionNumber) ? 'no-personal-reveals' :
         nextAudit.findings.length ? 'no-independent-reveals' : 'no-supported-findings';
     }

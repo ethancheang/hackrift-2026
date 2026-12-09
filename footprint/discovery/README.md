@@ -17,7 +17,7 @@ flowchart TD
     session[("D1 · In-memory session evidence and decisions")]
     p1("1.0 · Start consented name search")
     p2("2.0 · Retrieve and check public originals")
-    p3("3.0 · Match a Singapore-based profile")
+    p3("3.0 · Match namesakes and check country evidence")
     p4("4.0 · Rank exposure and prepare NPC reveals")
     p5("5.0 · Record verdicts and prepare hand-off")
 
@@ -45,7 +45,7 @@ flowchart TD
     p5 -.->|"Player-confirmed live scoreInputs"| ranker
 ```
 
-The player supplies only their name as a search identifier. An original must link the candidate to a Singapore base before a finding can be revealed. Stage 4 selects up to three independent personal findings. With none available, it selects up to two facts the person stated on LinkedIn. The notebook can return fewer findings or an empty result. The kernel receives the scoring hand-off, and Jupyter can save the visible cell outputs locally.
+The player supplies only their name as a search identifier. Stage 3 checks each candidate's stated base, country of origin, or competition region. It excludes claims linked to a candidate whose original places them overseas. An unknown country leaves the candidate eligible. Stage 4 selects up to three independent personal findings. With none available, it selects up to two facts the person stated on LinkedIn. The notebook can return fewer findings or an empty result. The kernel receives the scoring hand-off, and Jupyter can save the visible cell outputs locally.
 
 ### Prepared campus game
 
@@ -126,7 +126,7 @@ Pass the name parts as strings. `firstName` and `lastName` are required fields. 
 | --- | --- |
 | `status` | `idle` or `searching` allows play to continue. At `question`, present the current prompt. `complete` and `incomplete` both allow review of the available findings. A completed search can return zero. `ended` closes the session. |
 | `prompt` | `{id, number, question, origin}`. Render the supplied wording only when the state is `question`. Origin is `model`, `fallback`, or `fictional`. Submit **yes** or **no**. A second question can distinguish profiles still competing after the first reply. A blank or unrecognised reply returns `false` and leaves the same prompt open. |
-| `findings[]` | Up to three distinct personal findings for the leading Singapore-based candidate, or up to two self-stated LinkedIn fallback facts. Each has `id`, `category`, `claim`, `line`, `attribution`, and `sources[]`. Render the supplied `line` as NPC dialogue. Show the source byline, original passage, and citation in the evidence view. |
+| `findings[]` | Up to three distinct personal findings for the leading eligible candidate, or up to two self-stated LinkedIn fallback facts. Each has `id`, `category`, `claim`, `line`, `attribution`, and `sources[]`. Render the supplied `line` as NPC dialogue. Show the source byline, original passage, and citation in the evidence view. |
 | `attribution` | `direct` means the original supports the claim, the full name appears, and the player recognised its distinguishing credit. `provisional` means the NPC attributes the claim to the source and the person could be a namesake. |
 | `verdicts` | Map finding IDs to `mine`, `wrong-person`, or `unsure`. Missing verdicts remain `unreviewed`. Call `prepareHandoff` again after a correction. |
 
@@ -149,13 +149,15 @@ Only confirmed **live** findings enter `scoreInputs`. Fictional, unreviewed, rej
 
 Live sessions default to `reviewFocus: 'personal'`. The shortlist favours sourced personal experiences, sports, and hobbies. Where the personal shortlist is empty, a named member's first-person LinkedIn profile or signed post can supply up to two distinct facts. A title, an endorsement, or a repeated identity answer cannot fill a slot. The audit records the choice in `revealPathway`. A selected fallback row carries `revealBasis: 'linkedin-fallback'`. An explicit `reviewFocus: 'all'` selects the broader review.
 
-Live queries include Singapore. For a candidate to qualify, an original must establish that person's current base, such as a named biography stating they live in Singapore or a named member profile listing Singapore as its location. A Singapore domain, employer headquarters, national team, or event is insufficient on its own. `audit.region` records the decision and supporting sources. If no candidate qualifies, the notebook explains the result and keeps the exclusions for review.
+Live queries prioritise Singapore. A named profile location, an explicit statement of where the person lives or comes from, or the country on that person's World Cube Association competitor record can establish a country link. A competitor's region describes who they represent. A trip, an event venue, an employer's headquarters, or a country mentioned elsewhere on the page has no bearing on this decision.
+
+`audit.region.status` is `supported` when the selected candidate has a Singapore link, `unverified` when their country is unknown or no candidate could be selected, and `excluded` when every otherwise eligible candidate has attributable foreign country evidence. Unknown countries remain eligible for questions and reveals. A foreign country on one namesake's record only affects credits linked to that candidate. Each geographic exclusion in `audit.filteredOut` includes its reason and `regionEvidence` with the original URL, country, and cited passage.
 
 `audit.exposureReview` orders evidence by potential privacy exposure. **High** covers a linked, signed email or birthday disclosure and shows only its kind and source. **Moderate** covers a signed family experience or personal-photo disclosure. **Low** covers public pursuits and profile facts. An excluded identity retains its exclusion reason and has no exposure rating for the player. The levels guide the player's review. The vulnerability scorer receives its existing, separately confirmed inputs.
 
 Personal searches pair each principal quoted name order with Instagram, Facebook, YouTube or TikTok, personal blogs, and hobby or sports terms. With a middle name, both shorter forms also search those channels as leads, and the other complete permutations search for personal interests. Search previews can identify originals to read. A reveal requires evidence on the original. A documented activity can lead to one further search, and an independent link must establish that a new source refers to the same person. Private posts and login-only pages can leave gaps.
 
-When an original establishes a Singapore base and identifies the person's own public social account or post, discovery can read up to two such links directly. The target must still identify the author and support the finding. `audit.socialLinks` records the referring original, linked URL, ownership wording, and outcome. The player supplies no handle, profile URL, or account export.
+When a named original identifies the person's own public social account or post, discovery can read up to two such links directly. Unknown country is eligible. An attributable overseas country excludes the linked candidate. The target must still identify the author and support the finding. `audit.socialLinks` records the referring original, linked URL, ownership wording, and outcome. The player supplies no handle, profile URL, or account export.
 
 An answered question consumes the credit used to identify the player. For example, after a player confirms attending an event, a paraphrase of that attendance stays in the audit with `identityQuestionNumber` and an empty NPC line. A different claim from the same page can still qualify, such as a documented sporting result. `audit.findings` and `audit.filteredOut` expose the full review inventory independently of the three-finding limit in the playable snapshot.
 

@@ -118,7 +118,7 @@ export function createGuidedDiscovery(input, {
           const proofs = extractSingaporeEvidence(original, nameVariants, url);
           regionalOriginals.set(url, proofs);
           if (proofs.length && isConfirmedSource(url, confirmedUrls)) recognised.add(url);
-          if (collectSocialLinks) for (const link of ownedSocialLinks(original, proofs)) {
+          if (collectSocialLinks) for (const link of ownedSocialLinks(original, proofs, nameVariants, url)) {
             const target = urlKey(link.targetUrl);
             if (target === key) continue;
             const previous = ownedLinks.get(target);

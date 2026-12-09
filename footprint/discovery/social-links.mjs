@@ -1,6 +1,6 @@
 import { matchedFullName, visibleText } from './full-name.mjs';
-import { instagramPostUrl, publicSourceUrl } from './public-source.mjs';
-import { publicMemberUrl } from './review-passage.mjs';
+import { instagramPostUrl, isPeopleDirectory, publicSourceUrl } from './public-source.mjs';
+import { hasSeparateProfiles, publicMemberUrl } from './review-passage.mjs';
 
 const markdownLink = /\[([^\]\n]+)\]\((https:\/\/[^\s)]+)\)/gu;
 const channel = /^(?:Instagram|Facebook|YouTube|TikTok)(?: (?:account|profile|channel|post|reel|video))?$/iu;
@@ -23,16 +23,26 @@ export function socialTarget(raw) {
 // A named byline beside a link, an explicit possessive label, or an
 // author's own social link in the introduction can establish ownership.
 // A site footer, tag, handle resemblance, or link to a friend cannot.
-export function ownedSocialLinks(text, proofs) {
-  if (!proofs.length || proofs.some(proof => proof.state === 'conflicting')) return [];
+export function ownedSocialLinks(text, proofs, names = [], url) {
+  if (proofs.some(proof => proof.state === 'conflicting')) return [];
+  text = text.replace(/<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/giu, '\n');
   const lines = text.split(/\r?\n/u).map(line => line.trim()).filter(Boolean);
+  const owners = proofs.filter(item => item.singleSubject && item.state === 'supported');
+  if (!owners.length && publicSourceUrl(url) && !isPeopleDirectory(url)) {
+    const clean = line => visibleText(line).trim().replace(/^#{1,6}\s+|\*\*/gu, '').trim();
+    const header = clean(lines[0] ?? '').replace(/^By\s+/iu, '').split(/\s+[-|·]\s+/u)[0];
+    const signed = lines.slice(0, 2).map(clean).find(line => /^By\s+/iu.test(line))?.slice(3).trim();
+    // A different author may be writing about someone with the searched name.
+    const matches = names.filter(name => plain(signed ?? header) === plain(name) && !hasSeparateProfiles(text, { name }));
+    if (matches.length === 1) owners.push({ url, matchedName: matches[0] });
+  }
   const found = new Map();
-  for (const proof of proofs.filter(item => item.state === 'supported' && item.singleSubject)) {
-    const name = proof.matchedName;
+  for (const owner of owners) {
+    const name = owner.matchedName;
     for (const [index, line] of lines.entries()) {
       if (index && (index > 7 || (sectionEnd.test(line) && !/^#{1,6}\s+Social(?: media| links)?$/iu.test(line)) ||
           /^By\s+/iu.test(line) && !matchedFullName(line, name))) break;
-      const sameStatement = plain(visibleText(line)).replace(/^#+\s*/u, '').startsWith(plain(proof.passage ?? ''));
+      const sameStatement = owner.passage && plain(visibleText(line)).replace(/^#+\s*/u, '').startsWith(plain(owner.passage));
       for (const link of line.matchAll(markdownLink)) {
         const targetUrl = socialTarget(link[2]);
         if (!targetUrl) continue;
@@ -51,7 +61,7 @@ export function ownedSocialLinks(text, proofs) {
         if (!named && !explicit && !author) continue;
         // Only the ownership words are needed, even if the line contains other details.
         const linkPassage = [prefix, label].filter(Boolean).join(' ');
-        found.set(targetUrl, { sourceUrl: proof.url, targetUrl, matchedName: name, linkPassage });
+        found.set(targetUrl, { sourceUrl: owner.url, targetUrl, matchedName: name, linkPassage });
       }
     }
   }

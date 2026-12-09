@@ -473,7 +473,7 @@ export async function updateReview(folder, roster, selected, number, response, a
       person.confirmedSourceUrls?.length ? rankIdentityCandidates(evidence, name, 'live', groups, undefined, dialogue.nameVariants) : []);
     let retainedEvidence = markAnsweredFindings(review.findings, decisions);
     if (review.region) {
-      output.push('Singapore base · ' + review.region.status + '.', '');
+      output.push('Country evidence · ' + review.region.status + '.', '');
       for (const source of review.region.sources) output.push('- ' + printable(source.passage) + ' · [Original](<' + source.url + '>)');
       if (review.region.sources.length) output.push('');
     }

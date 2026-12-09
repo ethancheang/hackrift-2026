@@ -104,7 +104,7 @@ export function createRetrieval({ identity, search, now, initialSearches, namePl
     if (spec.searchedName) Object.assign(trace, { searchedName: spec.searchedName, leadOnly: spec.leadOnly });
     searches.push(trace);
     try {
-      const objective = singapore ? spec.objective + ' The person must be based in Singapore. Prefer originals that establish that connection.' : spec.objective;
+      const objective = singapore ? spec.objective + ' Look for original sources about the named person, including those with no stated country. Distinguish the person’s own country from event venues.' : spec.objective;
       const options = { signal, objective, numResults: personal ? 5 : 8,
         onRelaxedQuery: () => { trace.relaxedResultsDiscarded = true; } };
       const hits = await search(spec.query + suffix, options);

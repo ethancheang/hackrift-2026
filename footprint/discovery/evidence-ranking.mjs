@@ -14,7 +14,7 @@ import { publishedWorkCredit, unsuitableWorkSource } from './work-credit.mjs';
 import { playerMemoryFinding } from './player-memory.mjs';
 import { athleteBioCredit, athleticsCredit } from './athletics-credit.mjs';
 import { linkedInStatements } from './linkedin-fallback.mjs';
-import { mergeSingaporeGroups } from './singapore-evidence.mjs';
+import { assessCandidateRegion, mergeSingaporeGroups } from './singapore-evidence.mjs';
 
 // A clue elsewhere in a passage can describe someone else.
 const strengths = { 'same-clause': 3, 'nearby-terms': 2 };
@@ -203,7 +203,19 @@ function separateCredits(group, name) {
 }
 
 export function rankIdentityCandidates(result, name, mode, groups, unlinkedCopies, nameVariants) {
-  const ranked = rankCandidates(groups ?? collectCandidates(result, name, mode, nameVariants), name, [], unlinkedCopies);
+  const candidates = groups ?? collectCandidates(result, name, mode, nameVariants);
+  if (mode === 'live' && result.requiredCountry === 'SG') {
+    // Identical wording can occur on two namesakes’ records. Keep overseas
+    // records separate before merging reprints, so one cannot exclude the other.
+    const eligible = [], overseas = [];
+    for (const candidate of candidates) {
+      const region = assessCandidateRegion(candidate, result);
+      (region.status === 'excluded' ? overseas : eligible).push(candidate);
+    }
+    return [eligible, overseas].flatMap(bucket => mergeSingaporeGroups(
+      mergeRoleCandidates(rankCandidates(bucket, name, [], unlinkedCopies), name), result));
+  }
+  const ranked = rankCandidates(candidates, name, [], unlinkedCopies);
   return mode === 'live' ? mergeSingaporeGroups(mergeRoleCandidates(ranked, name), result) : ranked;
 }
 
