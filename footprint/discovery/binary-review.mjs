@@ -1,6 +1,6 @@
-import { clueWords, publicClueTitle } from './context-credit.mjs';
+import { publicClueTitle } from './context-credit.mjs';
 import { claimId, normaliseClaim } from './discover.mjs';
-import { rankIdentityCandidates } from './evidence-ranking.mjs';
+import { permitsDirectAttribution, rankIdentityCandidates } from './evidence-ranking.mjs';
 import { urlKey } from './provider.mjs';
 
 export function binaryAnswer(value) {
@@ -26,7 +26,8 @@ const genericLabel = /^(?:the|by|director|manager|founder|engineer|president|off
 const compound = /(?:[;|!?\r\n]|\b(?:whereas|while|although|but|according to|alongside|thanked|interviewed|introduced)\b)/iu;
 const action = /^(?:[a-z][a-z-]{2,}ed|built|drew|gave|held|led|made|ran|sang|spoke|taught|took|won|wrote)\s+\p{L}/u;
 
-function namedPropositions(row, name) {
+function namedPropositions(row, canonicalName) {
+  const name = row.matchedName ?? canonicalName;
   const clean = row.passage.replace(/\[([^\]]+)\]\(https?:\/\/[^\s)]+\)/gu, '$1').replace(/\*\*/gu, '').trim();
   if (clean.slice(0, name.length).toLowerCase() !== name.toLowerCase() ||
       !/^[\s,]/u.test(clean.slice(name.length))) return [];
@@ -57,23 +58,29 @@ function namedPropositions(row, name) {
   return items;
 }
 
+function propositionKey(proposition) {
+  // Two bylines can describe the very same action. Asking about that action
+  // cannot distinguish the profiles, even when the name order differs.
+  const text = proposition.kind === 'credit' ? proposition.predicate ?? proposition.text : proposition.text;
+  return JSON.stringify([proposition.kind, proposition.relation, normaliseClaim(text)]);
+}
+
 function carries(group, proposition, name) {
-  return group.rows.some(row => namedPropositions(row, name).some(candidate =>
-    candidate.kind === proposition.kind && candidate.relation === proposition.relation &&
-    normaliseClaim(candidate.text) === normaliseClaim(proposition.text)));
+  return group.rows.some(row => namedPropositions(row, name)
+    .some(candidate => propositionKey(candidate) === propositionKey(proposition)));
 }
 
 export function supportsProposition(groups, proposition, name) {
   return groups.some(group => carries(group, proposition, name));
 }
 
-function candidates(result, name, mode, decisions, groups, unlinkedCopies) {
+function candidates(result, name, mode, decisions, groups, unlinkedCopies, nameVariants) {
   if (decisions.length > 2 || decisions.some(({ proposition, question, answer }) =>
     !['yes', 'no'].includes(answer) || !['credit', 'label'].includes(proposition?.kind) ||
     typeof proposition.text !== 'string' || !proposition.text.trim() || typeof question !== 'string')) {
     throw new TypeError('Supply up to two saved questions with a yes or no answer for each.');
   }
-  return rankIdentityCandidates(result, name, mode, groups, unlinkedCopies).map(group => {
+  return rankIdentityCandidates(result, name, mode, groups, unlinkedCopies, nameVariants).map(group => {
     const mismatch = decisions.find(({ proposition, answer }) => carries(group, proposition, name) !== (answer === 'yes'));
     return { group, mismatch };
   });
@@ -84,7 +91,7 @@ function propositions(groups, name) {
   for (const { rows } of groups) {
     for (const row of rows) {
       for (const option of namedPropositions(row, name)) {
-        options.set([option.kind, option.relation, clueWords(option.text)].join(' '), option);
+        options.set(propositionKey(option), option);
       }
     }
   }
@@ -104,8 +111,8 @@ function spokenQuestion(name, { relation, text, predicate }) {
   return `${name}, you ${topics[relation] ?? predicate} ah?`;
 }
 
-export async function nextIdentityQuestion(result, name, decisions = [], { displayName = name, mode = 'live', ask, signal, groups: suppliedGroups } = {}) {
-  const groups = candidates(result, name, mode, decisions, suppliedGroups).filter(row => !row.mismatch).map(row => row.group);
+export async function nextIdentityQuestion(result, name, decisions = [], { displayName = name, mode = 'live', ask, signal, groups: suppliedGroups, nameVariants } = {}) {
+  const groups = candidates(result, name, mode, decisions, suppliedGroups, undefined, nameVariants).filter(row => !row.mismatch).map(row => row.group);
   if (decisions.length === 2 || groups.length < 2) return null;
   const options = propositions(groups, name);
   if (!options.length) return null;
@@ -151,19 +158,20 @@ function spokenFinding(row, name, displayName, direct) {
 function findingFor(row, name, displayName, direct) {
   const page = urlKey(row.sources[0].url) ?? row.sources[0].url;
   return { id: claimId('finding', page + ' ' + row.passage), category: row.category,
-    claim: row.passage, sources: row.sources, line: spokenFinding(row, name, displayName, direct),
+    claim: row.passage, sources: row.sources, line: spokenFinding(row, row.matchedName ?? name, displayName, direct),
+    ...(row.matchedName && { matchedName: row.matchedName }),
     attribution: direct ? 'direct' : 'provisional' };
 }
 
-export function reviewPublicEvidence(result, name, decisions = [], { displayName = name, mode = 'live', groups } = {}) {
+export function reviewPublicEvidence(result, name, decisions = [], { displayName = name, mode = 'live', groups, nameVariants } = {}) {
   const unlinkedCopies = [];
-  const ranked = candidates(result, name, mode, decisions, groups, unlinkedCopies);
+  const ranked = candidates(result, name, mode, decisions, groups, unlinkedCopies, nameVariants);
   const remaining = ranked.filter(row => !row.mismatch);
   const winner = remaining[0]?.group;
   const findings = [], filteredOut = [];
   for (const { group, mismatch } of ranked) {
     for (const row of group.rows) {
-      const direct = group === winner && remaining.length === 1 && row.verified && decisions.some(decision =>
+      const direct = group === winner && remaining.length === 1 && row.verified && permitsDirectAttribution(row, group, name) && decisions.some(decision =>
         decision.answer === 'yes' && carries({ rows: [row] }, decision.proposition, name));
       const finding = findingFor(row, name, displayName, direct);
       if (group === winner) findings.push(finding);

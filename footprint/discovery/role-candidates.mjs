@@ -95,8 +95,10 @@ export function mergeRoleCandidates(ranked, name) {
   const byRole = new Map();
   for (const group of ranked) {
     for (const source of group.rows.flatMap(row => row.sources)) {
-      const key = originalRole(source, name);
-      if (!key) continue;
+      const byline = source.matchedName ?? name;
+      const role = originalRole(source, byline);
+      if (!role) continue;
+      const key = JSON.stringify([byline.toLowerCase(), role]);
       if (!byRole.has(key)) byRole.set(key, { groups: new Set(), pages: new Set() });
       const evidence = byRole.get(key);
       evidence.groups.add(group);

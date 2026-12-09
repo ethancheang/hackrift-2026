@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { binaryAnswer, nextIdentityQuestion } from './binary-review.mjs';
 
-export function createIdentification(name, onQuestion, mode = 'live') {
+export function createIdentification(name, onQuestion, mode = 'live', nameVariants) {
   const decisions = [];
   let prompt = null, settle;
 
   async function askNext(result, ask, signal) {
     signal.throwIfAborted();
-    const next = await nextIdentityQuestion(result, name, decisions, { mode, ask, signal });
+    const next = await nextIdentityQuestion(result, name, decisions, { mode, ask, signal, nameVariants });
     signal.throwIfAborted();
     if (!next) return false;
     prompt = { kind: 'identity', promptId: randomUUID(), number: decisions.length + 1,

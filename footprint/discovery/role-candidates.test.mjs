@@ -40,3 +40,16 @@ test('a shared page or an unlinked bridge between opposing member profiles canno
     'Mira Vale, Software Manager at Harbour Arts', 'guest').rows] };
   assert.deepEqual(mergeRoleCandidates([bridge, second, other], name), [bridge, second, other]);
 });
+
+test('equivalent roles under one original byline stay separate from a differently ordered name', () => {
+  const byline = 'Vale Mira';
+  const under = site => {
+    const passage = byline + ', Director Sustainability at NCS';
+    const group = candidate(passage, passage, site);
+    group.rows[0].sources[0].matchedName = byline;
+    return group;
+  };
+  const merged = mergeRoleCandidates([under('event'), first, under('speaker')], name);
+  assert.deepEqual(merged.map(group => group.rows[0].sources.length), [2, 1]);
+  assert.equal(merged[1], first);
+});

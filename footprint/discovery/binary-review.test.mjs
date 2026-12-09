@@ -115,3 +115,73 @@ test('a repeat citation is retained without creating a candidate and stays unlin
   assert.ok(audit.findings.every(row => row.sources.length === 1));
   assert.ok(audit.filteredOut.some(row => row.reason.includes('several profiles') && row.sources[0].url === copy.sources[0].url));
 });
+
+const player = 'Mira Lee Vale';
+const reversed = 'Vale Mira Lee';
+const nameVariants = [player, reversed];
+
+test('two questions separate three full-name credits across bylines and preserve the typed NPC name', async () => {
+  const credits = [
+    namedCredit('built Lantern Loop', 'canonical.example', player),
+    namedCredit('built Paper Atlas', 'alternate.example', 'VALE Mira Lee'),
+    namedCredit('built Reed House', 'third.example', reversed),
+  ];
+  const result = { findings: [credits[1], credits[0], credits[2]] };
+  const options = { nameVariants };
+  const first = await nextIdentityQuestion(result, player, [], options);
+  assert.equal(first.question, player + ', you worked on Lantern Loop ah?');
+  const decisions = [{ ...first, answer: 'no' }];
+  const second = await nextIdentityQuestion(result, player, decisions, options);
+  assert.equal(second.question, player + ', you worked on Paper Atlas ah?');
+  decisions.push({ ...second, answer: 'yes' });
+  assert.equal(await nextIdentityQuestion(result, player, decisions, options), null);
+  const review = reviewPublicEvidence(result, player, decisions, options);
+  assert.equal(review.findings.length, 1);
+  const [finding] = review.findings;
+  assert.equal(finding.matchedName, 'VALE Mira Lee');
+  assert.equal(finding.claim, credits[1].claim);
+  assert.equal(finding.sources[0].passage, credits[1].claim);
+  assert.equal(finding.sources[0].matchedName, 'VALE Mira Lee');
+  assert.equal(finding.sources[0].url, credits[1].sources[0].url);
+  assert.equal(finding.attribution, 'provisional');
+  assert.ok(finding.line.startsWith(player + ','));
+  assert.deepEqual(review.filteredOut.map(row => row.sources[0].url),
+    [credits[0].sources[0].url, credits[2].sources[0].url]);
+});
+
+test('shortened-only names, untrusted variant labels, and a clause crediting two spellings cannot produce findings', async () => {
+  const complete = namedCredit('published Cloud Map', 'original.example', reversed);
+  const short = namedCredit('built Missing Middle', 'short.example', 'Mira Vale');
+  short.sources[0].matchedName = reversed;
+  const extra = namedCredit('built Invented Credit', 'invalid.example', 'Mira May Vale');
+  const mixed = namedCredit('and ' + reversed + ' built a shared display', 'mixed.example', player);
+  const result = { findings: [short, extra, mixed, complete], nameVariants: [player, 'Mira Vale', 'Mira May Vale'] };
+  assert.deepEqual(reviewPublicEvidence({ ...result, findings: [short, extra, complete] }, player).findings, []);
+  const options = { nameVariants: [...nameVariants, 'Mira Vale'] };
+  assert.equal(await nextIdentityQuestion(result, player, [], options), null);
+  const { findings, filteredOut } = reviewPublicEvidence(result, player, [], options);
+  assert.deepEqual(findings.map(row => row.claim), [complete.claim]);
+  assert.equal(filteredOut.length, 0);
+});
+
+test('explicitly linked bylines share their credits and identical activities alone cannot distinguish namesakes', async () => {
+  const link = (byline, id) => '[' + byline + '](https://github.com/' + id + ')';
+  const canonical = namedCredit('built Beacon Reef', 'one.example', link(player, 'mira-one'));
+  const alternate = namedCredit('built Paper Atlas', 'two.example', link(reversed, 'mira-one'));
+  const rival = namedCredit('built Beacon Reef', 'three.example', link(reversed, 'mira-other'));
+  const options = { nameVariants };
+  assert.equal(await nextIdentityQuestion({ findings: [canonical, alternate] }, player, [], options), null);
+  const original = { findings: [canonical, alternate, rival] };
+  const q = await nextIdentityQuestion(original, player, [], options);
+  assert.equal(q.question, player + ', you worked on Paper Atlas ah?');
+  const audit = reviewPublicEvidence(original, player, [{ ...q, answer: 'yes' }], options);
+  assert.deepEqual(audit.findings.map(row => row.matchedName), [player, reversed]);
+  assert.equal(audit.findings[1].attribution, 'direct');
+  assert.equal(audit.filteredOut[0].sources[0].url, rival.sources[0].url);
+  const same = { findings: [
+    namedCredit('played drums at Liberty Hall', 'one.example', player),
+    namedCredit('played drums at Liberty Hall', 'two.example', reversed),
+  ] };
+  assert.equal(await nextIdentityQuestion(same, player, [], options), null);
+  assert.equal(reviewPublicEvidence(same, player, [], options).filteredOut.length, 1);
+});

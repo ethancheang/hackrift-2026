@@ -3,7 +3,7 @@ import { affiliationCategory, isAffiliationCategory } from './affiliation.mjs';
 import { fictionalSource } from './fictional-discovery.mjs';
 import { clueWords, publicClue } from './context-credit.mjs';
 import { claimId, isPublicFindingCategory, normaliseClaim } from './discover.mjs';
-import { findingNamesSubject, visibleText } from './full-name.mjs';
+import { containsFullName, matchedFullName, visibleText } from './full-name.mjs';
 import { urlKey } from './provider.mjs';
 import { publicSourceUrl } from './public-source.mjs';
 import { mergeRoleCandidates } from './role-candidates.mjs';
@@ -25,17 +25,30 @@ function sourceKey(url, mode) {
 
 // Group different pages only when their named credits link to the same member.
 // A shared publisher or the spelling of a name is insufficient for this join.
-export function collectCandidates(arm, name, mode) {
+export function collectCandidates(arm, name, mode, nameVariants = []) {
   const groups = new Map();
-  function add(source, category) {
+  // Query leads can omit a middle name. Only complete reorderings of the
+  // player-supplied name are eligible to become evidence.
+  const parts = value => value.normalize('NFC').trim().toLowerCase().split(/\s+/u).sort().join(' ');
+  const variants = [name];
+  for (const form of nameVariants) {
+    if (typeof form === 'string' && parts(form) === parts(name) &&
+        !variants.some(known => known.toLowerCase() === form.toLowerCase())) variants.push(form);
+  }
+  const enhanced = variants.length > 1;
+  function add(source, category, variant) {
     const verified = Boolean(category);
     if (typeof source?.passage !== 'string' || typeof source.url !== 'string') return;
     const page = sourceKey(source.url, mode);
     if (!page) return;
-    const credit = scopedReviewCredit(source.passage, { name, profileUrl: '' });
+    if (source.matchedName !== undefined && (typeof source.matchedName !== 'string' ||
+        normaliseClaim(source.matchedName) !== normaliseClaim(variant))) return;
+    const credit = scopedReviewCredit(source.passage, { name: variant, profileUrl: '' });
     if (!credit || personalInformation.test(credit.passage)) return;
     const { passage } = credit;
-    const relationship = affiliationCategory(passage, name);
+    const byline = enhanced ? matchedFullName(passage, variant) : null;
+    if (enhanced && (!byline || variants.some(other => other !== variant && containsFullName(passage, other)))) return;
+    const relationship = affiliationCategory(passage, variant);
     if (isAffiliationCategory(category) && category !== relationship) return;
     if (!verified && !relationship && !publicActivity.test(passage)) return;
     // Review-only originals already contain a safe, plain-text excerpt. Their
@@ -46,24 +59,28 @@ export function collectCandidates(arm, name, mode) {
     if (profiles.length > 1) return;
     const profile = profiles[0] ?? null;
     // Different sections of a programme may credit different namesakes.
-    const group = profile ?? (mode === 'fictional' ? page : page + new URL(source.url).hash);
+    const location = mode === 'fictional' ? page : page + new URL(source.url).hash;
+    const group = profile ?? (byline ? JSON.stringify([location, byline.toLowerCase()]) : location);
     if (!groups.has(group)) groups.set(group, { profile, rows: new Map() });
     const rows = groups.get(group).rows;
     const key = normaliseClaim(passage);
-    if (!rows.has(key)) rows.set(key, { passage, category: category ?? relationship ?? 'public-mention', verified, sources: [] });
+    if (!rows.has(key)) rows.set(key, { passage, category: category ?? relationship ?? 'public-mention', verified, sources: [],
+      ...(byline && { matchedName: byline }), ...(byline && profile && { memberUrl: profile }) });
     const row = rows.get(key);
     row.verified ||= verified;
     if (verified) row.category = category;
     if (!row.sources.some(existing => sourceKey(existing.url, mode) === page)) {
       const publisher = mode === 'fictional' ? fictionalSource(page.slice('fixture:'.length)).title : new URL(page).hostname;
-      row.sources.push({ url: source.url, source: publisher, passage });
+      row.sources.push({ url: source.url, source: publisher, passage, ...(byline && { matchedName: byline }) });
     }
   }
   for (const finding of arm.findings ?? []) {
-    if (!isPublicFindingCategory(finding?.category) || !findingNamesSubject(finding, name)) continue;
-    for (const source of finding.sources) add(source, finding.category);
+    if (!isPublicFindingCategory(finding?.category) || !Array.isArray(finding.sources) ||
+      !variants.some(form => containsFullName(finding.claim, form)) ||
+      !finding.sources.every(source => variants.some(form => containsFullName(source?.passage, form)))) continue;
+    for (const source of finding.sources) for (const form of variants) add(source, finding.category, form);
   }
-  for (const source of arm.matchesForReview ?? []) add(source, null);
+  for (const source of arm.matchesForReview ?? []) for (const form of variants) add(source, null, form);
   return [...groups.values()].map(({ profile, rows }) => ({ profile, rows: [...rows.values()] }));
 }
 
@@ -105,8 +122,9 @@ export function rankCandidates(groups, name, answers, unlinkedCopies = []) {
   const clues = [...new Set(answers.map(answer => publicClue(answer, name)).filter(Boolean))];
   const ranked = groups.flatMap(group => separateCredits(group, name)).map(group => {
     const rows = group.rows.map(row => {
+      const byline = row.matchedName ?? name;
       const scores = clues.map(clue => {
-        const [match] = rankSources([row], name, clue);
+        const [match] = rankSources([row], byline, clue);
         return strengths[match?.rankTier] ?? 0;
       });
       let exact = scores.filter(score => score === 3).length;
@@ -114,8 +132,8 @@ export function rankCandidates(groups, name, answers, unlinkedCopies = []) {
         const clauses = row.passage.split(/[;|,!?]|\.(?=\s|$)|\b(?:whereas|while|although|but|interviewed|introduced|thanked)\b/iu);
         const together = clauses.some(passage => {
           const words = ' ' + clueWords(passage) + ' ';
-          return words.split(' ' + clueWords(name) + ' ').length === 2 && clues.every(clue =>
-            rankSources([{ passage }], name, clue)[0]?.rankTier === 'same-clause');
+          return words.split(' ' + clueWords(byline) + ' ').length === 2 && clues.every(clue =>
+            rankSources([{ passage }], byline, clue)[0]?.rankTier === 'same-clause');
         });
         if (!together) exact = 1;
       }
@@ -128,7 +146,9 @@ export function rankCandidates(groups, name, answers, unlinkedCopies = []) {
     return { ...group, rows, exact: best.exact, score: best.score, corroborated: corroborated(group) };
   }).sort((a, b) => b.exact - a.exact || b.score - a.score ||
     Number(b.corroborated) - Number(a.corroborated) || Number(Boolean(b.profile)) - Number(Boolean(a.profile)) ||
-    Number(b.rows[0].verified) - Number(a.rows[0].verified));
+    Number(b.rows[0].verified) - Number(a.rows[0].verified) ||
+    Number(b.rows.some(row => row.matchedName?.toLowerCase() === name.toLowerCase())) -
+    Number(a.rows.some(row => row.matchedName?.toLowerCase() === name.toLowerCase())));
   return consolidateReprints(ranked, unlinkedCopies);
 }
 
@@ -164,13 +184,19 @@ function separateCredits(group, name) {
   return partitions.map(({ rows }) => ({ profile: null, rows }));
 }
 
-export function rankIdentityCandidates(result, name, mode, groups, unlinkedCopies) {
-  const ranked = rankCandidates(groups ?? collectCandidates(result, name, mode), name, [], unlinkedCopies);
+export function rankIdentityCandidates(result, name, mode, groups, unlinkedCopies, nameVariants) {
+  const ranked = rankCandidates(groups ?? collectCandidates(result, name, mode, nameVariants), name, [], unlinkedCopies);
   return mode === 'live' ? mergeRoleCandidates(ranked, name) : ranked;
 }
 
-export function shouldClarifyResult(result, name, mode = 'live') {
-  return rankIdentityCandidates(result, name, mode).length > 1;
+export function shouldClarifyResult(result, name, mode = 'live', nameVariants) {
+  return rankIdentityCandidates(result, name, mode, undefined, undefined, nameVariants).length > 1;
+}
+
+export function permitsDirectAttribution(row, group, name) {
+  if (!row.matchedName || row.matchedName.toLowerCase() === name.toLowerCase()) return true;
+  return Boolean(row.memberUrl && group.rows.some(other => other.memberUrl === row.memberUrl &&
+    other.matchedName?.toLowerCase() === name.toLowerCase()));
 }
 
 export function selectFindings(ranked, name) {
@@ -183,13 +209,15 @@ export function selectFindings(ranked, name) {
   const relevant = winner.rows.filter(row => row.exact >= best.exact &&
     best.scores.every((score, index) => row.scores[index] >= score));
   return relevant.slice(0, 3).map((row, index) => {
-    const direct = row.verified && unique && row.exact > 0 && row.exact === row.scores.length;
+    const direct = row.verified && unique && row.exact > 0 && row.exact === row.scores.length &&
+      permitsDirectAttribution(row, winner, name);
     const quote = '“' + row.passage + '”';
     const introductions = ['I spotted your name in the credits. ', 'This bit about your work caught my eye. ', 'Oh, and you got a mention here too. '];
     const line = direct ? name + ', ' + introductions[index] + quote :
       'I found a source that mentions ' + name + '. It says, ' + quote;
     const page = urlKey(row.sources[0].url) ?? row.sources[0].url;
     return { id: claimId('finding', page + ' ' + row.passage),
-      category: row.category, claim: row.passage, line, sources: row.sources, attribution: direct ? 'direct' : 'provisional' };
+      category: row.category, claim: row.passage, line, sources: row.sources, attribution: direct ? 'direct' : 'provisional',
+      ...(row.matchedName && { matchedName: row.matchedName }) };
   });
 }
