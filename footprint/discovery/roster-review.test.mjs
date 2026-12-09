@@ -39,11 +39,15 @@ test('roster fields search both name directions and replay a historical family-f
   const folder = await mkdtemp(join(tmpdir(), 'roster-name-fields-'));
   t.after(() => rm(folder, { recursive: true, force: true }));
   const oldEntry = { ...entry, name: 'Lee Kai Ming', nameOrder: 'family-first' };
-  const existing = { person: oldEntry, evidence: { ...evidence, nameVariants: ['Lee Kai Ming', 'Kai Ming Lee'] }, decisions: [] };
+  const passage = 'Lee Kai Ming presented Paper Atlas at Harbour Arts.';
+  const existing = { person: oldEntry, evidence: { ...evidence, nameVariants: ['Lee Kai Ming', 'Kai Ming Lee'],
+    matchesForReview: [{ url: first, passage }] }, decisions: [] };
   await writeFile(join(folder, 'subject-1.json'), JSON.stringify(existing));
   const { report, pending } = await updateReview(folder, [entry]);
   assert.deepEqual(pending, []);
-  assert.match(await readFile(report, 'utf8'), /### 1\. Lee Kai Ming/u);
+  const markdown = await readFile(report, 'utf8');
+  assert.match(markdown, /### 1\. Lee Kai Ming/u);
+  assert.match(markdown, /^- Kai Ming, .*Paper Atlas.*original byline \*\*Lee Kai Ming\*\*/mu);
   await updateReview(folder, [oldEntry]);
   await assert.rejects(updateReview(folder, [{ ...entry, firstName: 'Kai Bin' }]), /search inputs changed/u);
 });
@@ -85,7 +89,13 @@ test('an approved literal byline accompanies the complete permutations and short
   const md = await readFile(final, 'utf8');
   assert.ok(md.includes(first) && md.includes(second));
   assert.match(md, /original byline \*\*Jade Vale Mira \(May\)\*\*/u);
-  assert.match(md, /Mira \(May\) Jade Vale, /u);
+  const speech = md.split('\n').filter(line => line.startsWith('- Q1.') || line.startsWith('- Mira (May),'));
+  assert.equal(speech.length, 3);
+  for (const line of speech) {
+    const spoken = line.split(' [')[0];
+    assert.match(spoken, /Mira \(May\), /u);
+    assert.doesNotMatch(spoken, /\b(?:Jade|Vale)\b/u);
+  }
 });
 
 test('the local review resumes an issued question after new evidence and reports both sides of the answer', async t => {
@@ -102,8 +112,12 @@ test('the local review resumes an issued question after new evidence and reports
   const run = (selected, number, answer) => updateReview(folder, [person], selected, number, answer, model);
   const { pending, report } = await run();
   assert.equal(pending.length, 1);
-  assert.match(pending[0], /Q1\. Mira Vale, .+\?/u);
+  assert.match(pending[0], /Q1\. Mira, .+\?/u);
+  const legacy = JSON.parse(await readFile(checkpoint, 'utf8'));
+  legacy.pending.question = legacy.pending.question.replace('Mira,', 'Mira Vale,');
+  await writeFile(checkpoint, JSON.stringify(legacy));
   const issued = await markIssued(folder, 0, 1);
+  assert.equal(issued, pending[0].split('Q1. ')[1]);
   const initial = await readFile(report, 'utf8');
   assert.match(initial, /Awaiting your answer/u);
   assert.match(initial, /Provisional example/u);
@@ -122,6 +136,12 @@ test('the local review resumes an issued question after new evidence and reports
   assert.match(final, /Filtered-out findings/u);
   assert.match(final, /reviewer denied/u);
   await assert.rejects(run(0, 1, 'yes'), /already been answered/u);
+  const historical = JSON.parse(await readFile(checkpoint, 'utf8'));
+  historical.decisions[0].question = legacy.pending.question;
+  await writeFile(checkpoint, JSON.stringify(historical));
+  await run();
+  assert.equal(await readFile(report, 'utf8'), final);
+  assert.deepEqual(JSON.parse(await readFile(checkpoint, 'utf8')).decisions, historical.decisions);
 });
 
 test('a supplied employer requires a named original before asking or presenting a profile', async t => {

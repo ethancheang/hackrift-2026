@@ -7,11 +7,11 @@ import { fetchExaPage } from './exa.mjs';
 import { askGemma } from './adaption.mjs';
 import { publicSourceUrl } from './public-source.mjs';
 import { scopedReviewCredits } from './review-passage.mjs';
-import { binaryAnswer, nextIdentityQuestion, reviewPublicEvidence, supportsProposition } from './binary-review.mjs';
+import { binaryAnswer, nextIdentityQuestion, npcQuestion, reviewPublicEvidence, supportsProposition } from './binary-review.mjs';
 import { originalSliceKey, rosterCandidateGroups } from './roster-evidence.mjs';
 import { rankIdentityCandidates } from './evidence-ranking.mjs';
 import { originalCreditsEmployer } from './role-candidates.mjs';
-import { discoveryName, discoveryNameVariants, matchedFullName, visibleText } from './full-name.mjs';
+import { discoveryFirstName, discoveryName, discoveryNameVariants, matchedFullName, visibleText } from './full-name.mjs';
 import { urlKey } from './provider.mjs';
 import { normaliseClaim } from './discover.mjs';
 import { loadDiscoverySettings } from './settings.mjs';
@@ -133,13 +133,28 @@ function compatibleCheckpoint(saved, person) {
   return !saved.evidence.nameVariants || isDeepStrictEqual(new Set(saved.evidence.nameVariants), new Set(rosterBylines(person).variants));
 }
 
-export async function markIssued(folder, index, number) {
+function rosterDialogue({ name, ...parts }, displayName, nameVariants) {
+  // A historical heading may put the family name first, even with structured inputs.
+  const firstName = discoveryFirstName(parts, name ?? displayName);
+  return { firstName, displayName, nameVariants };
+}
+
+function reviewQuestion(prompt, name, options) {
+  return npcQuestion(prompt.proposition, { ...options, nameVariants: options.nameVariants ?? [name] });
+}
+
+export async function markIssued(folder, index, number, entry) {
   const path = checkpoint(folder, index);
   const saved = await readSaved(path);
   if (!saved?.pending || number !== saved.decisions.length + 1) throw new Error('No matching question is awaiting an answer.');
+  const person = saved.person;
+  const options = rosterDialogue(entry ?? person, person.name, saved.evidence.nameVariants);
+  const question = reviewQuestion(saved.pending, person.searchName || person.name, options);
+  if (saved.issued) return question;
+  saved.pending.question = question;
   saved.issued = true;
   await save(path, JSON.stringify(saved, null, 2) + '\n');
-  return saved.pending.question;
+  return question;
 }
 
 async function collect(folder, roster, subset) {
@@ -232,12 +247,12 @@ function creditedProject(group, name, project) {
   }));
 }
 
-function unlinkedFindings(groups, name, displayName, reason, nameVariants) {
-  const review = reviewPublicEvidence({}, name, [], { displayName, groups, nameVariants });
+function unlinkedFindings(groups, name, options, reason) {
+  const review = reviewPublicEvidence({}, name, [], { ...options, groups });
   return [...review.findings, ...review.filteredOut].map(item => ({ ...item, reason }));
 }
 
-function reviewContext(evidence, supplement, person, name) {
+function reviewContext(evidence, supplement, person, name, dialogue) {
   const nameVariants = evidence.nameVariants;
   let groups = rosterCandidateGroups(evidence, name, nameVariants, nameVariants && rosterBylines(person).alias);
   const unlinked = [];
@@ -247,15 +262,15 @@ function reviewContext(evidence, supplement, person, name) {
   if (target) {
     const ranked = rankIdentityCandidates(evidence, name, 'live', groups, undefined, nameVariants);
     groups = ranked.filter(group => employer ? creditedEmployer(group, name, target, person.profileUrl) : creditedProject(group, name, target));
-    unlinked.push(...unlinkedFindings(ranked.filter(g => !groups.includes(g)), name, person.name,
-      'The originals do not link this candidate to the specified ' + targetType + ', ' + target + '.', nameVariants));
+    unlinked.push(...unlinkedFindings(ranked.filter(g => !groups.includes(g)), name, dialogue,
+      'The originals do not link this candidate to the specified ' + targetType + ', ' + target + '.'));
     if (employer && supplement.excludedFindings?.length) {
       const earlier = rosterCandidateGroups({ findings: supplement.excludedFindings }, person.name, nameVariants && [person.name]);
       if (earlier.some(group => creditedEmployer(group, person.name, employer))) {
         throw new Error('An earlier spelling has a sourced employer match. Review its evidence before excluding it.');
       }
       const current = ranked.flatMap(group => group.rows);
-      for (const archived of unlinkedFindings(earlier, person.name, person.name,
+      for (const archived of unlinkedFindings(earlier, person.name, { ...dialogue, nameVariants: [person.name] },
         'The earlier search for “' + person.name + '” found this original, which does not link that spelling to ' + employer + '.')) {
         const sources = archived.sources.filter(source => !current.some(row => row.sources.some(other =>
           urlKey(other.url) === urlKey(source.url) && (normaliseClaim(other.passage) === normaliseClaim(source.passage) ||
@@ -282,6 +297,7 @@ async function resumeInterview(path, saved, evidence, name, options, reply, ask)
   }
   if (reply) {
     if (!saved.pending || reply.number !== decisions.length + 1) throw new Error('The question has already been answered or does not exist.');
+    if (!saved.issued) saved.pending.question = reviewQuestion(saved.pending, name, options);
     decisions.push({ ...saved.pending, answer: binaryAnswer(reply.response) });
     delete saved.pending;
     delete saved.issued;
@@ -299,6 +315,7 @@ export async function updateReview(folder, roster, selected, number, response, a
   }
   const output = ['# Public work findings', '',
     'Reviewer answers distinguish candidate profiles. Each NPC line links to an original page with a named public credit. Directory listings, search snippets, and unrelated mentions are excluded. Coverage depends on which pages Exa returned and could retrieve.', '',
+    'Questions use the current NPC wording. Saved interviews retain the wording originally asked and the recorded answers.', '',
     'An *automatic extraction* came from the search pipeline. A *reviewed extract* came from a reviewer-selected passage. Both labels appear when both methods supplied cited evidence for the same attributed claim. Raw hit totals include results repeated across queries.', ''];
   const pending = [];
   let lastGroup;
@@ -307,7 +324,7 @@ export async function updateReview(folder, roster, selected, number, response, a
     const saved = await readSaved(path);
     const requested = rosterPerson(entry, saved);
     if (saved && !compatibleCheckpoint(saved, requested)) throw new Error('The search inputs changed. Start a new review folder.');
-    // Replay the name the reviewer actually saw when these questions were issued.
+    // Keep the original roster heading when replaying a saved interview.
     const person = saved?.person.name ? { ...requested, name: saved.person.name } : requested;
     const group = person.group || 'People';
     if (group !== lastGroup) output.push('## ' + printable(group), '');
@@ -326,8 +343,9 @@ export async function updateReview(folder, roster, selected, number, response, a
     const { decisions } = saved;
     const name = original.nameVariants?.[0] ?? discoveryName(rosterBylines(person).primary);
     const label = extractionLabels(evidence, supplement, person, name);
-    const { groups, target, targetType, unlinked } = reviewContext(evidence, supplement, person, name);
-    const options = { displayName: person.name, groups, nameVariants: evidence.nameVariants };
+    const dialogue = rosterDialogue(entry, person.name, evidence.nameVariants);
+    const { groups, target, targetType, unlinked } = reviewContext(evidence, supplement, person, name, dialogue);
+    const options = { ...dialogue, groups };
     await resumeInterview(path, saved, evidence, name, options, i === selected ? { number, response } : null, ask);
     const review = reviewPublicEvidence(evidence, name, decisions, options);
     if (name !== person.name) output.push('The exact name searched was **' + printable(name) + '**.', '');
@@ -343,9 +361,11 @@ export async function updateReview(folder, roster, selected, number, response, a
     if (person.profileUrl) output.push('Supplied [roster reference](<' + person.profileUrl + '>), ' +
       printable(evidence.seedStatus || 'provided as context only') + '.', '');
     output.push('**Questions and reviewer answers**', '');
-    for (const [index, d] of decisions.entries()) output.push('- Q' + (index + 1) + '. ' + printable(d.question) + ' **' + d.answer + '**');
+    for (const [index, { question, answer }] of review.questions.entries()) {
+      output.push('- Q' + (index + 1) + '. ' + printable(question) + ' **' + answer + '**');
+    }
     if (saved.pending) {
-      const item = 'Q' + (decisions.length + 1) + '. ' + printable(saved.pending.question);
+      const item = 'Q' + (decisions.length + 1) + '. ' + printable(reviewQuestion(saved.pending, name, dialogue));
       output.push('- ' + item + ' **Awaiting your answer.**', '', '**Provisional example from the current leading profile**', '',
         ...findingLines(review.findings.slice(0, 1), label), '',
         'The complete list and filtering decisions will appear after the interview.', '');
@@ -392,7 +412,7 @@ async function main() {
   }
   if (action === 'issue') {
     if (selected === undefined || !['1', '2'].includes(questionNumber)) throw new Error('Supply one person number and the pending question number.');
-    console.log(await markIssued(folder, subset[0], Number(questionNumber)));
+    console.log(await markIssued(folder, subset[0], Number(questionNumber), entries[subset[0]]));
     return;
   }
   if (action === 'collect') {
