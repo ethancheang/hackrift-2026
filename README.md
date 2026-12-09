@@ -1,6 +1,6 @@
 ﻿<h1 align="center">Breadcrumbs</h1>
 
-<p align="center"><img src="docs/images/banner.svg" alt="Every post leaves a trail. A dotted trail of crumbs leads to a house." width="100%"></p>
+<p align="center"><img src="docs/images/banner.png" alt="Breadcrumbs: a stranger on campus tells the player where they live and when they run" width="100%"></p>
 
 <p align="center">
   <img alt="HackRift 2026" src="https://img.shields.io/badge/HackRift-2026-b3261e?style=for-the-badge">
