@@ -1,14 +1,13 @@
 import { rankSources } from './ranking.mjs';
-import { affiliationCategory } from './affiliation.mjs';
+import { affiliationCategory, isAffiliationCategory } from './affiliation.mjs';
 import { fictionalSource } from './fictional-discovery.mjs';
 import { clueWords } from './context-credit.mjs';
-import { claimId, normaliseClaim } from './discover.mjs';
+import { claimId, isPublicFindingCategory, normaliseClaim } from './discover.mjs';
 import { findingNamesSubject, visibleText } from './full-name.mjs';
 import { urlKey } from './provider.mjs';
 import { publicSourceUrl } from './public-source.mjs';
 import { publicMemberUrl, scopedReviewCredit } from './review-passage.mjs';
 
-const publicCategories = new Set(['project', 'talk', 'publication', 'contribution', 'creative', 'community', 'interest', 'anecdote', 'employer', 'school']);
 const strengths = { 'same-clause': 3, 'nearby-terms': 2, elsewhere: 1, 'name-only': 0, 'no-clue': 0 };
 const publicActivity = /\b(?:project|talk|conference|exhibition|showcase|festival|competition|club|publication|author|workshop|volunteer|performance|performer|concert|programme|research|community|tournament|interview|podcast|speaker|organiser|presented|published|demonstrated|built|illustrated|designed|performed)\b/iu;
 const personalInformation = /\b(?:evict\w*|addict\w*|bankrupt\w*|custody|divorc\w*|dating|girlfriend|boyfriend|partner at home|dating profile|bereavement|pregnan\w*|hospitali[sz]\w*|therapy|psychiatr\w*|sexual\w*)\b/iu;
@@ -34,7 +33,7 @@ export function collectCandidates(arm, name, mode) {
     if (!credit || personalInformation.test(credit.passage)) return;
     const { passage } = credit;
     const relationship = affiliationCategory(passage, name);
-    if (['employer', 'school'].includes(category) && category !== relationship) return;
+    if (isAffiliationCategory(category) && category !== relationship) return;
     if (!verified && !relationship && !publicActivity.test(passage)) return;
     // Review-only originals already contain a safe, plain-text excerpt. Their
     // member links were extracted from that exact credit during original-page retrieval.
@@ -57,7 +56,7 @@ export function collectCandidates(arm, name, mode) {
     }
   }
   for (const finding of arm.findings ?? []) {
-    if (!publicCategories.has(finding?.category) || !findingNamesSubject(finding, name)) continue;
+    if (!isPublicFindingCategory(finding?.category) || !findingNamesSubject(finding, name)) continue;
     for (const source of finding.sources) add(source, finding.category);
   }
   for (const source of arm.matchesForReview ?? []) add(source, null);

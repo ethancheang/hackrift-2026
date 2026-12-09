@@ -1,5 +1,7 @@
 import { visibleText } from './full-name.mjs';
 
+export const isAffiliationCategory = category => category === 'employer' || category === 'school';
+
 const employment = /^(?:(?:currently|formerly|previously) )?(?:(?:works|worked|used to work) (?:for|at)|(?:is|was) (?:employed by|an employee (?:of|at)|(?:an?|the) (?:(?:senior|junior|lead|principal|founding|chief|technical|programme|program|software|research|engineering|assistant) ){0,3}(?:engineer|manager|director|developer|analyst|designer|scientist|editor|lecturer|professor|teacher) (?:at|for)))\s+/iu;
 const education = /^(?:(?:currently|formerly|previously) )?(?:studies at|studied at|graduated from|(?:is|was) (?:studying at|enrolled at|(?:an?|the) (?:student|undergraduate|postgraduate|graduate|alumnus|alumna) (?:at|of)))\s+/iu;
 const properName = /^(?:(?:the|The) )?\p{Lu}[\p{L}\p{M}\p{N}&’'-]*(?:\s+(?:(?:of|and|the|for|&)\s+)*\p{Lu}[\p{L}\p{M}\p{N}&’'-]*){0,9}/u;
@@ -20,7 +22,9 @@ export function affiliationCategory(passage, name) {
     if (!verb) continue;
     const target = predicate.slice(verb[0].length);
     const organisation = properName.exec(target)?.[0];
-    if (!organisation || occasion.test(organisation) || /^[\s’'s-]*(?:open day|event|festival|workshop|fundraiser)\b/iu.test(target.slice(organisation.length))) continue;
+    if (!organisation || occasion.test(organisation) || /['’]s$/iu.test(organisation)) continue;
+    const remainder = target.slice(organisation.length).trimStart();
+    if (/^(?:open day|event|festival|workshop|fundraiser)\b/iu.test(remainder)) continue;
     if (category === 'school' && !institution.test(organisation) && !/^[A-Z]{2,10}$/u.test(organisation)) continue;
     return category;
   }

@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
-import { affiliationCategory } from './affiliation.mjs';
+import { affiliationCategory, isAffiliationCategory } from './affiliation.mjs';
 
 const categories = new Set(['project', 'talk', 'publication', 'contribution']);
 const broadCategories = new Set([...categories, 'creative', 'community', 'interest', 'anecdote', 'employer', 'school']);
+export const isPublicFindingCategory = category => broadCategories.has(category);
 const work = /\b(?:developed|built|created|presented|demoed|demonstrated|published|authored|contributed|maintains?|prototype|open.source|project|presentation|workshop|showcase|keynote|software|application|paper)\b/i;
 const personal = /@|https?:|\b(?:birth(?:day|date)?|born|home address|lives? (?:at|in)|home area|routine|contact|phone|mobile number|family|wife|husband|children|residence)\b|\d(?:[ ()+.-]*\d){7}/i;
 const plain = text => text.trim().replace(/\s+/gu, ' ');
@@ -69,7 +70,7 @@ export async function discover(pages, ask, broad = false, subjectName) {
     }
     const { page, entries } = selectedPages[pick.page];
     const { claim, passage } = entries[pick.excerpt];
-    if (['employer', 'school'].includes(pick.category) && affiliationCategory(passage, subjectName) !== pick.category) continue;
+    if (isAffiliationCategory(pick.category) && affiliationCategory(passage, subjectName) !== pick.category) continue;
     const id = claimId('excerpt', claim);
     const existing = findings.get(id);
     if ((counts.get(page.url) ?? 0) >= 2 || existing?.sources.some(s => s.url === page.url)) continue;

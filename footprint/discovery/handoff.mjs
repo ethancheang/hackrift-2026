@@ -1,7 +1,7 @@
+import { isAffiliationCategory } from './affiliation.mjs';
 import { publicSourceUrl } from './public-source.mjs';
 
 const verdicts = new Set(['mine', 'wrong-person', 'unsure']);
-const scoringCategories = new Set(['employer', 'school']);
 
 // Use a terminal snapshot held by the session owner. Only the verdicts come
 // from the player. The originals and the claims stay bound to the session.
@@ -21,7 +21,7 @@ export function prepareHandoff(state, reviews = {}) {
     if (eligibleForScoring) {
       const [primary] = sources;
       scoreInputs.push({
-        id: finding.id, category: scoringCategories.has(finding.category) ? finding.category : 'other',
+        id: finding.id, category: isAffiliationCategory(finding.category) ? finding.category : 'other',
         discoveryCategory: finding.category, claim: finding.claim,
         sourceUrl: primary.url, sourceType: primary.source || new URL(primary.url).hostname,
         confidence: 1, confidenceBasis: 'player-confirmed', sources: structuredClone(sources),
