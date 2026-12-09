@@ -188,6 +188,9 @@ npm test
 | Assets | Kenney CC0 characters and props; see [asset credits](footprint/assets/CREDITS.md) |
 | Tests | Node's built-in runner, `node --test`, through `npm test` |
 
+
+Demo video music: "Happy Beats / Business Moves Vol. 1" by Sascha Ende, [ende.app](https://ende.app/en) ([CC BY 4.0](https://ende.app/en/standard-license)).
+
 ## Privacy
 
 Search is for the consenting player only. The stage demo uses a fictional sample profile, with illustrative sources and evidence. Every finding shows its source in the debrief.
