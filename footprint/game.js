@@ -308,6 +308,10 @@ function fetchVoice(text,voice) {
       const url=URL.createObjectURL(blob); urls.add(url); return url;
     }).catch(()=>null);
 }
+function encounterVoice(finding,voice) {
+  const line=needsClarify(finding)?finding.clarify(playerName):finding.line(playerName);
+  return fetchVoice(line,voice);
+}
 function stopVoice() { voiceTurn++; audio?.pause(); audio=null; window.speechSynthesis?.cancel(); }
 async function browserSpeech(text,turn) {
   await waitForResume();
@@ -343,7 +347,7 @@ function startApproach() {
   }
   n.seated=false; encounter++; talker=n; n.state='approach'; n.repath=clock+1;
   const f=queue[completed];
-  pendingAudio=fetchVoice(needsClarify(f)?f.clarify(playerName):f.line(playerName),n.voice);
+  pendingAudio=encounterVoice(f,n.voice);
 }
 async function startTalk(n) {
   n.state='talk'; animate(n,'interact-right'); n.mesh.lookAt(player.position);
@@ -372,7 +376,9 @@ async function startTalk(n) {
         const skipped=Object.keys(answers).filter(id=>answers[id]==='no');
         const filled=backfillQueue(queue,FINDINGS,{locked,skipped,index:completed});
         if(filled===queue) break;
-        queue=filled; clip=null; continue;
+        queue=filled;
+        clip=encounterVoice(queue[completed],n.voice);
+        continue;
       }
       spoken.add(f.id);
       await showLine(f.line(playerName),fetchVoice(f.line(playerName),n.voice));
