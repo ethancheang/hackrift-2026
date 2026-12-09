@@ -9,6 +9,7 @@ import { publicSourceUrl } from './public-source.mjs';
 import { mergeRoleCandidates } from './role-candidates.mjs';
 import { publisher } from './retrieval.mjs';
 import { publicMemberUrl, scopedReviewCredit } from './review-passage.mjs';
+import { publishedWorkCredit, unsuitableWorkSource } from './work-credit.mjs';
 
 // A clue elsewhere in a passage can describe someone else.
 const strengths = { 'same-clause': 3, 'nearby-terms': 2 };
@@ -25,30 +26,32 @@ function sourceKey(url, mode) {
 
 // Group different pages only when their named credits link to the same member.
 // A shared publisher or the spelling of a name is insufficient for this join.
-export function collectCandidates(arm, name, mode, nameVariants = []) {
+export function collectCandidates(arm, name, mode, nameVariants) {
   const groups = new Map();
   // Query leads can omit a middle name. Only complete reorderings of the
   // player-supplied name are eligible to become evidence.
   const parts = value => value.normalize('NFC').trim().toLowerCase().split(/\s+/u).sort().join(' ');
   const variants = [name];
-  for (const form of nameVariants) {
+  for (const form of nameVariants ?? []) {
     if (typeof form === 'string' && parts(form) === parts(name) &&
         !variants.some(known => known.toLowerCase() === form.toLowerCase())) variants.push(form);
   }
-  const enhanced = variants.length > 1;
+  const enhanced = Boolean(nameVariants);
   function add(source, category, variant) {
-    const verified = Boolean(category);
     if (typeof source?.passage !== 'string' || typeof source.url !== 'string') return;
     const page = sourceKey(source.url, mode);
-    if (!page) return;
+    if (!page || (mode === 'live' && unsuitableWorkSource(source))) return;
     if (source.matchedName !== undefined && (typeof source.matchedName !== 'string' ||
         normaliseClaim(source.matchedName) !== normaliseClaim(variant))) return;
-    const credit = scopedReviewCredit(source.passage, { name: variant, profileUrl: '' });
+    const published = mode === 'live' && publishedWorkCredit(source, variant);
+    const credit = published || scopedReviewCredit(source.passage, { name: variant, profileUrl: '' });
     if (!credit || personalInformation.test(credit.passage)) return;
+    category ??= published?.category;
+    const verified = Boolean(category);
     const { passage } = credit;
     const byline = enhanced ? matchedFullName(passage, variant) : null;
     if (enhanced && (!byline || variants.some(other => other !== variant && containsFullName(passage, other)))) return;
-    const relationship = affiliationCategory(passage, variant);
+    const relationship = published?.category === 'employer' ? 'employer' : affiliationCategory(passage, variant);
     if (isAffiliationCategory(category) && category !== relationship) return;
     if (!verified && !relationship && !publicActivity.test(passage)) return;
     // Review-only originals already contain a safe, plain-text excerpt. Their

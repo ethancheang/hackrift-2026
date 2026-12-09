@@ -108,8 +108,10 @@ function spokenQuestion(name, { relation, text, predicate }) {
     event: `took part in ${text}`, present: `presented ${text}`, found: `helped start ${text}`,
     represented: `represented ${text}`,
   };
-  return `${name}, you ${topics[relation] ?? predicate} ah?`;
+  return `${name}, you ${spokenPunctuation(topics[relation] ?? predicate)} ah?`;
 }
+
+const spokenPunctuation = text => text.replace(/\s*\u2014\s*/gu, ', ');
 
 export async function nextIdentityQuestion(result, name, decisions = [], { displayName = name, mode = 'live', ask, signal, groups: suppliedGroups, nameVariants } = {}) {
   const groups = candidates(result, name, mode, decisions, suppliedGroups, undefined, nameVariants).filter(row => !row.mismatch).map(row => row.group);
@@ -158,7 +160,7 @@ function spokenFinding(row, name, displayName, direct) {
 function findingFor(row, name, displayName, direct) {
   const page = urlKey(row.sources[0].url) ?? row.sources[0].url;
   return { id: claimId('finding', page + ' ' + row.passage), category: row.category,
-    claim: row.passage, sources: row.sources, line: spokenFinding(row, row.matchedName ?? name, displayName, direct),
+    claim: row.passage, sources: row.sources, line: spokenPunctuation(spokenFinding(row, row.matchedName ?? name, displayName, direct)),
     ...(row.matchedName && { matchedName: row.matchedName }),
     attribution: direct ? 'direct' : 'provisional' };
 }

@@ -10,7 +10,7 @@ const job = /\b(?:director|engineer|head|manager|officer|president|scientist)\b/
 const generic = /^(?:assistant|associate|chief|deputy|director|engineer|global|head|lead|manager|national|of|officer|president|principal|regional|scientist|senior|vice)$/u;
 const uncertain = /\b(?:not|never|might|may be|allegedly|unconfirmed|rumoured|claimed to be|candidate for)\b|\?/iu;
 const organisation = /^(?:the )?(\p{Lu}[\p{L}\p{M}\d&'-]*(?: +(?:(?:of|and|the|for) +)?\p{Lu}[\p{L}\p{M}\d&'-]*){0,6})(?=$|[.,;:|)\s])/u;
-const normalEmployer = value => value.replace(/^([A-Z]{2,8}) Group$/u, '$1').toLowerCase();
+const normalEmployer = value => value.replace(/^([A-Z]{2,8}) (?:Group|Pte Ltd)\.?$/u, '$1').toLowerCase();
 
 function roleKey(role, employer) {
   const words = normaliseClaim(role).replace(/\bcoo\b/gu, 'chief operating officer').replace(/\bprogram\b/gu, 'programme').split(/\s+/u);
@@ -27,7 +27,7 @@ function roleKey(role, employer) {
   return words.join(' ') + '|' + normalEmployer(company);
 }
 
-function originalRole(source, name) {
+export function originalRole(source, name) {
   if (!publicSourceUrl(source.url) || !containsFullName(source.passage, name)) return null;
   const line = visibleText(source.passage).normalize('NFKC').replace(/\s+/gu, ' ').trim();
   if (uncertain.test(line)) return null;

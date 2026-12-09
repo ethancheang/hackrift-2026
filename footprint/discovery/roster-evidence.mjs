@@ -3,19 +3,20 @@ import { eligiblePublicPassage, isPublicFindingCategory, normaliseClaim } from '
 import { containsFullName, findingNamesSubject, matchedFullName, visibleText } from './full-name.mjs';
 import { publicSourceUrl } from './public-source.mjs';
 import { publicMemberUrl } from './review-passage.mjs';
+import { publishedWorkCredit, unsuitableWorkSource } from './work-credit.mjs';
 
-const directory = /(?:^|\.)(?:signalhire\.com|rocketreach\.co|contactout\.com|zoominfo\.com|leadiq\.com|lusha\.com|theorg\.com|exa\.ai|elitetrackr\.com|velocitra\.com)$/iu;
 const noise = /\?|\b(?:image|quick facts|profile search|on average|total professional experience|peers at other companies|minimum period of employment|how has|sign in|login|password|diagnosis|private|gossip)\b|\b\d{1,2}[ -.](?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[ -.](?:19|20)\d{2}\b/iu;
 const activity = /^(?:(?:is|was|serves as|served as|works as|worked as|is currently|was formerly) (?:an? |the )?(?:[\p{L}’'-]+ ){0,5}(?:director|lead|manager|officer|engineer|founder|president|researcher|lecturer|professor)\b|(?:worked|studied|graduated|spoke|competed|presented|organised|created|designed|built|developed|co-founded|published|authored|won|served|joined|participated)\b)/iu;
 
-function acceptable(source, name) {
-  if (!publicSourceUrl(source?.url) || directory.test(new URL(source.url).hostname)) return false;
+function acceptable(source, name, reviewed = false) {
+  if (unsuitableWorkSource(source)) return false;
   const text = visibleText(source.passage ?? '');
-  return containsFullName(text, name) && eligiblePublicPassage(text) && !noise.test(text);
+  return containsFullName(text, name) && eligiblePublicPassage(text, { maxLength: reviewed ? 1200 : 450 }) && !noise.test(text);
 }
 
 function explicitCredit(source, name) {
   if (!acceptable(source, name)) return false;
+  if (publishedWorkCredit(source, name)) return true;
   const text = visibleText(source.passage).trim().replace(/^#+\s*|\*\*/gu, '');
   if (!text.toLowerCase().startsWith(name.toLowerCase() + ' ')) return false;
   return activity.test(text.slice(name.length).trimStart());
@@ -64,7 +65,8 @@ export function rosterEvidence(evidence, name, nameVariants = [name]) {
     findings: (evidence.findings ?? []).filter(finding =>
       isPublicFindingCategory(finding.category) && !['interest', 'anecdote'].includes(finding.category) &&
       nameVariants.some(form => findingNamesSubject(finding, form) &&
-        finding.sources.every(source => acceptable(source, form))) && eligiblePublicPassage(finding.claim) && !noise.test(finding.claim)),
+        finding.sources.every(source => acceptable(source, form, finding.reviewedOriginal === true))) &&
+      eligiblePublicPassage(finding.claim) && !noise.test(finding.claim)),
   };
 }
 
