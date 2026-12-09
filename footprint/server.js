@@ -5,10 +5,11 @@ import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCampusHandler } from './campus-api.js';
+import { loadDiscoverySettings } from './discovery/settings.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
-const env = await readFile(join(root, '.env'), 'utf8').catch(() => '');
-const KEY = process.env.ELEVENLABS_API_KEY || env.match(/^ELEVENLABS_API_KEY=(.+)$/m)?.[1]?.trim();
+await loadDiscoverySettings();
+const KEY = process.env.ELEVENLABS_API_KEY?.trim();
 const PORT = Number(process.env.PORT) || 8765;
 const MODEL = 'eleven_flash_v2_5'; // lowest latency
 // Only these voices can be requested, so the proxy can't be used as a free TTS service.

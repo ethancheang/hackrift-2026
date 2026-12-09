@@ -15,13 +15,17 @@ test('each provider key respects the environment independently', async t => {
   const folder = await mkdtemp(join(tmpdir(), 'hackrift-settings-'));
   t.after(() => rm(folder, { recursive: true, force: true }));
   const file = join(folder, 'test.env');
-  const fromFile = { EXA_API_KEY: 'exa-fixture', ADAPTION_API_KEY: 'adaption-fixture' };
-  await writeFile(file, 'EXA_API_KEY=exa-fixture\nADAPTION_API_KEY=adaption-fixture\nUNRELATED=ignored\n');
-  for (const existing of [{}, { EXA_API_KEY: 'from-shell' }, { ADAPTION_API_KEY: 'from-shell' }]) {
+  const fromFile = { EXA_API_KEY: 'exa-fixture', ADAPTION_API_KEY: 'adaption-fixture', ELEVENLABS_API_KEY: 'voice-fixture' };
+  const settings = Object.entries(fromFile).map(([key, value]) => key + '=' + value).join('\n');
+  await writeFile(file, settings + '\nUNRELATED=ignored\n');
+  for (const existing of [{}, { EXA_API_KEY: 'from-shell' }, { ADAPTION_API_KEY: 'from-shell' }, { ELEVENLABS_API_KEY: 'from-shell' }]) {
     const env = { ...existing };
     await loadDiscoverySettings(file, env);
     assert.deepEqual(env, { ...fromFile, ...existing });
   }
+  const shared = { FOOTPRINT_ENV_FILE: file };
+  await loadDiscoverySettings(undefined, shared);
+  assert.deepEqual(shared, { FOOTPRINT_ENV_FILE: file, ...fromFile });
   const missing = {};
   await loadDiscoverySettings(join(folder, 'absent'), missing);
   assert.deepEqual(missing, {});

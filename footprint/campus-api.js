@@ -70,7 +70,7 @@ function makeReceipt(session) {
 
 export function createCampusHandler({
   createSession = createSearchSession,
-  loadSettings = () => loadDiscoverySettings(process.env.FOOTPRINT_DISCOVERY_ENV_FILE || undefined),
+  loadSettings = loadDiscoverySettings,
   maxSessions = 24,
   maxLiveSessions = 6,
   sessionLifetime = 15 * 60 * 1000,
