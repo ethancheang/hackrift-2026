@@ -82,12 +82,16 @@ export const npcRevealLimit = 3;
 
 function revealFactKey(row, statement, name) {
   const affiliation = statement ? signedAffiliation(statement, name) : namedAffiliation(row.claim, name);
+  const role = row.category === 'employer' && row.sources.map(source =>
+    originalRole(source, source.matchedName ?? name)).find(Boolean);
+  const years = row.claim.match(/\b(?:19|20)\d{2}\b/gu) ?? [];
+  if (role) {
+    const past = affiliation?.past ?? /\b(?:formerly|previously|retired|worked as|served as|was)\b/iu.test(row.claim);
+    return JSON.stringify(['employer', role, past, ...years]);
+  }
   if (affiliation) {
     const { category, organisation, past, title } = affiliation;
-    const role = category === 'employer' && row.sources.map(source =>
-      originalRole(source, source.matchedName ?? name)).find(Boolean);
-    const years = row.claim.match(/\b(?:19|20)\d{2}\b/gu) ?? [];
-    return JSON.stringify([category, role || normaliseClaim(organisation), past, ...(title && !role ? [normaliseClaim(title)] : []), ...years]);
+    return JSON.stringify([category, normaliseClaim(organisation), past, ...(title ? [normaliseClaim(title)] : []), ...years]);
   }
   if (!statement) return normaliseClaim(row.claim);
   return normaliseClaim(statement).replace(/^i (?:also |recently )?/u, '')

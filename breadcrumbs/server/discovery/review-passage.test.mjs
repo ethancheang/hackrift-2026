@@ -79,3 +79,66 @@ test('a scoped subject owns separate employment and education facts, with the su
   audit = reviewPublicEvidence({ matchesForReview, findings: [project] }, name, [], { nameVariants: [name] });
   assert.equal(audit.findings[0].claim, project.claim);
 });
+
+test('a later explicit subject restores biography attribution after unrelated prose', () => {
+  const url = 'https://design.example/instructors/sky-lark/73';
+  const heading = '## Sky Lark';
+  const first = 'Sky is a Product Designer at Cedar Labs.';
+  const later = 'Sky Lark worked as a Software Engineer at Harbour Arts.';
+  const final = 'She holds a Master’s Degree in Graphic Design from North Harbour University.';
+  const paragraph = [
+    first,
+    'Sky introduced a colleague.',
+    'She was a Software Engineer at Another Studio.',
+    'Rowan Reed was a Product Designer at a Different Studio.',
+    'She was a Product Designer at Maple Labs.',
+    'Sky was a Product Designer at Juniper Labs.',
+    'Sky Lark was not a Product Designer at Pine Labs.',
+    'She was a Product Designer at Willow Labs.',
+    later,
+    final,
+  ].join(' ');
+  const facts = biographyAffiliations(heading + '\n\n' + paragraph, identity.name, url);
+  assert.deepEqual(facts.map(fact => fact.organisation), ['Cedar Labs', 'Harbour Arts', 'North Harbour University']);
+  assert.deepEqual(facts.map(fact => fact.passage), [heading + '\n' + first, heading + '\n' + later, heading + '\n' + later + '\n' + final]);
+  const afterOpening = biographyAffiliations(heading + '\n\nRowan Reed was a Product Designer at Maple Labs. ' + first + ' ' + later, identity.name, url);
+  assert.deepEqual(afterOpening.map(fact => fact.organisation), ['Harbour Arts']);
+});
+
+test('a professional action belongs to the same subject and employer as its scoped role', () => {
+  const { name } = identity;
+  const url = 'https://design.example/instructors/sky-lark/73';
+  const heading = '## ' + name;
+  const first = 'Sky is a Product Designer at Cedar Labs.';
+  const role = 'Prior to that, she was the Director of the Harbour Research Board';
+  const action = 'led and managed the rollout of digital services';
+  const page = ending => [heading, first, role + ', where ' + ending + '.'].join('\n\n');
+  const source = page('she ' + action);
+  const facts = biographyAffiliations(source, name, url);
+  assert.deepEqual(facts.map(fact => fact.category), ['employer', 'employer', 'contribution']);
+  const [contribution] = facts.filter(fact => fact.category === 'contribution');
+  assert.equal(contribution.claim, name + ' ' + action + '.');
+  assert.equal(contribution.organisation, 'Harbour Research Board');
+  assert.equal(contribution.passage, heading + '\n' + first + '\n' + role + ', where she ' + action + '.');
+  const matchesForReview = scopedReviewCredits(source, identity, true, url).map(credit => ({ url, ...credit }));
+  const audit = reviewPublicEvidence({ matchesForReview }, name, [], { nameVariants: [name] });
+  const finding = audit.findings.find(row => row.category === 'contribution');
+  assert.equal(finding?.claim, contribution.claim);
+  assert.equal(finding?.sources[0].passage, contribution.passage);
+  assert.equal(finding?.attribution, 'provisional');
+
+  for (const unsafe of [
+    page('he ' + action),
+    page('Rowan Reed ' + action),
+    page('she led the project while her colleague managed the rollout'),
+    page('she led the operations and another employee developed the programme'),
+    page('she "led the rollout of digital services"'),
+    page('she would lead the rollout of digital services'),
+    page('she led the rollout of digital services if funding allowed'),
+    page('she led the rollout of digital services subject to funding'),
+    source.replace('Harbour Research Board,', 'Harbour Research Board and Cedar Labs,'),
+    [heading, first, 'Rowan Reed directed the platform team. Sky Lark was the Director of the Harbour Research Board, where he ' + action + '.'].join('\n\n'),
+  ]) {
+    assert.ok(biographyAffiliations(unsafe, name, url).every(fact => fact.category !== 'contribution'));
+  }
+});

@@ -100,6 +100,12 @@ const graduation = new RegExp(String.raw`^(?:(?:holds|has|earned|received) a |is
 const organisationName = /^(?:the )?(\p{Lu}[\p{L}\p{M}\d.'’&-]*(?: (?:(?:of|for|and|the) )?\p{Lu}[\p{L}\p{M}\d.'’&-]*){0,7})/u;
 const relationshipNoise = /\b(?:claimed|not|never|might|may|pretend|rumour|allegedly|unconfirmed|candidate for|if)\b|[?«»“”"]/iu;
 const ambiguousAntecedent = /\b(?:who|colleague|working with|introduced|joined by|together with|alongside|someone)\b/iu;
+const whereClause = /^(?<employment>[^,\r\n]+), where (?<subject>he|she) (?<action>[^.!?]{20,200})\.?$/u;
+const pastAction = '(?:led|managed|directed|delivered|oversaw|developed|established|launched|implemented|published|authored|produced|built)';
+const professionalAction = new RegExp('^' + pastAction + '(?: and ' + pastAction + ')? (?:a|an|the) [a-z][a-z ,&-]*$', 'u');
+const professionalObject = /\b(?:programmes?|projects?|initiatives?|operations?|process(?:es)?|platforms?|services?|systems?|development|research|digitalisation|transformation|deployment|integration|protocols?|reports?|publications?|training)\b/u;
+const conditionalAction = /\b(?:if|unless|whether|in case|provided that|subject to|could|would|should|might|may|not|never|planned|proposed|expected|discussed|said|told|reported|claimed|quoted)\b/u;
+const indirectAction = /\b(?:he|she|they|him|her|them|his|their|who|whom|whose|that|by|on behalf of|with|under|while|alongside|someone|another|others?|colleagues?|consultants?|employees?|staff|managers?|directors?|supervisors?)\b/u;
 
 function biographyOrganisation(value) {
   const phrase = value.split(/[,;]/u, 1)[0];
@@ -109,51 +115,59 @@ function biographyOrganisation(value) {
   return name;
 }
 
-// The biography must open on the named person. Only adjacent statements
-// continue that subject, so another person in a quote or sidebar cannot
-// supply an affiliation for the heading.
+// Pronouns can continue an adjacent sourced statement. After ambiguous
+// context, resume only when the full subject is named again.
 export function biographyAffiliations(text, name, url) {
   if (typeof text !== 'string' || !name || hasSeparateProfiles(text, { name })) return [];
   const scope = biographyScope(text, { name }, url);
   if (!scope) return [];
   const nameParts = new Set(labelKey(name).split(/\s+/u));
+  const subjectPrefix = name.toLowerCase() + ' ';
   const paragraphs = scope.text.split(/\n\s*\n/u).map(line => line.trim()).filter(line => /[\p{L}]/u.test(line)).slice(0, 4);
   const credits = [];
   let context = [];
   for (const paragraph of paragraphs) {
-    const sentences = paragraph.split(/(?<=[.!?])\s+(?=\p{Lu})/u);
+    const sentences = paragraph.split(/(?<=[.!?])\s+(?=\p{Lu})/u, 13);
+    const hasUnexaminedSentences = sentences.length === 13;
+    if (hasUnexaminedSentences) sentences.pop();
     for (const [index, sentence] of sentences.entries()) {
+      if (credits.length >= 5) return credits;
       const previousRole = /^Prior to that,\s+/iu.exec(sentence);
       const text = previousRole ? sentence.slice(previousRole[0].length) : sentence;
       const head = /^([\p{L}\p{M}’'-]+)\s+/u.exec(text);
-      if (!head || relationshipNoise.test(text)) {
-        if (context.length) return credits;
-        break;
+      const actor = head?.[1].toLowerCase();
+      const exactSubject = text.toLowerCase().startsWith(subjectPrefix);
+      const named = exactSubject || (context !== null && nameParts.has(actor));
+      const continues = context?.length && (index > 0 || previousRole) && /^(?:he|she)$/iu.test(actor);
+      if (!head || relationshipNoise.test(text) || (!named && !continues)) {
+        // Standalone metadata before the biography can precede its first named sentence.
+        if (context?.length === 0 && !named && !/[.!?]$/u.test(text)) break;
+        context = null;
+        continue;
       }
-      const actor = head[1].toLowerCase();
-      const named = nameParts.has(actor);
-      const continues = context.length && (index > 0 || previousRole) && /^(?:he|she)$/iu.test(actor);
-      if (!named && !continues) {
-        if (context.length) return credits;
-        break;
-      }
-      const verb = text.toLowerCase().startsWith(name.toLowerCase() + ' ') ? text.slice(name.length + 1) : text.slice(head[0].length);
+      const verb = exactSubject ? text.slice(subjectPrefix.length) : text.slice(head[0].length);
       // Keep the exact heading and preceding named clause when a pronoun is used.
       if (named) context = [sentence];
       else context.push(sentence);
       const passage = [scope.heading, ...context].join('\n');
-      if (!eligiblePublicPassage(passage, { maxLength: 850 }) || sensitive.test(passage)) return credits;
+      if (!eligiblePublicPassage(passage, { maxLength: 850 }) || sensitive.test(passage)) {
+        context = null;
+        continue;
+      }
       const previousCount = credits.length;
       const add = (claim, category, organisation, title, past) => {
         if (credits.length >= 5 || credits.some(fact => fact.claim === claim)) return;
-        credits.push({ claim, passage, category, organisation, title, past, ...(scope.member && { member: scope.member }) });
+        credits.push({ claim, passage, category, organisation, title, past,
+          ...(scope.member && { member: scope.member }) });
       };
       const study = graduation.exec(verb)?.groups;
       const school = study && biographyOrganisation(study.school);
       if (school) add(name + ' graduated from ' + school + ' with a ' + study.degree + '.', 'school', school, study.degree, true);
       const job = roleSentence.exec(verb)?.groups;
-      const workplace = job && workplaceClause.exec(job.rest)?.groups;
-      const office = job && officeClause.exec(job.rest)?.groups;
+      const where = job && whereClause.exec(job.rest)?.groups;
+      const employment = where?.employment ?? job?.rest;
+      const workplace = job && workplaceClause.exec(employment)?.groups;
+      const office = job && officeClause.exec(employment)?.groups;
       const employerClause = workplace || (office && officeOrganisation.test(biographyOrganisation(office.employer) ?? '') ? office : null);
       if (employerClause) {
         const { employer, role } = employerClause;
@@ -165,10 +179,17 @@ export function biographyAffiliations(text, name, url) {
           const past = Boolean(job.past || previousRole);
           add(name + ' ' + (past ? 'worked as ' : 'is ') + role + ' at ' + organisation + '.',
             'employer', organisation, role, past);
+          if (where && !examples && actor === where.subject &&
+              !ambiguousAntecedent.test(verb) && organisation === employer.replace(/^the /iu, '') &&
+              !/\b(?:and|or)\b|&/iu.test(employer) && professionalAction.test(where.action) &&
+              professionalObject.test(where.action) && !conditionalAction.test(where.action) && !indirectAction.test(where.action)) {
+            add(name + ' ' + where.action + '.', 'contribution', organisation, undefined, true);
+          }
         }
       }
-      if (credits.length === previousCount || ambiguousAntecedent.test(verb)) return credits;
+      if (credits.length === previousCount || ambiguousAntecedent.test(verb)) context = null;
     }
+    if (hasUnexaminedSentences) context = null;
   }
   return credits;
 }

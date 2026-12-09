@@ -1,6 +1,7 @@
 import { discoveryFirstName } from './full-name.mjs';
 import { originalRole } from './role-candidates.mjs';
 import { isAffiliationCategory, namedAffiliation } from './affiliation.mjs';
+import { biographyAffiliations } from './review-passage.mjs';
 
 const words = value => value.normalize('NFKC').toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
 const spokenPunctuation = text => text.replace(/\s*\u2014\s*/gu, ', ');
@@ -87,6 +88,21 @@ export function affiliationFindingLine(proof, voice, direct) {
   const credit = action + ' at ' + proof.organisation + title;
   if (direct) return voice.address + ', you ' + credit + ' ah?';
   return voice.address + ', I read about someone with your name who ' + credit + ' leh.';
+}
+
+export function sourcedDegreeDetail(source, name) {
+  if (!source.biographyClaim) return null;
+  const proof = biographyAffiliations(source.passage, name, source.url).find(fact =>
+    fact.claim === source.biographyClaim && fact.category === 'school' && fact.past && fact.title);
+  if (!proof) return null;
+  const containsInstitution = (' ' + words(proof.title).join(' ') + ' ').includes(' ' + words(proof.organisation).join(' ') + ' ');
+  return containsInstitution ? null : { claim: name + ' earned a ' + proof.title + '.', title: proof.title };
+}
+
+export function degreeFindingLine(degree, voice, direct) {
+  if (!voice.canSay(degree.title)) return '';
+  const subject = direct ? 'you' : 'I read about someone with your name who';
+  return voice.address + ', ' + subject + ' earned a ' + degree.title + (direct ? ' ah?' : ' leh.');
 }
 
 export function findingLine(row, byline, voice, direct) {
