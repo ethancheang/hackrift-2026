@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { fetchExaPage, searchExa } from './exa.mjs';
 import { askGemma } from './adaption.mjs';
 import { loadDiscoverySettings } from './settings.mjs';
+import { createGuidedDiscovery } from './guided.mjs';
 
 const mcp = (text, isError = false) =>
   Response.json({ id: 1, result: { isError, content: [{ type: 'text', text }] } });
@@ -101,6 +102,24 @@ test('page fetch binds the source URL and strips Exa metadata', async () => {
 });
 
 const limited = header => new Response(null, { status: 429, headers: header ? { 'Retry-After': header } : {} });
+
+test('account failure reasons reach the discovery result without the provider response body', async () => {
+  const url = 'https://example.org/';
+  for (const [status, expected] of [[401, 'exa-access-denied'], [403, 'exa-access-denied'],
+    [402, 'exa-payment-required'], [429, 'exa-rate-limited']]) {
+    const fetchImpl = async () => new Response('private provider message', { status, headers: { 'Retry-After': '300' } });
+    for (const stage of ['search', 'read']) {
+      const run = createGuidedDiscovery({ name: 'Demo Speaker', profileUrl: '' }, {
+        identityMode: 'name-only',
+        search: stage === 'search' ? query => searchExa(query, { fetchImpl }) : async () => [{ title: 'Demo Speaker', url }],
+        read: page => fetchExaPage(page, { fetchImpl }),
+      });
+      const result = await run.start();
+      assert.deepEqual([result.status, result.reason], ['incomplete', expected]);
+      assert.ok(!JSON.stringify(result).includes('private provider message'));
+    }
+  }
+});
 
 test('Exa retries a rate limit using delay seconds and the HTTP date, with one deadline across attempts', async () => {
   const now = Date.UTC(2026, 11, 9);

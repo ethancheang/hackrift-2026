@@ -2,6 +2,7 @@ import { urlKey } from './provider.mjs';
 import { profileKey } from './profile.mjs';
 import { publicSourceUrl } from './public-source.mjs';
 import { containsFullName } from './full-name.mjs';
+import { exaAccountFailure } from './exa.mjs';
 
 export function namedPreview(hit, name) {
   return containsFullName(hit.title ?? '', name) || containsFullName(hit.text ?? '', name);
@@ -91,9 +92,10 @@ export function createRetrieval({ identity, search, now }) {
         candidates.push(candidate);
         return { hit, candidate };
       });
-    } catch {
+    } catch (error) {
       signal.throwIfAborted();
       trace.status = 'failed';
+      trace.reason = exaAccountFailure(error) ?? 'search-failed';
       return [];
     } finally {
       if (!signal.aborted) trace.elapsedMs = Math.max(0, Math.round(now() - started));

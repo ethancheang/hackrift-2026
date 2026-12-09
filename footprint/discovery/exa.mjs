@@ -3,6 +3,11 @@ import { setTimeout as delay } from 'node:timers/promises';
 const endpoint = 'https://mcp.exa.ai/mcp';
 const retryIntervals = [1000, 2000];
 const maxRetryWait = 5000;
+const accountErrors = { 401: 'exa-access-denied', 402: 'exa-payment-required', 403: 'exa-access-denied', 429: 'exa-rate-limited' };
+
+export function exaAccountFailure(error) {
+  return Object.values(accountErrors).includes(error?.code) ? error.code : null;
+}
 
 function rateLimitDelay(header, now, fallback) {
   if (/^\d+$/u.test(header ?? '')) return Number(header) * 1000;
@@ -52,8 +57,7 @@ async function callExa(name, args, { signal, fetchImpl = fetch, now = Date.now, 
   }
   if (!response.ok) {
     const error = new Error(`Exa failed (HTTP ${response.status}).`);
-    const reason = { 401: 'exa-access-denied', 402: 'exa-payment-required', 403: 'exa-access-denied', 429: 'exa-rate-limited' };
-    if (reason[response.status]) error.code = reason[response.status];
+    if (accountErrors[response.status]) error.code = accountErrors[response.status];
     throw error;
   }
   const message = rpcMessage(await response.text(), response.headers.get('content-type') ?? '');

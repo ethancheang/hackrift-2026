@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { askGemma } from './adaption.mjs';
 import { shouldClarifyResult } from './evidence-ranking.mjs';
-import { fetchExaPage, searchExa } from './exa.mjs';
+import { exaAccountFailure, fetchExaPage, searchExa } from './exa.mjs';
 import { createFixedProvider as createEvidenceProvider, urlKey } from './provider.mjs';
 import { scopedReviewCredits } from './review-passage.mjs';
 import { createLiveDiscovery } from './session.mjs';
@@ -23,6 +23,7 @@ export function createGuidedDiscovery({ name, profileUrl }, {
   let startedAt, stoppedAt, firstVerifiedMs = null, completion;
   let pageReads = 0, inferenceCalls = 0, note = '', followUpQuery;
   let missingOriginal = false, assessmentFailed = false;
+  let readAccountFailure;
   let followUpDisplay;
   const elapsed = () => startedAt === undefined ? 0 : Math.round((stoppedAt ?? now()) - startedAt);
 
@@ -37,7 +38,10 @@ export function createGuidedDiscovery({ name, profileUrl }, {
     const state = session.snapshot();
     const status = state?.searchState ?? 'pending';
     const failed = searches.some(s => s.status === 'failed');
-    const reason = state?.reason ?? (failed ? 'search-failed' : missingOriginal ? 'original-unavailable' : null);
+    const accountIssue = searches.find(s => s.reason && s.reason !== 'search-failed')?.reason ?? readAccountFailure;
+    const coverageIssue = accountIssue ?? (failed ? 'search-failed' : missingOriginal ? 'original-unavailable' :
+      assessmentFailed ? 'evidence-check-failed' : null);
+    const reason = state?.reason === 'provider-failed' ? coverageIssue ?? state.reason : state?.reason ?? coverageIssue;
     const findings = state?.findings ?? [];
     return {
       status, reason, findings, firstVerifiedMs, elapsedMs: elapsed(),
@@ -78,8 +82,9 @@ export function createGuidedDiscovery({ name, profileUrl }, {
           signal.throwIfAborted();
           publishersRead.add(publisher(url));
           return original;
-        } catch {
+        } catch (error) {
           signal.throwIfAborted();
+          readAccountFailure ??= exaAccountFailure(error);
           throw new OriginalUnavailable('Original unavailable.');
         }
       },
