@@ -1,6 +1,6 @@
 import { collectCandidates } from './evidence-ranking.mjs';
 import { eligiblePublicPassage, isPublicFindingCategory, normaliseClaim } from './discover.mjs';
-import { containsFullName, findingNamesSubject, visibleText } from './full-name.mjs';
+import { containsFullName, findingNamesSubject, matchedFullName, visibleText } from './full-name.mjs';
 import { publicSourceUrl } from './public-source.mjs';
 import { publicMemberUrl } from './review-passage.mjs';
 
@@ -58,33 +58,48 @@ function linkReviewedBiographies(groups, proofs) {
 
 // Unreviewed page fragments must explicitly credit the named subject. A human
 // reviewer can also verify named speaker rows and bylines against the original.
-export function rosterEvidence(evidence, name) {
+export function rosterEvidence(evidence, name, nameVariants = [name]) {
   return { ...evidence,
-    matchesForReview: (evidence.matchesForReview ?? []).filter(source => explicitCredit(source, name)),
+    matchesForReview: (evidence.matchesForReview ?? []).filter(source => nameVariants.some(form => explicitCredit(source, form))),
     findings: (evidence.findings ?? []).filter(finding =>
       isPublicFindingCategory(finding.category) && !['interest', 'anecdote'].includes(finding.category) &&
-      findingNamesSubject(finding, name) && eligiblePublicPassage(finding.claim) && !noise.test(finding.claim) &&
-      finding.sources.every(source => acceptable(source, name))),
+      nameVariants.some(form => findingNamesSubject(finding, form) &&
+        finding.sources.every(source => acceptable(source, form))) && eligiblePublicPassage(finding.claim) && !noise.test(finding.claim)),
   };
 }
 
 // Only the local roster reviewer supplies reviewedOriginal and memberUrl. The
 // claim is the reviewer's reading of the source; citations keep the exact text.
-export function rosterCandidateGroups(evidence, name) {
-  const accepted = rosterEvidence(evidence, name);
-  const groups = collectCandidates({ ...accepted, findings: accepted.findings.filter(f => !f.reviewedOriginal) }, name, 'live');
+export function rosterCandidateGroups(evidence, name, nameVariants, approvedAlias) {
+  const accepted = rosterEvidence(evidence, name, nameVariants);
+  const raw = { ...accepted, findings: accepted.findings.filter(f => !f.reviewedOriginal) };
+  const groups = collectCandidates(raw, name, 'live', nameVariants?.filter(form => form !== approvedAlias));
+  if (approvedAlias) {
+    for (const group of collectCandidates(raw, approvedAlias, 'live', [approvedAlias])) {
+      const linked = group.profile && groups.find(other => other.profile === group.profile);
+      if (linked) linked.rows.push(...group.rows);
+      else groups.push(group);
+    }
+  }
   const proofs = new Map();
   for (const finding of accepted.findings.filter(f => f.reviewedOriginal)) {
+    const bylines = nameVariants?.map(form => matchedFullName(finding.claim, form)).filter(Boolean);
+    if (bylines && bylines.length !== 1) continue;
+    const byline = bylines?.[0];
+    if (byline && finding.sources.some(source => nameVariants.filter(form => containsFullName(source.passage, form)).length !== 1 ||
+      !containsFullName(source.passage, byline))) continue;
     const sources = finding.sources.map(source => {
       const { url, passage } = source;
-      const identityEvidence = biographyProof(source, name);
-      return { url, passage, source: new URL(url).hostname, ...(identityEvidence && { identityEvidence }) };
+      const identityEvidence = biographyProof(source, byline || name);
+      return { url, passage, source: new URL(url).hostname, ...(identityEvidence && { identityEvidence }),
+        ...(byline && { matchedName: matchedFullName(passage, byline) }) };
     });
     const members = [...new Set(finding.sources.map(s => publicMemberUrl(s.memberUrl ?? s.url)).filter(Boolean))];
     if (members.length > 1) continue;
     const profile = members[0] ?? null;
     let group = groups.find(g => profile ? g.profile === profile : !g.profile &&
-      g.rows.some(row => row.sources.some(s => sources.some(source => source.url === s.url))));
+      g.rows.some(row => (!byline || row.matchedName?.toLowerCase() === byline.toLowerCase()) &&
+        row.sources.some(s => sources.some(source => source.url === s.url))));
     if (!group) {
       group = { profile, rows: [] };
       groups.push(group);
@@ -103,7 +118,8 @@ export function rosterCandidateGroups(evidence, name) {
         if (!row.sources.some(s => s.url === source.url && s.passage === source.passage)) row.sources.push(source);
       }
     } else {
-      group.rows.push({ passage: finding.claim, category: finding.category, verified: true, sources });
+      group.rows.push({ passage: finding.claim, category: finding.category, verified: true, sources,
+        ...(byline && { matchedName: byline }), ...(byline && profile && { memberUrl: profile }) });
     }
   }
   return linkReviewedBiographies(groups, proofs);

@@ -7,6 +7,20 @@ const url = 'https://arts.example/roster';
 const source = passage => ({ url, passage });
 const role = 'Mira Vale is the programme director at Harbour Arts.';
 
+test('reviewed roster sources preserve complete alternate bylines and separate names on the same page', () => {
+  const name = 'Mira Jade Vale';
+  const reversed = 'Vale Mira Jade';
+  const reviewed = (byline, activity) => {
+    const claim = byline + ' presented ' + activity + ' at Harbour Arts.';
+    return { reviewedOriginal: true, category: 'project', claim, sources: [source(claim)] };
+  };
+  const arm = { findings: [reviewed(name, 'Lantern Loop'), reviewed(reversed, 'Paper Atlas'), reviewed('Mira Vale', 'Wrong Match')] };
+  const groups = rosterCandidateGroups(arm, name, [name, reversed]);
+  assert.equal(groups.length, 2);
+  assert.deepEqual(groups.map(g => g.rows[0].sources[0].matchedName), [name, reversed]);
+  assert.ok(groups.every(group => group.rows[0].sources[0].passage === group.rows[0].passage));
+});
+
 test('roster review excludes data brokers, SEO questions, adjacent people, and biographical dates', () => {
   const rows = [
     source(role),
