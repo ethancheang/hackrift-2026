@@ -3,6 +3,7 @@ import test from 'node:test';
 import { discoverySearchNames } from './full-name.mjs';
 import { createGuidedDiscovery } from './guided.mjs';
 import { personalSearchQueries } from './personal-search.mjs';
+import { createRetrieval } from './retrieval.mjs';
 import { createSearchSession } from './workflow.mjs';
 import { publicMemberUrl, scopedReviewCredit } from './review-passage.mjs';
 
@@ -55,7 +56,9 @@ test('personal retrieval spends up to twenty original reads after merging Linked
     identityMode: 'name-only', reviewFocus: 'personal', requiredCountry: 'SG', shouldClarify: () => false,
     async search(query, options) {
       if (options.includeDomains?.includes('linkedin.com')) {
-        return [{ url: query.startsWith('"Mira Vale"') ? member : localMember }, { url: query.startsWith('"Mira Vale"') ? post : feed }];
+        const forward = query.startsWith('"Mira Vale"');
+        const title = forward ? 'Mira Vale' : 'Vale Mira';
+        return [{ url: forward ? member : localMember, title }, { url: forward ? post : feed, title }];
       }
       if (options.includeDomains) return [];
       assert.equal(options.numResults, 10);
@@ -75,6 +78,25 @@ test('personal retrieval spends up to twenty original reads after merging Linked
   assert.ok(result.matchesForReview.some(row => row.url === reads[19]));
   assert.ok(result.searches.some(row => row.label === 'Instagram' && row.includeDomains.includes('instagram.com')));
   assert.ok(result.candidates.some(row => row.status === 'deferred'));
+});
+
+test('a full original-page budget still checks exact previews across all six complete name orders', async () => {
+  const identity = { firstName: 'Mira', middleName: 'Jade', lastName: 'Vale', name: 'Mira Jade Vale' };
+  const namePlan = discoverySearchNames(identity);
+  const named = namePlan.full.map((form, index) => ({ title: form, url: `https://named${index}.example/original` }));
+  const references = Array.from({ length: 3 }, (_, index) => `https://reference${index}.example/original`);
+  let count = 0;
+  const retrieval = createRetrieval({ identity, namePlan, reviewFocus: 'personal', now: () => 0, referenceSourceUrls: references,
+    async search(query) {
+      const generic = { url: `https://generic${++count}.example/search` };
+      const exact = named.find(item => query === `"${item.title}"`);
+      return exact ? [generic, exact] : [generic];
+    },
+  });
+  const originals = await retrieval.retrieve(null, { signal: new AbortController().signal });
+  assert.equal(count, 32);
+  assert.equal(originals.length, 20);
+  for (const url of [...references, ...named.map(item => item.url)]) assert.ok(originals.some(item => item.url === url), url);
 });
 
 test('the personal notebook checks a signed disclosure locally and excludes people directories before reading', async () => {

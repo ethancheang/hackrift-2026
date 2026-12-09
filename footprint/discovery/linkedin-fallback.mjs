@@ -1,5 +1,5 @@
 import { claimId, eligiblePublicPassage, normaliseClaim } from './discover.mjs';
-import { profileKey } from './profile.mjs';
+import { linkedInActivityId, profileKey } from './profile.mjs';
 import { publicSourceUrl } from './public-source.mjs';
 import { signedAffiliation } from './affiliation.mjs';
 
@@ -22,7 +22,7 @@ export function linkedInStatements(text, name, url) {
   const parsed = new URL(url);
   if (!/^(?:[a-z]{2}\.|www\.)?linkedin\.com$/iu.test(parsed.hostname) || parsed.port) return [];
   const member = profileKey(url);
-  if (!member && !/^\/posts\/[^/]+\/?$/iu.test(parsed.pathname)) return [];
+  if (!member && !/^\/posts\/[^/]+\/?$/iu.test(parsed.pathname) && !linkedInActivityId(url)) return [];
   const lines = text.split(/\r?\n/u).map(line => line.trim()).filter(Boolean);
   if (!lines.length) return [];
   const header = trimHeading(lines[0]);

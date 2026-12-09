@@ -138,6 +138,13 @@ test('page fetch binds the source URL and strips Exa metadata', async () => {
   }
 });
 
+test('page fetch keeps private URLs and link parameters out of the provider request', async () => {
+  const fetchImpl = async () => assert.fail('The rejected URL reached the provider');
+  for (const url of ['https://records.internal/report', 'https://example.org/page?token=placeholder', 'http://example.org/']) {
+    await assert.rejects(fetchExaPage(url, { fetchImpl }), /public HTTPS/u);
+  }
+});
+
 test('Instagram original reads accept a sharing alias while rejecting another post, login page, or slide', async () => {
   const shared = 'https://instagram.com/p/Story_9/?igshid=share123&img_index=2';
   const original = 'https://www.instagram.com/p/Story_9/?img_index=2';

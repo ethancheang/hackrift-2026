@@ -129,3 +129,32 @@ test('the notebook workflow asks a broad profile question, searches the confirme
     session.end();
   }
 });
+
+test('the live workflow can distinguish namesakes from validated employer cards', async () => {
+  const originals = new Map([
+    ['https://cedar.example/speakers', name + ', Senior Software Engineer at Cedar Labs'],
+    ['https://copper.example/speakers', name + ', Lead Software Engineer at Copper Studios'],
+  ]);
+  const session = createSearchSession({ firstName: 'Mira', lastName: 'Vale', consent: true,
+    ask: async (_instruction, data) => data.options ? { option: data.options.find(option => option.text === 'Cedar Labs').id, wording: 0 }
+      : { selections: [], supportedIds: [] },
+    createDiscovery(identity, options) {
+      return createGuidedDiscovery(identity, { ...options,
+        search: async query => query === '"Mira Vale"' ? [...originals.keys()].map(url => ({ url, title: name })) : [],
+        read: async url => originals.get(url),
+      });
+    },
+  });
+  try {
+    session.start();
+    const { prompt } = await session.waitForInput();
+    assert.equal(prompt?.question, 'Eh Mira, you work at Cedar Labs ah?');
+    assert.ok(session.answer(prompt.id, 'yes'));
+    assert.equal((await session.waitForInput()).status, 'complete');
+    const audit = session.reviewEvidence();
+    assert.equal(audit.findings.find(row => row.claim.includes('Cedar Labs'))?.identityQuestionNumber, 1);
+    assert.ok(audit.filteredOut.some(row => row.claim.includes('Copper Studios')));
+  } finally {
+    session.end();
+  }
+});

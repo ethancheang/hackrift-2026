@@ -23,6 +23,13 @@ test('recognising a shared programme alone cannot identify either namesake', () 
   assert.deepEqual([...confirmedCandidateSources([a, b], [url, url + '/own'])], [[a, [url + '/own']]]);
 });
 
+test('ordinary originals preserve trailing slashes in paths and query values', () => {
+  const exact = url + '/?file=handouts/';
+  assert.deepEqual(validateConfirmedSourceUrls([exact]), [exact]);
+  assert.equal(isConfirmedSource(url + '/', [url]), false);
+  assert.equal(isConfirmedSource(exact, [url + '/?file=handouts']), false);
+});
+
 test('Instagram share links match the exact post while preserving carousel slides and shortcode case', () => {
   const clean = 'https://www.instagram.com/p/MiRa_12';
   const shared = 'https://instagram.com/p/MiRa_12/?igsh=sharing&utm_source=post';

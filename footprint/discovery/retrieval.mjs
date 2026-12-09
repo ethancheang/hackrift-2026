@@ -1,5 +1,5 @@
 import { urlKey } from './provider.mjs';
-import { profileKey } from './profile.mjs';
+import { linkedInActivityId, profileKey } from './profile.mjs';
 import { isPeopleDirectory, publicSourceUrl } from './public-source.mjs';
 import { containsFullName } from './full-name.mjs';
 import { exaAccountFailure } from './exa.mjs';
@@ -35,13 +35,8 @@ function originalReadKey(url) {
   if (!key) return null;
   const member = profileKey(key);
   if (member) return 'https://linkedin.com' + member;
-  const page = new URL(key);
-  if (publisher(key) === 'linkedin.com') {
-    const activity = /^\/posts\/[^/]+-activity-(\d+)-[\w-]+$/u.exec(page.pathname)?.[1] ??
-      /^\/feed\/update\/urn:li:activity:(\d+)$/u.exec(page.pathname)?.[1];
-    if (activity) return 'https://linkedin.com/feed/update/urn:li:activity:' + activity;
-  }
-  return key;
+  const activity = linkedInActivityId(key);
+  return activity ? 'https://linkedin.com/feed/update/urn:li:activity:' + activity : key;
 }
 
 function initialQueries({ name, profileUrl }) {
@@ -184,13 +179,21 @@ export function createRetrieval({ identity, search, now, initialSearches, namePl
         selection.push({ key, host, hit: { url }, candidate });
       }
     }
-    // Read one distinct original per non-empty spelling query before another
-    // query consumes the remaining slots. The same URL is read only once.
+    // Give each spelling one slot across its channels, favouring named previews.
     if (namePlan && !followUpQuery) {
+      const bySpelling = new Map();
       for (const [i, group] of groups.entries()) {
-        group.sort((a, b) => Number(namedPreview(b.hit, plan[i].searchedName)) - Number(namedPreview(a.hit, plan[i].searchedName)));
-        while (group.length && selection.length < limit) {
-          const [choice] = eligible(group.shift());
+        const spelling = plan[i].searchedName;
+        if (!spelling || !group.length) continue;
+        if (!bySpelling.has(spelling)) bySpelling.set(spelling, []);
+        for (const item of group) bySpelling.get(spelling).push({ item, group, named: namedPreview(item.hit, spelling) });
+      }
+      for (const choices of bySpelling.values()) {
+        if (selection.length >= limit) break;
+        choices.sort((a, b) => Number(b.named) - Number(a.named));
+        for (const { item, group } of choices) {
+          group.splice(group.indexOf(item), 1);
+          const [choice] = eligible(item);
           if (!choice) continue;
           selection.push(choice);
           publisherCounts.set(choice.host, (publisherCounts.get(choice.host) ?? 0) + 1);

@@ -1,5 +1,5 @@
 import { rateLimitDelay } from './retry-delay.mjs';
-import { instagramPostUrl } from './public-source.mjs';
+import { instagramPostUrl, publicSourceUrl } from './public-source.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const endpoint = 'https://mcp.exa.ai/mcp';
@@ -142,11 +142,9 @@ export async function searchExa(query, { numResults = 5, objective, onRelaxedQue
 }
 
 function pageUrl(value) {
+  if (!publicSourceUrl(value)) throw new Error('Exa needs a public HTTPS URL.');
   const input = new URL(value);
   const url = instagramPostUrl(input) ?? input;
-  if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) {
-    throw new Error('Exa needs a public HTTP or HTTPS URL.');
-  }
   url.hash = '';
   return url.href;
 }

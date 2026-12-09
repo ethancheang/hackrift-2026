@@ -16,13 +16,15 @@ export { attributedPassages } from './attribution.mjs';
 export function urlKey(value) {
   try {
     const input = new URL(value);
-    const url = instagramPostUrl(input) ?? input;
+    const instagram = instagramPostUrl(input);
+    const url = instagram ?? input;
     if (url.protocol !== 'https:' || url.username || url.password) return null;
     url.hash = '';
     for (const key of [...url.searchParams.keys()]) {
       if (key.startsWith('utm_')) url.searchParams.delete(key);
     }
-    return url.href.replace(/\/$/, '');
+    if (instagram) url.pathname = url.pathname.slice(0, -1);
+    return url.href;
   } catch {
     return null;
   }

@@ -11,6 +11,14 @@ export function profileKey(value) {
   }
 }
 
+export function linkedInActivityId(value) {
+  const url = URL.parse(value);
+  if (!url || url.protocol !== 'https:' || url.username || url.password || url.port ||
+      !/^(?:[a-z0-9-]+\.)*linkedin\.com$/iu.test(url.hostname)) return null;
+  return /^\/posts\/[^/]+-activity-(\d+)-[\w-]+\/?$/u.exec(url.pathname)?.[1] ??
+    /^\/feed\/update\/urn:li:activity:(\d+)\/?$/u.exec(url.pathname)?.[1] ?? null;
+}
+
 export function validDiscoveryProfile(value, identityMode) {
   if (identityMode === 'name-only') return value == null || value === '';
   return identityMode === 'profile' && Boolean(profileKey(value));

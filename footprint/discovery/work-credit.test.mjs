@@ -12,7 +12,9 @@ const headline = 'Our team presented a project at the Harbour Festival. We won a
 
 test('a compound name is credited on an original role card and on a signed activity headline', async () => {
   const credit = source(card + ' As a Corporate Sustainability leader, Ms ' + name + ' leads NCS.');
-  assert.deepEqual(publishedWorkCredit(credit, name), { passage: card, category: 'employer' });
+  assert.deepEqual(publishedWorkCredit(credit, name), { passage: card, category: 'employer', organisation: 'NCS', past: false });
+  const former = name + ' previously worked as a Senior Software Engineer at Cedar Labs';
+  assert.deepEqual(publishedWorkCredit(source(former), name), { passage: former, category: 'employer', organisation: 'Cedar Labs', past: true });
   const signed = { url: 'https://www.linkedin.com/posts/mira_harbour', passage: '# ' + headline + ' · LinkedIn' };
   assert.deepEqual(publishedWorkCredit(signed, name), { passage: headline, category: 'community' });
   for (const row of [credit, signed]) {

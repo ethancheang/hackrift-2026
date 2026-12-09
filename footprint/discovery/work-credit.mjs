@@ -43,5 +43,7 @@ export function publishedWorkCredit(source, name) {
   if (!byline || !card.startsWith(byline) || !eligiblePublicPassage(card) || card.length > 155) return null;
   const employer = /(?:\s+(?:at|with|for)\s+|[,|]\s*)([\p{Lu}][\p{L}\p{M}\d&'-]*(?:\s+(?:(?:of|and|the)\s+)?[\p{Lu}][\p{L}\p{M}\d&'-]*){0,6})\.?$/u.exec(card)?.[1];
   if (!employer || !orgMarker.test(employer) || !originalRole({ url: source.url, passage: card }, name)) return null;
-  return { passage: card, category: 'employer' };
+  const role = card.slice(byline.length).replace(/^[\s,|:]+/u, '');
+  const past = /^(?:formerly|previously|was|served as|worked as)\b/iu.test(role);
+  return { passage: card, category: 'employer', organisation: employer, past };
 }

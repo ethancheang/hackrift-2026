@@ -5,6 +5,7 @@ import { linkedInStatements, selectNpcFindings } from './linkedin-fallback.mjs';
 
 const name = 'Mira Vale', member = 'https://sg.linkedin.com/in/mira-vale';
 const post = 'https://www.linkedin.com/posts/mira-vale_lantern-activity-123-example';
+const feed = 'https://www.linkedin.com/feed/update/urn:li:activity:123/';
 const intro = '# Mira Vale | LinkedIn\nSingapore\nAbout\n';
 const text = intro + 'I developed paper sensors for the Harbour project. I presented the Beacon prototype. I published the final report.';
 const actions = linkedInStatements(text + '\nRecommendations\nI founded Another Studio.', name, member);
@@ -24,12 +25,14 @@ test('self-stated profile facts keep a reproducible byline and About excerpt, st
 
 test('a signed original public post can qualify with a single available source', () => {
   const original = 'I launched the Harbour project. | Mira Vale\n[Mira Vale](' + member + ')';
-  const rows = linkedInStatements(original, name, post);
-  assert.equal(rows.length, 1);
-  const result = selectNpcFindings(review(rows), name);
-  assert.equal(result.pathway, 'linkedin-fallback');
-  assert.equal(result.findings[0].revealBasis, result.pathway);
-  assert.deepEqual(result.findings.map(row => row.sources[0].url), [post]);
+  for (const url of [post, feed]) {
+    const rows = linkedInStatements(original, name, url);
+    assert.equal(rows.length, 1, url);
+    const result = selectNpcFindings(review(rows), name);
+    assert.equal(result.pathway, 'linkedin-fallback');
+    assert.equal(result.findings[0].revealBasis, result.pathway);
+    assert.deepEqual(result.findings.map(row => row.sources[0].url), [url]);
+  }
 });
 
 test('personal evidence takes precedence and fallback omits answered, repeated, and rejected facts', () => {
