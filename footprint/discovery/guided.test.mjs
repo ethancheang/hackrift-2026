@@ -666,3 +666,17 @@ test('one programme can credit two byline orders without mixing their member lin
     ['Mira Vale', ['https://github.com/mira-light']], ['Vale Mira', ['https://github.com/vale-paper']],
   ]);
 });
+
+test('a signed multi-sentence headline stays attached to the complete alternate byline', async () => {
+  const url = 'https://www.linkedin.com/posts/vale-example_arts-day-activity-123';
+  const headline = 'We built the lantern project. Our team showcased it at the Harbour Festival. | Vale Mira Lee';
+  const run = createGuidedDiscovery({ firstName: 'Mira', middleName: 'Lee', lastName: 'Vale', profileUrl: '' }, {
+    identityMode: 'name-only', shouldClarify: () => false,
+    search: async () => [{ url, title: 'Harbour Festival' }],
+    read: async () => '# ' + headline + ' · LinkedIn\n\nEvent programme',
+    ask: async () => ({ selections: [] }),
+  });
+  const result = await run.start();
+  assert.ok(result.matchesForReview.some(source => source.url === url &&
+    source.matchedName === 'Vale Mira Lee' && source.passage === headline));
+});

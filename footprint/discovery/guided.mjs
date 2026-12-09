@@ -7,6 +7,7 @@ import { scopedReviewCredits } from './review-passage.mjs';
 import { createLiveDiscovery } from './session.mjs';
 import { createRetrieval, independentQuery, publisher } from './retrieval.mjs';
 import { createIdentification } from './identify.mjs';
+import { publishedWorkCredit } from './work-credit.mjs';
 
 const planningInstruction = 'Select one distinctive public work, activity, event, club, or publication title named in the supplied verified passages. Copy the title verbatim. Omit contact details, locations of regular activities, people’s names, and private identifiers. Return only JSON {"clue":"exact title"}, or an empty clue if none qualifies.';
 class OriginalUnavailable extends Error {}
@@ -105,6 +106,11 @@ export function createGuidedDiscovery(input, {
       onReviewableOriginal(url, text) {
         if (signal.aborted) return;
         const credits = scopedReviewCredits(text, subject, Boolean(identify));
+        if (identify) {
+          const firstLine = text.trimStart().split(/\r?\n/u, 1)[0];
+          const headline = publishedWorkCredit({ url, passage: firstLine }, subject.name);
+          if (headline && !credits.some(credit => credit.passage === headline.passage)) credits.push({ passage: headline.passage });
+        }
         for (const credit of identify ? credits : credits.slice(0, 1)) {
           const matchedName = multipleForms && matchedFullName(credit.passage, subject.name);
           const original = { url, ...credit, ...(matchedName && { matchedName }) };
