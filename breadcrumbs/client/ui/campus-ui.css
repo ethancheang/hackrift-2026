@@ -290,7 +290,8 @@ input { accent-color: var(--campus-rust); font: inherit; }
 .receipt-finding h3 { margin: .375rem 0 0; font-size: 1.125rem; line-height: 1.35; overflow-wrap: anywhere; }
 .receipt-match,
 .receipt-note,
-.receipt-empty { margin: .375rem 0 0; }
+.receipt-empty,
+.receipt-unscored { margin: .375rem 0 0; }
 .receipt-match { font-size: .875rem; }
 .receipt-dialogue { margin: .75rem 0 0; padding-left: .75rem; border-left: 2px solid var(--campus-rust); }
 
@@ -305,7 +306,8 @@ input { accent-color: var(--campus-rust); font: inherit; }
 }
 .receipt-sources ul { display: grid; gap: .625rem; padding-left: 1.125rem; }
 .receipt-sources blockquote { margin: .25rem 0 0; color: var(--campus-secondary); font-size: .875rem; white-space: pre-line; }
-.receipt-score { margin: 0 0 1rem; }
+.receipt-score,
+.receipt-unscored { margin: 0 0 1rem; }
 .receipt-footer button { min-width: 9rem; }
 
 @media (max-width: 36rem) {
