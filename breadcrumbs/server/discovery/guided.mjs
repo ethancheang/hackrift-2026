@@ -59,7 +59,9 @@ export function createGuidedDiscovery(input, {
   let followUpDisplay;
   const elapsed = () => startedAt === undefined ? 0 : Math.round((stoppedAt ?? now()) - startedAt);
 
-  const mentionKey = (url, credit) => identify ? JSON.stringify([urlKey(url), credit.passage, credit.profileLinks ?? [], credit.matchedName, credit.biographyClaim]) : urlKey(url);
+  const mentionKey = (url, credit) => identify
+    ? JSON.stringify([urlKey(url), credit.passage, credit.profileLinks ?? [], credit.matchedName, credit.biographyClaim ?? credit.cardClaim])
+    : urlKey(url);
   function matchesForReview(findings) {
     const attributed = new Set(findings.flatMap(finding => finding.sources.flatMap(source => identify
       ? scopedReviewCredits(source.passage, { name: source.matchedName ?? name, profileUrl }).map(credit =>

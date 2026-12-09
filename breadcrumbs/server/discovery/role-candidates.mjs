@@ -2,6 +2,7 @@ import { normaliseClaim } from './discover.mjs';
 import { containsFullName, visibleText } from './full-name.mjs';
 import { isPeopleDirectory, publicSourceUrl } from './public-source.mjs';
 import { profileKey } from './profile.mjs';
+import { speakerCredits } from './speaker-credits.mjs';
 
 const titleWords = new Set(('asean assistant associate chief corporate creative deputy digital director engineer engineering environmental founding global ' +
   'governance head lead leadership manager marketing national of officer operating operations planning policy principal product programme public ' +
@@ -29,6 +30,11 @@ function roleKey(role, employer) {
 
 export function originalRole(source, name) {
   if (!publicSourceUrl(source.url) || !containsFullName(source.passage, name)) return null;
+  if (source.cardClaim) {
+    const role = speakerCredits(source.passage, name, source.url)
+      .find(credit => credit.category === 'employer' && credit.claim === source.cardClaim);
+    return role ? roleKey(role.title.replace(/,/gu, ''), role.organisation) : null;
+  }
   const line = visibleText(source.passage).normalize('NFKC').replace(/\s+/gu, ' ').trim();
   if (uncertain.test(line)) return null;
   const at = line.toLowerCase().indexOf(name.toLowerCase());

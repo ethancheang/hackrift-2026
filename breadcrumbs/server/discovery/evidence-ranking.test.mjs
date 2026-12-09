@@ -45,6 +45,12 @@ test('a conflicting member in a review-only credit cannot support a direct match
   assert.deepEqual(findings[0].sources.map(s => s.url), [first]);
 });
 
+test('a model label cannot turn an unlabelled list of names into a work claim', () => {
+  const passage = 'Mira Vale, Alice Shore, Rowan B.';
+  const arm = { findings: [{ category: 'contribution', claim: passage, sources: [{ url: first, passage }] }] };
+  assert.equal(collectCandidates(arm, name, 'live').length, 0);
+});
+
 test('only a member link explicitly labelled with the name inside the selected original credit can join pages', () => {
   assert.equal(publicMemberUrl('https://github.com/mira-alpha/lantern-loop'), null);
   assert.equal(publicMemberUrl('https://github.com/settings'), null);
