@@ -4,6 +4,7 @@ import { permitsDirectAttribution, rankIdentityCandidates } from './evidence-ran
 import { confirmedCandidateSources, isConfirmedSource } from './confirmed-sources.mjs';
 import { urlKey } from './provider.mjs';
 import { findingLine, npcVoice, questionLine } from './npc-dialogue.mjs';
+import { markAnsweredFindings } from './answered-credit.mjs';
 
 export function binaryAnswer(value) {
   const word = typeof value === 'string' ? value.trim().toLowerCase() : '';
@@ -184,6 +185,6 @@ export function reviewPublicEvidence(result, name, decisions = [], { displayName
     }
   }
   const questions = decisions.map(({ proposition, answer }) => ({ question: questionLine(proposition, voice), answer }));
-  return { findings, filteredOut, questions,
+  return { findings: markAnsweredFindings(findings, decisions), filteredOut: markAnsweredFindings(filteredOut, decisions), questions,
     ...(result.followUpEvidence?.length && { followUpEvidence: structuredClone(result.followUpEvidence) }) };
 }

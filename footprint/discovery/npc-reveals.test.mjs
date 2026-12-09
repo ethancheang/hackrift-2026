@@ -11,6 +11,37 @@ function credit(id, extra = {}) {
 const directLine = 'Mei Lin, you went to the Harbour Robotics Showcase leh.';
 const publicLine = 'Mei Lin, the programme lists an attendee at the Harbour Robotics Showcase.';
 
+test('answered attendance is never spoken and a separate achievement can use the same source', async () => {
+  const question = 'Mei Lin, you attended the Harbour Robotics Showcase, ah?';
+  const decisions = [{ proposition: { kind: 'label', relation: 'event', text: 'Harbour Robotics Showcase' }, question, answer: 'yes' }];
+  const prize = 'Vale Mei Lin won the Harbour Robotics Showcase.';
+  const rows = [credit('attendance'), credit('prize', { claim: prize, attribution: 'direct',
+    sources: [{ url: 'https://festival.example/programme', passage: prize + ' ' + original }] })];
+  for (const repeat of [true, false]) {
+    const tasks = [];
+    const ask = async (_, data) => {
+      tasks.push(data.task);
+      assert.deepEqual(data.entries.map(({id}) => id), [1]);
+      assert.deepEqual(data.answeredCredits, [question]);
+      if (data.task === 'verify-reveals') return { supported: [1] };
+      return { lines: [{ id: 1, line: repeat ? directLine : 'Mei Lin, you won the Harbour Robotics Showcase leh.' }] };
+    };
+    const [attendance, win] = await generateNpcReveals(rows, { ...name, decisions, ask });
+    assert.equal(attendance.identityQuestionNumber, 1);
+    assert.equal(attendance.line, '');
+    assert.equal(win.claim, prize);
+    if (repeat) {
+      assert.deepEqual(tasks, ['write-reveals']);
+      assert.notEqual(win.line, directLine);
+      assert.equal(win.dialogueReason, 'invalid-wording');
+    } else {
+      assert.deepEqual(tasks, ['write-reveals', 'verify-reveals']);
+      assert.match(win.line, /you won/u);
+      assert.equal(win.dialogueStatus, 'generated');
+    }
+  }
+});
+
 test('Gemma writes each reveal, with its own confirmed voice and a separate source check', async () => {
   const rows = [credit('mine'), credit('other'), credit('removed', { reason: 'Other candidate' })];
   const previous = structuredClone(rows);

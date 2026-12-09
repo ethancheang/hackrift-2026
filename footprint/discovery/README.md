@@ -29,7 +29,7 @@ await loadDiscoverySettings();
 
 // The game's session controller supplies these two callbacks.
 async function reviewPlayer({ firstName, middleName, lastName }, consent, askPlayer, reviewFindings) {
-  const search = createSearchSession({ firstName, middleName, lastName, consent, mode: 'live' });
+  const search = createSearchSession({ firstName, middleName, lastName, consent, mode: 'live', reviewFocus: 'personal' });
   try {
     search.start();
     let state = await search.waitForInput();
@@ -75,9 +75,17 @@ Only confirmed **live** findings enter `scoreInputs`. Fictional, unreviewed, rej
 
 ## Following a clue and voicing a finding
 
+The notebook and the integration example use `reviewFocus: 'personal'`. The shortlist favours sourced personal experiences, sports, and hobbies. A personal finding with a work connection or an explicit request to vote, buy, or register has lower priority. A public URL by itself says little about the author's intention. The audit preserves the broader evidence for inspection. Callers that omit `reviewFocus` receive the broader selection.
+
+Personal searches pair each principal quoted name order with Instagram, Facebook, YouTube or TikTok, personal blogs, and hobby or sports terms. With a middle name, both shorter forms also search those channels as leads, and the other complete permutations search for personal interests. Search previews can identify originals to read. A reveal requires evidence on the original. A documented activity can lead to one further search, and an independent link must establish that a new source refers to the same person. Private posts and login-only pages can leave gaps.
+
+An answered question consumes the credit used to identify the player. For example, after a player confirms attending an event, a paraphrase of that attendance stays in the audit with `identityQuestionNumber` and an empty NPC line. A different claim from the same page can still qualify, such as a documented sporting result. `audit.findings` and `audit.filteredOut` expose the full review inventory independently of the three-finding limit in the playable snapshot.
+
 The live workflow can search one step beyond a retrieved original. For example, a named athletics record supplies a discipline for an exact-name search. The audit's `followUpEvidence` entries record the clue, supporting passage, source URL, and basis. A candidate who shares a sport remains a separate candidate until the sources link the records. A host can pass `confirmedSourceUrls` when the player has already identified particular originals as theirs. The ordinary notebook flow starts with just the name fields.
 
 Existing live self-search consent covers eligible first-person material that the player published. The caption adapter recognises signed posts about old photos, family photos, and some shared hobbies. It reads the author's words and keeps the relevant excerpt alongside its link. A source's optional `exposure` explains what someone could learn from that disclosure. Bulk roster runs review public credits.
+
+The notebook's self-search also checks for signed birthday or email disclosures. A recognised disclosure produces an `audit.selfExposures` entry containing its kind, byline, original URL, and whether the player confirmed that source. Unconfirmed bylines remain leads. The page body is discarded before model assessment, NPC dialogue, and scoring. The audit stores no birthday or email value. Public roster searches use hobby and activity queries.
 
 Look at each reveal's `dialogueStatus`. A `generated` line was written by Gemma and passed the grounding checks. A `source-fallback` line uses the available evidence when generation or verification fails. For `withheld`, display the evidence for review and skip speech. The player's full byline belongs in the evidence panel. Speak only the supplied `line`. See the [findings design and acceptance criteria](../../spec/SPEC-findings.md).
 
@@ -102,4 +110,4 @@ node footprint/discovery/roster-review.mjs issue build/roster-review/roster.json
 node footprint/discovery/roster-review.mjs answer build/roster-review/roster.json 1 1 yes
 ```
 
-The driver saves each original search once and writes the current questions to `findings-review.md`. Rerun `review` to resume. Use `issue` to preserve the exact prompt when you ask it. The final command records the reviewer’s actual reply to question 1 for person 1. The Markdown lists every eligible retained and filtered-out credit in the fetched evidence, including its source. Public roster answers are the reviewer’s assessment, separate from a player’s own consent or scoring verdicts.
+For a new roster, `collect` searches the public social and hobby channels in both name orders. It can read a supplied profile as an identity reference. Older checkpoints retain their original searches and review scope. The driver saves each search once and writes the current questions to `findings-review.md`. Rerun `review` to resume. Use `issue` to preserve the exact prompt when you ask it. The final command records the reviewer’s actual reply to question 1 for person 1. The Markdown lists each retained or filtered credit with its source. Career-only credits stay available for inspection. Public roster answers are the reviewer’s assessment, separate from a player’s own consent or scoring verdicts.

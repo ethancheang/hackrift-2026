@@ -4,6 +4,7 @@ import { binaryAnswer, reviewPublicEvidence } from './binary-review.mjs';
 import { createExampleDiscovery, exampleName } from './fictional-discovery.mjs';
 import { createGuidedDiscovery } from './guided.mjs';
 import { generateNpcReveals } from './npc-reveals.mjs';
+import { prioritisePersonalFindings } from './personal-review.mjs';
 import { discoveryFirstName, discoveryName, discoveryNameVariants } from './full-name.mjs';
 import { validateConfirmedSourceUrls } from './confirmed-sources.mjs';
 import { urlKey } from './provider.mjs';
@@ -22,15 +23,17 @@ function bylineSearches(result, audit) {
     urlsByQuery.get(query).add(source);
   }
   return (result?.searches ?? []).filter(search => search.searchedName)
-    .map(({ searchedName, leadOnly, status, returned, query }) => ({
-      name: searchedName, leadOnly: Boolean(leadOnly), status, returned,
+    .map(({ searchedName, leadOnly, status, returned, query, relaxedResultsDiscarded }) => ({
+      name: searchedName, leadOnly: Boolean(leadOnly), status, returned, query,
+      ...(relaxedResultsDiscarded && { relaxedResultsDiscarded }),
       citedUrls: [...(urlsByQuery.get(query) ?? [])],
     }));
 }
 
 export function createSearchSession(input) {
-  const { consent, mode = 'live', ask = askGemma, createDiscovery } = input;
+  const { consent, mode = 'live', ask = askGemma, createDiscovery, reviewFocus = 'all' } = input;
   if (!['live', 'fictional'].includes(mode)) throw new RangeError('Choose live or fictional mode.');
+  if (!['all', 'personal'].includes(reviewFocus)) throw new RangeError('Choose all or personal for the review focus.');
   if (mode === 'live' && consent !== true) throw new Error('Consent to search your own public footprint is required.');
   const defaultName = mode === 'fictional' ? exampleName : undefined;
   const name = discoveryName(input, defaultName);
@@ -77,19 +80,27 @@ export function createSearchSession(input) {
   async function searchFinished(result) {
     if (status === 'ended') return;
     const nextAudit = reviewPublicEvidence(result ?? {}, name, result?.decisions ?? [], { mode, nameVariants, firstName });
+    if (result?.selfExposures?.length) nextAudit.selfExposures = result.selfExposures;
     if (nameVariants) nextAudit.bylineSearches = bylineSearches(result, nextAudit);
-    const selected = nextAudit.findings.slice(0, 3);
+    if (reviewFocus === 'personal') nextAudit.findings = prioritisePersonalFindings(nextAudit.findings, name);
+    const independent = nextAudit.findings.filter(row => !row.identityQuestionNumber);
+    const selected = independent.filter(row => reviewFocus !== 'personal' || row.personalReview.eligible).slice(0, 3);
     const reveals = mode === 'live' ? await generateNpcReveals(selected, {
       ask, signal: controller.signal, displayName: name, firstName, nameVariants,
+      decisions: result?.decisions ?? [],
       confirmedIds: selected.filter(row => row.playerConfirmedSource).map(row => row.id),
     }) : selected.map(row => ({ ...row, dialogueStatus: 'source-fallback', dialogueReason: 'offline-fixture' }));
     if (status === 'ended') return;
-    nextAudit.findings.splice(0, reveals.length, ...reveals);
+    const presented = new Map(reveals.map(row => [row.id, row]));
+    nextAudit.findings = nextAudit.findings.map(row => presented.get(row.id) ?? row);
     audit = nextAudit;
     findings = reveals;
     status = result?.status === 'complete' ? 'complete' : 'incomplete';
     if (status === 'incomplete') reason = result?.reason || 'provider-failed';
-    if (!findings.length && !reason) reason = 'no-supported-findings';
+    if (!findings.length && !reason) {
+      reason = independent.length ? 'no-personal-reveals' :
+        nextAudit.findings.length ? 'no-independent-reveals' : 'no-supported-findings';
+    }
     prompt = null;
     engine = null;
     notify();
@@ -105,7 +116,7 @@ export function createSearchSession(input) {
     status = 'searching';
     try {
       const create = createDiscovery ?? (mode === 'fictional' ? createExampleDiscovery : createGuidedDiscovery);
-      engine = create(identity, { identityMode: 'name-only', onQuestion: showQuestion, ask, sessionId, selfSearch: mode === 'live' });
+      engine = create(identity, { identityMode: 'name-only', onQuestion: showQuestion, ask, sessionId, reviewFocus, selfSearch: mode === 'live' });
       Promise.resolve(engine.start()).then(searchFinished).catch(() => searchFinished(null));
     } catch {
       searchFinished(null);

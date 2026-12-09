@@ -2,6 +2,11 @@
 // for source attribution and must never enter the local evidence history.
 const privateKey = /token|secret|signature|credential|password|passcode|phone|mobile|email|address|api[_-]?key|^(?:sig|auth|code|tel|sms|dob|birthdate|postcode)$/i;
 
+export function isPeopleDirectory(url) {
+  const host = new URL(url).hostname.toLowerCase().replace(/\.$/u, '');
+  return /(?:^|\.)(?:rocketreach\.co|signalhire\.com|contactout\.com|hunter\.io|apollo\.io|zoominfo\.com|leadiq\.com|lusha\.com|wiza\.co|spokeo\.com|whitepages\.com|truepeoplesearch\.com|fastpeoplesearch\.com|thatsthem\.com|peekyou\.com|idcrawl\.com|radaris\.com|beenverified\.com|clustrmaps\.com|contactinfo\.com)$/u.test(host);
+}
+
 export function publicSourceUrl(value) {
   try {
     const url = new URL(value);

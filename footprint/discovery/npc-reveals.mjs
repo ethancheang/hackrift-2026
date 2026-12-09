@@ -4,9 +4,10 @@ import { containsFullName, visibleText } from './full-name.mjs';
 import { findingLine, npcVoice } from './npc-dialogue.mjs';
 import { playerMemoryFinding } from './player-memory.mjs';
 import { publicSourceUrl } from './public-source.mjs';
+import { answeredQuestionNumber, markAnsweredFindings } from './answered-credit.mjs';
 
 export const NPC_DIALOGUE_MODEL = 'gemma-4-26b-a4b-it';
-export const NPC_DIALOGUE_REVISION = 2;
+export const NPC_DIALOGUE_REVISION = 3;
 
 const write = `Write one short spoken remark per public credit for a campus NPC. Return JSON {"lines":[{"id":0,"line":"..."}]}. Write ONLY the dialogue after the greeting. The caller adds the player's first name. Never repeat any personal name from the byline. Each remark needs a grammatical subject and one specific, grounded fact.
 For personal=false, speak about the original in the third person. Start with a subject such as "the bio", "the event programme", "the author's post", or "the results". Follow it with the actual achievement or role. Good: "the bio lists a former programme manager at Harbour Arts." Bad: "she was the programme manager", "says they were a manager", "you know", or any second-person pronoun. Do not guess it is the player.
@@ -35,11 +36,12 @@ function parse(reply) {
   catch { return null; }
 }
 
-function localCheck(line, entry, voice) {
+function localCheck(line, entry, voice, decisions) {
   const prefix = (typeof line === 'string' && line.startsWith('Eh ') ? 'Eh ' : '') + voice.address + ', ';
   if (typeof line !== 'string' || !eligiblePublicPassage(entry.signedCaption ? line.replace(/\bfamily\b/giu, 'group') : line, { maxLength: 290 }) ||
       !line.startsWith(prefix) || forbidden.test(line) || injection.test(line)) return false;
   const spoken = line.slice(prefix.length);
+  if (answeredQuestionNumber(spoken, decisions)) return false;
   if (spoken.length < 14 || !voice.canSay(spoken) || containsFullName(spoken, voice.address)) return false;
   if (!entry.personal && (you.test(spoken) || !referenced.test(spoken) || unanchored.test(spoken))) return false;
   const original = entry.passages.join(' ');
@@ -50,7 +52,7 @@ function localCheck(line, entry, voice) {
   return distinctions.every(pattern => !pattern.test(spoken) || pattern.test(original));
 }
 
-function prepare(row, id, options, voice, personal) {
+function prepare(row, id, options, voice, personal, decisions) {
   const forms = [row.matchedName, options.displayName, ...(options.nameVariants ?? [])].filter(Boolean);
   for (const source of row.sources ?? []) {
     for (const name of forms) {
@@ -62,7 +64,7 @@ function prepare(row, id, options, voice, personal) {
       const line = personal ? voice.address + ', you wrote that you ' + fact.replace(/\btheir\b/gu, 'your').replace(/\bthemselves\b/gu, 'yourself') :
         voice.address + ', the author wrote that they ' + fact;
       const entry = { id, personal, signedCaption: true, claim: memory.claim, passages: [memory.claim] };
-      return { entry, line: localCheck(line, entry, voice) ? line : '' };
+      return { entry, line: localCheck(line, entry, voice, decisions) ? line : '' };
     }
   }
   const sources = (row.sources ?? []).filter(source => publicSourceUrl(source.url) && typeof source.passage === 'string' &&
@@ -75,7 +77,7 @@ function prepare(row, id, options, voice, personal) {
   const byline = row.matchedName ?? sources[0].matchedName ?? options.displayName;
   for (const passage of passages) {
     const line = findingLine({ passage, category: row.category, sources }, byline, voice, personal);
-    if (!generic.test(line) && localCheck(line, entry, voice)) return { entry, line };
+    if (!generic.test(line) && localCheck(line, entry, voice, decisions)) return { entry, line };
   }
   return { entry, line: '' };
 }
@@ -97,13 +99,17 @@ function modelBatches(items) {
 
 // Generate only the speech. Attributions, citations, finding IDs, and player
 // verdicts remain the caller's evidence and travel through unchanged.
-export async function generateNpcReveals(rows, { ask = askGemma, signal, confirmedIds = [], ...options } = {}) {
+export async function generateNpcReveals(rows, { ask = askGemma, signal, confirmedIds = [], decisions = [], ...options } = {}) {
   const confirmed = new Set(confirmedIds);
+  const answeredCredits = decisions.filter(d => d.proposition && ['yes', 'no'].includes(d.answer))
+    .map(d => d.question);
+  const novelty = answeredCredits.length ? ' The player has already answered the supplied identity questions. Omit paraphrases of those facts. A different action, result, or detail about the same topic can be used.' : '';
   const voice = npcVoice({ ...options, nameVariants: [...(options.nameVariants ?? []), ...rows.map(r => r.matchedName)] });
   const entries = [];
-  const output = rows.map((row, id) => {
+  const output = markAnsweredFindings(rows, decisions).map((row, id) => {
+    if (row.identityQuestionNumber) return row;
     const personal = !row.reason && (row.attribution === 'direct' || confirmed.has(row.id));
-    const prepared = prepare(row, id, options, voice, personal);
+    const prepared = prepare(row, id, options, voice, personal, decisions);
     if (prepared) entries.push(prepared.entry);
     const { dialogueModel, ...evidence } = row;
     return { ...evidence, line: prepared?.line ?? '', dialogueStatus: prepared?.line ? 'source-fallback' : 'withheld',
@@ -112,7 +118,7 @@ export async function generateNpcReveals(rows, { ask = askGemma, signal, confirm
   for (const batch of modelBatches(entries)) {
     signal?.throwIfAborted();
     try {
-      const answer = parse(await ask(write, { task: 'write-reveals', firstName: voice.address, entries: batch }, { signal }));
+      const answer = parse(await ask(write + novelty, { task: 'write-reveals', firstName: voice.address, answeredCredits, entries: batch }, { signal }));
       signal?.throwIfAborted();
       const drafts = Array.isArray(answer?.lines) ? answer.lines : [];
       const eligible = batch.flatMap(entry => {
@@ -123,12 +129,12 @@ export async function generateNpcReveals(rows, { ask = askGemma, signal, confirm
         const addressed = body.startsWith(voice.address + ', ') || body.startsWith('Eh ' + voice.address + ', ');
         const line = addressed ? body : /^Eh,? /u.test(body) ?
           'Eh ' + voice.address + ', ' + body.replace(/^Eh,? /u, '') : voice.address + ', ' + body;
-        if (!localCheck(line, entry, voice)) return [];
+        if (!localCheck(line, entry, voice, decisions)) return [];
         return [{ ...entry, line }];
       });
       if (!eligible.length) continue;
       for (const item of eligible) output[item.id].dialogueReason = 'verification-unavailable';
-      const result = parse(await ask(check, { task: 'verify-reveals', firstName: voice.address, entries: eligible }, { signal }));
+      const result = parse(await ask(check + novelty, { task: 'verify-reveals', firstName: voice.address, answeredCredits, entries: eligible }, { signal }));
       signal?.throwIfAborted();
       const supported = new Set(Array.isArray(result?.supported) ? result.supported : []);
       for (const { id, line } of eligible) {

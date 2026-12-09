@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { discoverySearchNames } from './full-name.mjs';
+import { createGuidedDiscovery } from './guided.mjs';
+import { personalSearchQueries } from './personal-search.mjs';
+import { createSearchSession } from './workflow.mjs';
+import { publicMemberUrl, scopedReviewCredit } from './review-passage.mjs';
+
+test('only a named link to a specific social account can join separate original credits', () => {
+  for (const url of ['https://www.instagram.com/Mira.Vale/', 'https://facebook.com/Mira.Vale',
+    'https://www.youtube.com/@Mira.Vale', 'https://www.tiktok.com/@Mira.Vale']) {
+    const credit = scopedReviewCredit('[Mira Vale](' + url + ') played chess at the winter tournament.', { name: 'Mira Vale' });
+    assert.deepEqual(credit.profileLinks, [publicMemberUrl(url)]);
+    assert.ok(publicMemberUrl(url)?.includes('mira.vale'));
+  }
+  for (const url of ['https://instagram.com/reels', 'https://instagram.com/p/example', 'https://facebook.com/groups',
+    'https://www.facebook.com/profile.php?id=11', 'https://youtube.com/watch?v=example', 'https://tiktok.com/@mira/video/123']) {
+    assert.equal(publicMemberUrl(url), null);
+  }
+  assert.notEqual(publicMemberUrl('https://instagram.com/sam.lee'), publicMemberUrl('https://facebook.com/sam.lee'));
+});
+
+test('personal channels use both name orders and shorter leads only when a middle name is supplied', () => {
+  const names = discoverySearchNames({ firstName: 'Mira', middleName: 'Jade', lastName: 'Vale' });
+  const publicPlan = personalSearchQueries(names.full[0], names);
+  for (const name of [names.full[0], names.full[1], ...names.leads]) {
+    const queries = publicPlan.filter(row => row.searchedName === name);
+    assert.equal(new Set(queries.map(row => row.label)).size, 5);
+    assert.ok(queries.every(row => row.query.startsWith('"' + name + '" ') && row.leadOnly === names.leads.includes(name)));
+  }
+  assert.ok(names.full.every(form => publicPlan.some(row => row.searchedName === form)));
+  assert.ok(publicPlan.every(row => !/birthday|family|email|linkedin/iu.test(row.query)));
+  const selfPlan = personalSearchQueries(names.full[0], names, true);
+  for (const form of names.full.slice(0, 2)) {
+    assert.ok(selfPlan.some(row => row.searchedName === form && /birthday/iu.test(row.query)));
+    assert.ok(selfPlan.some(row => row.searchedName === form && /email/iu.test(row.query)));
+  }
+});
+
+test('the personal notebook checks a signed disclosure locally and excludes people directories before reading', async () => {
+  const url = 'https://journals.example/author-note';
+  const address = 'mira@example.org';
+  const queries = [], reads = [], modelInputs = [];
+  const session = createSearchSession({ firstName: 'Mira', lastName: 'Vale', consent: true, reviewFocus: 'personal',
+    confirmedSourceUrls: ['https://www.spokeo.com/example'],
+    ask: async (...args) => { modelInputs.push(args); return {}; },
+    createDiscovery: (identity, options) => createGuidedDiscovery(identity, { ...options,
+      search: async query => {
+        queries.push(query);
+        return [{ url: 'https://www.spokeo.com/example' }, { url, title: 'Vale Mira | Blog' }];
+      },
+      read: async source => { reads.push(source); return 'By Vale Mira\nMy email is ' + address + '.'; },
+    }),
+  });
+  try {
+    session.start();
+    const result = await session.waitForInput();
+    assert.equal(result.status, 'complete');
+    assert.deepEqual(reads, [url]);
+    assert.ok(queries.includes('"Vale Mira" Instagram'));
+    const audit = session.reviewEvidence();
+    assert.deepEqual(audit.selfExposures, [{ kind: 'email', matchedName: 'Vale Mira', url, playerConfirmedSource: false }]);
+    assert.deepEqual(result.findings, []);
+    assert.ok(!JSON.stringify([audit, result, modelInputs]).includes(address));
+  } finally { session.end(); }
+});

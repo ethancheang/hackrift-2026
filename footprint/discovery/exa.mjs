@@ -76,7 +76,7 @@ function pagesFromText(text) {
   });
 }
 
-export async function searchExa(query, { numResults = 5, objective, ...options } = {}) {
+export async function searchExa(query, { numResults = 5, objective, onRelaxedQuery, ...options } = {}) {
   if (typeof query !== 'string' || !query.trim() || query.length > 2000) throw new Error('Invalid Exa query.');
   if (!Number.isInteger(numResults) || numResults < 1 || numResults > 10) throw new Error('Invalid Exa result limit.');
   const args = { query, numResults };
@@ -85,6 +85,12 @@ export async function searchExa(query, { numResults = 5, objective, ...options }
     args.objective = objective;
   }
   const content = await callExa('web_search_exa', args, options);
+  // The hosted service can return other pages after dropping a quoted name
+  // or site restriction. These are zero hits for the actual query.
+  if (content.some(text => /^\s*Note: No results matched [^\r\n]+in the query[.;]\s*these results come from a search with/iu.test(text))) {
+    onRelaxedQuery?.();
+    return [];
+  }
   return content.flatMap(pagesFromText).slice(0, numResults);
 }
 

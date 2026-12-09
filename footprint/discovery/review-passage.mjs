@@ -18,6 +18,24 @@ const gitHubSitePages = new Set(('about account apps blog collections contact cu
   'events explore features issues login logout marketplace new notifications organisations organizations orgs ' +
   'pricing pulls readme search security settings site sponsors team topics trending users').split(' '));
 
+const socialSitePages = new Set(('about accounts ads api business challenge channels community developer developers ' +
+  'directory direct events explore facebook friends fundraisers gaming groups hashtags help home jobs legal live ' +
+  'login logout marketplace messages notifications pages people plugins policies posts privacy profile.php reels ' +
+  'reel p share sharer.php settings stories support terms videos watch web').split(' '));
+
+function socialAccount(url) {
+  const host = url.hostname.toLowerCase().replace(/^www\./u, '');
+  let handle;
+  if (host === 'instagram.com' || host === 'facebook.com') {
+    handle = /^\/([a-z0-9_][a-z0-9._]{1,29})\/?$/iu.exec(url.pathname)?.[1];
+    if (!handle || socialSitePages.has(handle.toLowerCase()) || /^(?:\d+)$|\.(?:php|html?)$/iu.test(handle)) return null;
+  } else if (host === 'youtube.com' || host === 'tiktok.com') {
+    handle = /^\/(@[a-z0-9_][a-z0-9._-]{1,29})\/?$/iu.exec(url.pathname)?.[1];
+    if (!handle) return null;
+  } else return null;
+  return 'https://' + host + '/' + handle.toLowerCase();
+}
+
 export function publicMemberUrl(value) {
   if (!publicSourceUrl(value)) return null;
   const athlete = athleticsProfileUrl(value);
@@ -25,7 +43,8 @@ export function publicMemberUrl(value) {
   const linkedIn = profileKey(value);
   if (linkedIn) return 'https://www.linkedin.com' + linkedIn;
   const url = new URL(value);
-  if (url.port || !['github.com', 'www.github.com'].includes(url.hostname)) return null;
+  if (url.port) return null;
+  if (!['github.com', 'www.github.com'].includes(url.hostname)) return socialAccount(url);
   const login = /^\/([a-z0-9]+(?:-[a-z0-9]+)*)\/?$/iu.exec(url.pathname)?.[1].toLowerCase();
   return login && login.length <= 39 && !gitHubSitePages.has(login) ? 'https://github.com/' + login : null;
 }

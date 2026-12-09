@@ -5,7 +5,9 @@ import { isDeepStrictEqual } from 'node:util';
 import { createGuidedDiscovery } from './guided.mjs';
 import { fetchExaPage } from './exa.mjs';
 import { askGemma } from './adaption.mjs';
-import { publicSourceUrl } from './public-source.mjs';
+import { markAnsweredFindings } from './answered-credit.mjs';
+import { prioritisePersonalFindings } from './personal-review.mjs';
+import { isPeopleDirectory, publicSourceUrl } from './public-source.mjs';
 import { scopedReviewCredits } from './review-passage.mjs';
 import { binaryAnswer, nextIdentityQuestion, npcQuestion, reviewPublicEvidence, supportsProposition } from './binary-review.mjs';
 import { originalSliceKey, rosterCandidateGroups } from './roster-evidence.mjs';
@@ -53,6 +55,7 @@ function rosterBylines(person) {
 export async function collectPublicWork(entry, providers = {}) {
   const person = rosterPerson(entry);
   const { primary, variants, alias } = rosterBylines(person);
+  const personal = providers.reviewFocus === 'personal';
   if (person.searchName && !validName(person.searchName)) throw new Error('Supply a full public byline.');
   const topics = [
     'staff biography employer alumni profile',
@@ -62,17 +65,18 @@ export async function collectPublicWork(entry, providers = {}) {
   ];
   async function collectByline(input, terms) {
     const name = discoveryName(input);
-    const initialSearches = terms.map(topic => ({
+    const initialSearches = personal ? undefined : terms.map(topic => ({
       label: topic,
       query: '"' + name + '" ' + topic,
       objective: 'Find original public work and professional credits. Prefer explicit full names, organisations, and attributed activities.',
     }));
     const discovery = createGuidedDiscovery({ ...input, profileUrl: '' }, {
-      ...providers, identityMode: 'name-only', initialSearches, shouldClarify: () => false,
+      ...providers, identityMode: 'name-only', initialSearches, selfSearch: false, shouldClarify: () => false,
     });
     const result = await discovery.start();
     const searches = result.searches.filter(search => search.searchedName || input.name === alias).map(search => ({
-      name: search.searchedName || name, leadOnly: Boolean(search.leadOnly), status: search.status, returned: search.returned,
+      name: search.searchedName || name, query: search.query, leadOnly: Boolean(search.leadOnly), status: search.status, returned: search.returned,
+      ...(search.relaxedResultsDiscarded && { relaxedResultsDiscarded: true }),
       urls: [...new Set(result.candidates.filter(c => c.query === search.query && publicSourceUrl(c.url)).map(c => c.url))],
     }));
     return { result, searches };
@@ -81,9 +85,10 @@ export async function collectPublicWork(entry, providers = {}) {
   if (alias) runs.push(await collectByline({ name: alias }, [topics[0]]));
   const results = runs.map(run => run.result);
   const { status, reason, note } = results.find(result => result.status !== 'complete') || results[0];
-  const findings = results.flatMap(result => result.findings).filter(item => !['anecdote', 'interest', 'public_contact'].includes(item.category));
+  const findings = results.flatMap(result => result.findings).filter(item => item.category !== 'public_contact' &&
+    (personal || !['anecdote', 'interest'].includes(item.category)));
   const matchesForReview = results.flatMap(result => result.matchesForReview);
-  const evidence = { status, reason, note, requests: results.reduce((n, r) => n + r.requests, 0),
+  const evidence = { status, reason, note, ...(personal && { reviewFocus: 'personal' }), requests: results.reduce((n, r) => n + r.requests, 0),
     pageReads: results.reduce((n, r) => n + r.pageReads, 0), findings, matchesForReview };
   if (person.firstName !== undefined) {
     evidence.nameVariants = variants;
@@ -91,6 +96,10 @@ export async function collectPublicWork(entry, providers = {}) {
   }
   if (person.profileUrl) {
     if (!publicSourceUrl(person.profileUrl)) throw new Error('Supply a public HTTPS roster reference.');
+    if (personal && isPeopleDirectory(person.profileUrl)) {
+      evidence.seedStatus = 'directory excluded';
+      return evidence;
+    }
     evidence.pageReads++;
     try {
       const original = await (providers.read ?? fetchExaPage)(person.profileUrl);
@@ -167,7 +176,7 @@ async function collect(folder, roster, subset) {
       if (!compatibleCheckpoint(saved, person)) throw new Error('The search inputs changed. Start a new review folder.');
       return;
     }
-    const evidence = await collectPublicWork(person);
+    const evidence = await collectPublicWork(person, { reviewFocus: 'personal' });
     await save(path, JSON.stringify({ person, evidence, decisions: [] }, null, 2) + '\n');
     console.log('Subject %d finished with %s coverage (%d searches and %d original page requests).', index + 1, evidence.status, evidence.requests, evidence.pageReads);
   }
@@ -222,7 +231,8 @@ function findingTable(rows, label, filtered = false) {
     const reasons = { 'invalid-wording': 'wording check failed', 'unsupported-wording': 'original did not support the draft',
       'model-unavailable': 'model unavailable', 'verification-unavailable': 'verification unavailable',
       'no-eligible-original': 'no eligible original for dialogue' };
-    const rendering = status === 'generated' ? 'Generated by ' + printable(row.dialogueModel) :
+    const rendering = row.identityQuestionNumber ? 'Identity clue from Q' + row.identityQuestionNumber :
+      status === 'generated' ? 'Generated by ' + printable(row.dialogueModel) :
       (status === 'withheld' ? 'Withheld' : 'Source-only') + (row.dialogueReason ? ' · ' + printable(reasons[row.dialogueReason] || row.dialogueReason) : '');
     const identity = row.confirmedSource ? 'Reviewer-confirmed source' : row.attribution === 'direct' ? 'Confirmed credit' : 'Provisional';
     return [claim, row.line && status !== 'withheld' ? printable(row.line) : 'No NPC dialogue', sources, identity + '<br>' + rendering, origin];
@@ -266,17 +276,19 @@ async function generatedFindings(folder, index, rows, options, engine) {
   const cache = (await readSaved(path)) || {};
   const { generate, model, revision } = engine;
   const confirmedIds = rows.filter(row => row.confirmedSource).map(row => row.id);
-  const { firstName, displayName, nameVariants } = options;
+  const { firstName, displayName, nameVariants, decisions } = options;
   const keys = rows.map(row => createHash('sha256').update(JSON.stringify({
     model, revision, firstName, displayName, nameVariants, id: row.id, claim: row.claim, sources: row.sources,
     line: row.line, attribution: row.attribution, confirmedSource: Boolean(row.confirmedSource),
+    answeredCredits: decisions.map(d => [d.proposition, d.answer]),
   })).digest('hex'));
   const missing = rows.flatMap((row, i) => {
+    if (row.identityQuestionNumber || row.personalReview?.eligible === false) return [];
     const saved = cache[keys[i]];
     return !saved || ['model-unavailable', 'verification-unavailable'].includes(saved.dialogueReason) ? [{ row, key: keys[i] }] : [];
   });
   if (missing.length) {
-    const result = await generate(missing.map(item => item.row), { firstName, displayName, nameVariants, confirmedIds });
+    const result = await generate(missing.map(item => item.row), { firstName, displayName, nameVariants, confirmedIds, decisions });
     if (result.length !== missing.length || result.some((item, i) => item.id !== missing[i].row.id)) {
       throw new Error('The dialogue generator returned mismatched finding IDs.');
     }
@@ -290,7 +302,7 @@ async function generatedFindings(folder, index, rows, options, engine) {
     }
     await save(path, JSON.stringify(cache, null, 2) + '\n');
   }
-  return rows.map((row, i) => ({ ...row, ...cache[keys[i]] }));
+  return rows.map((row, i) => row.identityQuestionNumber || row.personalReview?.eligible === false ? row : { ...row, ...cache[keys[i]] });
 }
 
 function searchLines(searches, findings) {
@@ -396,7 +408,7 @@ export async function updateReview(folder, roster, selected, number, response, a
   if (selected !== undefined && (!roster[selected] || ![1, 2].includes(number) || !binaryAnswer(response))) {
     throw new Error('Supply one person number, the current question number, and yes or no.');
   }
-  const header = ['# Public work findings', '',
+  const header = ['# Sourced findings', '',
     'Reviewer answers distinguish candidate profiles. Each NPC line links to an original page with a named public credit. Directory listings, search snippets, and unrelated mentions are excluded. Coverage depends on which pages Exa returned and could retrieve.', '',
     'The questions table preserves the recorded answers. Where the wording has changed, it shows the original question alongside the current NPC wording. Only retained findings can receive generated dialogue.', '',
     'An *automatic extraction* came from the search pipeline. A *reviewed extract* came from a reviewer-selected passage. Both labels appear when both methods supplied cited evidence for the same attributed claim. Raw hit totals include results repeated across queries.', ''];
@@ -431,10 +443,15 @@ export async function updateReview(folder, roster, selected, number, response, a
     const label = extractionLabels(evidence, supplement, person, name);
     const dialogue = rosterDialogue(entry, person.name, evidence.nameVariants);
     const { groups, target, targetType, unlinked } = reviewContext(evidence, supplement, person, name, dialogue);
-    const options = { ...dialogue, groups };
+    const options = { ...dialogue, groups, decisions };
     await resumeInterview(path, saved, evidence, name, options, i === selected ? { number, response } : null, ask);
     const review = confirmReviewedSources(reviewPublicEvidence(evidence, name, decisions, options), person.confirmedSourceUrls,
       person.confirmedSourceUrls?.length ? rankIdentityCandidates(evidence, name, 'live', groups, undefined, dialogue.nameVariants) : []);
+    let retainedEvidence = markAnsweredFindings(review.findings, decisions);
+    if (evidence.reviewFocus === 'personal') {
+      retainedEvidence = prioritisePersonalFindings(retainedEvidence, name).map(row =>
+        row.personalReview.eligible || row.identityQuestionNumber ? row : { ...row, line: '', dialogueStatus: 'withheld', dialogueReason: 'career or context only' });
+    }
     if (name !== person.name) output.push('The exact name searched was **' + printable(name) + '**.', '');
     if (evidence.bylineSearches?.length) {
       output.push('**Exact-phrase searches and raw Exa hits**', '',
@@ -445,7 +462,7 @@ export async function updateReview(folder, roster, selected, number, response, a
     const counts = evidence.requests + ' web searches and ' + evidence.pageReads + ' original page requests.';
     output.push('Search coverage was ' + evidence.status + '. ' + counts +
       (evidence.note ? ' ' + printable(evidence.note) : ''), '');
-    if (person.profileUrl) output.push('Supplied [roster reference](<' + person.profileUrl + '>), ' +
+    if (person.profileUrl && evidence.seedStatus !== 'directory excluded') output.push('Supplied [roster reference](<' + person.profileUrl + '>), ' +
       printable(evidence.seedStatus || 'provided as context only') + '.', '');
     output.push('**Questions and reviewer answers**', '');
     const changedQuestion = review.questions.some(({ question }, index) => decisions[index].question !== question);
@@ -455,9 +472,9 @@ export async function updateReview(folder, roster, selected, number, response, a
     if (saved.pending) {
       const number = 'Q' + (decisions.length + 1), question = printable(reviewQuestion(saved.pending, name, dialogue));
       questionRows.push([number, question, ...(changedQuestion ? [''] : []), 'Awaiting your answer.']);
-      output.push(...markdownTable(headers, questionRows), '', '**Provisional example from the current leading profile**', '',
-        ...findingTable(review.findings.slice(0, 1), label), '',
-        'The complete list and filtering decisions will appear after the interview.', '');
+      output.push(...markdownTable(headers, questionRows), '', '**Provisional findings for the leading profile**', '',
+        ...findingTable(retainedEvidence, label), '', '**Currently filtered findings**', '',
+        ...findingTable([...review.filteredOut, ...unlinked], label, true), '');
       pending.push((i + 1) + '. ' + number + '. ' + question);
       continue;
     }
@@ -470,7 +487,7 @@ export async function updateReview(folder, roster, selected, number, response, a
       output.push(explanation);
     }
     jobs.push(async () => {
-      const retained = await generatedFindings(folder, i, review.findings, options, dialogueEngine);
+      const retained = await generatedFindings(folder, i, retainedEvidence, options, dialogueEngine);
       stats.retained += retained.length;
       stats.filtered += review.filteredOut.length + unlinked.length;
       for (const row of retained) {

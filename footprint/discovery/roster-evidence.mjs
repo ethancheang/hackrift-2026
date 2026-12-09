@@ -63,7 +63,7 @@ export function rosterEvidence(evidence, name, nameVariants = [name]) {
   return { ...evidence,
     matchesForReview: (evidence.matchesForReview ?? []).filter(source => nameVariants.some(form => explicitCredit(source, form))),
     findings: (evidence.findings ?? []).filter(finding =>
-      isPublicFindingCategory(finding.category) && !['interest', 'anecdote'].includes(finding.category) &&
+      isPublicFindingCategory(finding.category) && (evidence.reviewFocus === 'personal' || !['interest', 'anecdote'].includes(finding.category)) &&
       nameVariants.some(form => findingNamesSubject(finding, form) &&
         finding.sources.every(source => acceptable(source, form, finding.reviewedOriginal === true))) &&
       eligiblePublicPassage(finding.claim) && !noise.test(finding.claim)),

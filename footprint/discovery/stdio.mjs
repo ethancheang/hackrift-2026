@@ -12,8 +12,8 @@ async function dispatch(command) {
   if (command.action === 'start') {
     if (session && session.snapshot().status !== 'ended') throw Error('End the current session before starting another.');
     const mode = command.mode ?? 'live';
-    const { name, firstName, middleName, lastName, givenName, familyName, consent, confirmedSourceUrls } = command;
-    const next = createSearchSession({ name, firstName, middleName, lastName, givenName, familyName, consent, mode, confirmedSourceUrls });
+    const { name, firstName, middleName, lastName, givenName, familyName, consent, confirmedSourceUrls, reviewFocus } = command;
+    const next = createSearchSession({ name, firstName, middleName, lastName, givenName, familyName, consent, mode, confirmedSourceUrls, reviewFocus });
     if (mode === 'live') await loadDiscoverySettings();
     session = next;
     if (inputClosed) session.end();

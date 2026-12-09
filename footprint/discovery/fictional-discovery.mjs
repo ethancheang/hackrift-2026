@@ -7,21 +7,22 @@ const programmes = {
   'lantern-programme': {
     title: 'Lantern Loop at the Harbour Showcase',
     credits: [
-      'Mira Vale built Lantern Loop for the Harbour Showcase.',
-      'Mira Vale designed paper switches for Lantern Loop at the Harbour Showcase.',
-      'Mira Vale demonstrated a light-up map for Lantern Loop at the Harbour Showcase.',
+      ['project', 'Mira Vale built Lantern Loop for the Harbour Showcase.'],
+      ['project', 'Mira Vale designed paper switches for Lantern Loop at the Harbour Showcase.'],
+      ['project', 'Mira Vale demonstrated a light-up map for Lantern Loop at the Harbour Showcase.'],
+      ['interest', 'Mira Vale designed a hand-painted chess set for Lantern Loop at the Harbour Showcase as a hobby.'],
     ],
   },
   'atlas-programme': {
     title: 'Paper Atlas at the Harbour Showcase',
-    credits: ['Mira Vale presented Paper Atlas at the Harbour Showcase.'],
+    credits: [['project', 'Mira Vale presented Paper Atlas at the Harbour Showcase.']],
   },
 };
 
 export function fictionalSource(slug) {
   if (!Object.hasOwn(programmes, slug)) return null;
   const { title, credits } = programmes[slug];
-  return { title, passage: credits.join('\n') };
+  return { title, passage: credits.map(([, claim]) => claim).join('\n') };
 }
 
 // Rehearse with two fictional namesakes and an offline copy of each programme.
@@ -31,8 +32,8 @@ export function createExampleDiscovery(input, { onQuestion, shouldClarify = () =
   const name = discoveryName(input, defaultName);
   const identification = createIdentification(name, onQuestion, 'fictional', undefined, discoveryFirstName(input, defaultName));
   const controller = new AbortController();
-  const findings = Object.entries(programmes).flatMap(([slug, { credits }]) => credits.map(claim => ({
-    category: 'project', claim, sources: [{ url: 'fixture:' + slug, passage: claim }],
+  const findings = Object.entries(programmes).flatMap(([slug, { credits }]) => credits.map(([category, claim]) => ({
+    category, claim, sources: [{ url: 'fixture:' + slug, passage: claim }],
   })));
   let status = 'pending';
   function snapshot() {

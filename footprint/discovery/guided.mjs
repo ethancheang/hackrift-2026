@@ -11,14 +11,14 @@ import { publishedWorkCredit } from './work-credit.mjs';
 import { athleteBioCredit, athleticsCredit } from './athletics-credit.mjs';
 import { isConfirmedSource, validateConfirmedSourceUrls } from './confirmed-sources.mjs';
 import { independentlyLinked, planEvidenceHop } from './evidence-hop.mjs';
-import { playerMemoryFinding } from './player-memory.mjs';
+import { playerMemoryFinding, signedExposure } from './player-memory.mjs';
 
 const planningInstruction = 'Select one distinctive public work, activity, event, club, or publication title named in the supplied verified passages. Copy the title verbatim. Omit contact details, locations of regular activities, people’s names, and private identifiers. Return only JSON {"clue":"exact title"}, or an empty clue if none qualifies.';
 class OriginalUnavailable extends Error {}
 
 export function createGuidedDiscovery(input, {
   search = searchExa, read = fetchExaPage, ask = askGemma, now = () => performance.now(),
-  sessionId = randomUUID(), identityMode = 'profile', onQuestion, shouldClarify = () => true, initialSearches, selfSearch = false,
+  sessionId = randomUUID(), identityMode = 'profile', onQuestion, shouldClarify = () => true, initialSearches, selfSearch = false, reviewFocus = 'all',
 } = {}) {
   const name = discoveryName(input);
   const namePlan = input.firstName !== undefined ? discoverySearchNames(input) : undefined;
@@ -30,8 +30,9 @@ export function createGuidedDiscovery(input, {
     ? createIdentification(name, onQuestion, 'live', multipleForms ? nameVariants : undefined, discoveryFirstName(input)) : null;
   const confirmedUrls = validateConfirmedSourceUrls(input.confirmedSourceUrls);
   const { searches, candidates, retrieve, recordStatus } = createRetrieval({ identity, search, now, initialSearches, namePlan,
-    confirmedSourceUrls: confirmedUrls, allowMemberPages: selfSearch });
+    confirmedSourceUrls: confirmedUrls, allowMemberPages: selfSearch, reviewFocus });
   const recognised = new Set();
+  const selfExposures = new Map();
   const followUpEvidence = [], unlinkedFollowUp = { findings: [], matchesForReview: [] };
   const unlinkedUrls = new Set(), acceptedUrls = new Set();
   let activeHop;
@@ -64,6 +65,7 @@ export function createGuidedDiscovery(input, {
     return {
       status, reason, findings, firstVerifiedMs, elapsedMs: elapsed(),
       ...(recognised.size > 0 && { confirmedSourceUrls: [...recognised] }),
+      ...(selfExposures.size && { selfExposures: [...selfExposures.values()].map(row => ({ ...row })) }),
       ...(followUpEvidence.length && { followUpEvidence: structuredClone(followUpEvidence), unlinkedFollowUp: structuredClone(unlinkedFollowUp) }),
       ...(multipleForms && { nameVariants: [...nameVariants] }),
       matchesForReview: status === 'pending' ? [] : matchesForReview(findings),
@@ -96,9 +98,16 @@ export function createGuidedDiscovery(input, {
       signal.throwIfAborted();
       pageReads++;
       try {
-        const original = await read(url, options);
+        let original = await read(url, options);
         signal.throwIfAborted();
         publishersRead.add(publisher(url));
+        if (selfSearch && reviewFocus === 'personal') {
+          const exposure = signedExposure(original, nameVariants, url);
+          if (exposure) {
+            selfExposures.set(url, { ...exposure, playerConfirmedSource: isConfirmedSource(url, confirmedUrls) });
+            original = 'By ' + exposure.matchedName;
+          }
+        }
         if (multipleForms) originalCache.set(url, original);
         return original;
       } catch (error) {
@@ -214,7 +223,9 @@ export function createGuidedDiscovery(input, {
       if (activeHop) {
         followUpQuery = activeHop.query;
         followUpDisplay = { label: 'Grounded public activity', displayQuery: `"${activeHop.record.matchedName}" [public activity]`,
-          objective: 'Find original public programmes, reports, or publications that credit the named person for this activity. Prefer original results or explicit member links.' };
+          objective: reviewFocus === 'personal'
+            ? 'Find an original public caption, club programme, event result, or interview tying this person to the named activity. Look for another personal fact and an explicit link to the original profile.'
+            : 'Find original public programmes, reports, or publications that credit the named person for this activity. Prefer original results or explicit member links.' };
         followUpEvidence.push(activeHop.record);
         await runPass();
       }

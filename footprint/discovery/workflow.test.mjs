@@ -50,8 +50,28 @@ test('a binary encounter disambiguates fictional namesakes and links each reveal
     assert.ok(fictionalSource('lantern-programme').passage.includes(reveal.sources[0].passage));
   }
   assert.equal(fictionalSource('__proto__'), null);
-  assert.equal(play.reviewEvidence().filteredOut.length, 1);
-  assert.deepEqual(play.reviewEvidence().questions, [{ question: prompt.question, answer: 'yes' }]);
+  const audit = play.reviewEvidence();
+  const identity = audit.findings.filter(row => row.identityQuestionNumber);
+  assert.equal(audit.findings.length, 4);
+  assert.equal(identity.length, 1);
+  assert.equal(identity[0].line, '');
+  assert.ok(!result.findings.some(row => row.id === identity[0].id));
+  assert.equal(audit.filteredOut.length, 1);
+  assert.deepEqual(audit.questions, [{ question: prompt.question, answer: 'yes' }]);
+});
+
+test('personal review selects an independent hobby before the speech limit and keeps all evidence', async () => {
+  const play = createSearchSession({ name, mode: 'fictional', reviewFocus: 'personal' });
+  await start(play);
+  const result = await reply(play, 'yes');
+  assert.equal(result.findings.length, 1);
+  assert.equal(result.findings[0].category, 'interest');
+  assert.match(result.findings[0].line, /chess set/u);
+  const audit = play.reviewEvidence();
+  assert.equal(audit.findings.length, 4);
+  assert.equal(audit.filteredOut.length, 1);
+  assert.ok(audit.findings.some(row => !row.personalReview.eligible));
+  assert.throws(() => createSearchSession({ name, mode: 'fictional', reviewFocus: 'invalid' }), /review focus/u);
 });
 
 test('no rejects the credited profile and keeps the remaining namesake provisional', async () => {
@@ -237,13 +257,15 @@ test('a legacy two-field search binds its name to every question and sourced rev
   assert.equal(result.status, 'complete');
   assert.equal(queries.length, 5);
   assert.ok(queries.every(query => query.includes('"' + expected + '"') && !query.includes(reverse)));
-  assert.match(result.findings[0].line, /Paper Atlas/u);
+  assert.deepEqual(result.findings, []);
+  assert.equal(result.reason, 'no-independent-reveals');
   const audit = play.reviewEvidence();
   assert.deepEqual(audit.questions.map(q => q.answer), ['no', 'yes']);
   assert.equal(audit.filteredOut.length, 2);
   assert.equal(audit.findings.length, 1);
   for (const row of [...audit.findings, ...audit.filteredOut]) {
-    assert.ok(row.line.startsWith(givenName + ','));
+    if (row.identityQuestionNumber) assert.equal(row.line, '');
+    else assert.ok(row.line.startsWith(givenName + ','));
     assert.ok(!row.line.includes(familyName));
     assert.ok(row.sources.every(source => source.passage.includes(expected) && source.url !== publicUrl(4)));
   }

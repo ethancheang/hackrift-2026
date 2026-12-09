@@ -26,7 +26,13 @@ test('a strict yes or no is required and the first two questions partition only 
   assert.equal(audit.findings[0].attribution, 'direct');
   assert.equal(audit.filteredOut.length, 2);
   assert.match(audit.filteredOut[0].reason, /reviewer denied/u);
-  assert.ok([...audit.findings, ...audit.filteredOut].every(row => row.line.startsWith('Mira, ') && !row.line.includes('Vale') && row.sources[0].passage === row.claim));
+  assert.equal(audit.findings[0].identityQuestionNumber, 2);
+  assert.equal(audit.filteredOut[0].identityQuestionNumber, 1);
+  for (const row of [...audit.findings, ...audit.filteredOut]) {
+    assert.equal(row.sources[0].passage, row.claim);
+    if (row.identityQuestionNumber) assert.equal(row.line, '');
+    else assert.ok(row.line.startsWith('Mira, ') && !row.line.includes('Vale'));
+  }
   assert.throws(() => reviewPublicEvidence(original, name, [{ ...first, answer: 'unsure' }]), /yes or no/u);
 });
 
@@ -145,7 +151,8 @@ test('two questions separate three full-name credits across bylines and use the 
   assert.equal(finding.sources[0].matchedName, 'VALE Mira Lee');
   assert.equal(finding.sources[0].url, credits[1].sources[0].url);
   assert.equal(finding.attribution, 'provisional');
-  assert.ok(finding.line.startsWith('Mira Lee,') && !finding.line.includes('Vale'));
+  assert.equal(finding.identityQuestionNumber, 2);
+  assert.equal(finding.line, '');
   assert.deepEqual(review.filteredOut.map(row => row.sources[0].url),
     [credits[0].sources[0].url, credits[2].sources[0].url]);
 });
@@ -199,7 +206,8 @@ test('a multi-word first name never changes a cited name, an eponymous project, 
   assert.equal(audit.findings[0].sources[0].passage, personalTitle.claim);
   assert.equal(audit.findings[0].matchedName, 'Siah Siang Woo');
   for (const f of [...audit.findings, ...audit.filteredOut]) {
-    assert.ok(f.line.startsWith('Siang Woo, '));
+    if (f.identityQuestionNumber) assert.equal(f.line, '');
+    else assert.ok(f.line.startsWith('Siang Woo, '));
     assert.doesNotMatch(f.line, /Siah|Teoh|Archive/u);
   }
   const saved = { question: 'Siang Woo Siah, you worked on Jo Teoh Archive ah?', answer: 'yes',

@@ -74,6 +74,17 @@ test('broad searches forward their ranking objective and honour their result lim
   assert.equal((await searchExa(query, { objective, numResults: 8, fetchImpl })).length, 8);
 });
 
+test('a fallback that drops the requested phrase counts as zero exact hits', async () => {
+  const notice = 'Note: No results matched the site restriction site:example.org, exact phrase "Mira Vale" in the query; these results come from a search with those restrictions removed.';
+  let relaxed = false;
+  const hits = await searchExa('"Mira Vale" site:example.org', {
+    fetchImpl: async () => mcp(notice + '\n\nTitle: Similar result\nURL: https://example.org/other\n'),
+    onRelaxedQuery: () => { relaxed = true; },
+  });
+  assert.deepEqual(hits, []);
+  assert.equal(relaxed, true);
+});
+
 test('invalid ranking options are rejected before contacting Exa', async () => {
   const fetchImpl = () => assert.fail('Invalid options reached Exa');
   for (const numResults of [0, 11, 2.5, '5', null]) {

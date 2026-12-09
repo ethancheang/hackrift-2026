@@ -1,8 +1,9 @@
 import { urlKey } from './provider.mjs';
 import { profileKey } from './profile.mjs';
-import { publicSourceUrl } from './public-source.mjs';
+import { isPeopleDirectory, publicSourceUrl } from './public-source.mjs';
 import { containsFullName } from './full-name.mjs';
 import { exaAccountFailure } from './exa.mjs';
+import { personalSearchQueries } from './personal-search.mjs';
 
 export function namedPreview(hit, name) {
   return containsFullName(hit.title ?? '', name) || containsFullName(hit.text ?? '', name);
@@ -72,11 +73,13 @@ function selectDiverse(groups, limit, publisherCounts) {
   return selected;
 }
 
-export function createRetrieval({ identity, search, now, initialSearches = initialQueries(identity), namePlan, confirmedSourceUrls = [], allowMemberPages = false }) {
+export function createRetrieval({ identity, search, now, initialSearches, namePlan, confirmedSourceUrls = [], allowMemberPages = false, reviewFocus = 'all' }) {
   const searches = [], candidates = [], selectedKeys = new Set(), publisherCounts = new Map();
   const names = namePlan ? [...namePlan.full, ...namePlan.leads] : [identity.name];
-  const topics = initialSearches.length ? initialSearches : initialQueries(identity);
-  const opening = !namePlan ? initialSearches : Array.from({ length: Math.max(topics.length, names.length) }, (_, i) => {
+  const personal = reviewFocus === 'personal';
+  const topics = initialSearches?.length ? initialSearches : initialQueries(identity);
+  const opening = personal && !initialSearches ? personalSearchQueries(identity.name, namePlan, allowMemberPages) :
+    !namePlan ? initialSearches ?? topics : Array.from({ length: Math.max(topics.length, names.length) }, (_, i) => {
     const topic = topics[i % topics.length];
     const searchedName = names[i % names.length];
     const primary = '"' + identity.name + '"', chosen = '"' + searchedName + '"';
@@ -90,12 +93,13 @@ export function createRetrieval({ identity, search, now, initialSearches = initi
     if (spec.searchedName) Object.assign(trace, { searchedName: spec.searchedName, leadOnly: spec.leadOnly });
     searches.push(trace);
     try {
-      const options = { signal, objective: spec.objective, numResults: 8 };
+      const options = { signal, objective: spec.objective, numResults: personal ? 5 : 8,
+        onRelaxedQuery: () => { trace.relaxedResultsDiscarded = true; } };
       const hits = await search(spec.query, options);
       signal.throwIfAborted();
-      const results = hits.slice(0, 8);
+      const results = hits.slice(0, options.numResults);
       Object.assign(trace, { status: 'complete', returned: results.length });
-      const safe = results.filter(hit => publicSourceUrl(hit.url));
+      const safe = results.filter(hit => publicSourceUrl(hit.url) && !(personal && isPeopleDirectory(hit.url)));
       trace.excludedUrls = results.length - safe.length;
       return safe.map(hit => {
         const candidate = { url: hit.url, query: trace.query, status: 'pending' };
@@ -141,6 +145,7 @@ export function createRetrieval({ identity, search, now, initialSearches = initi
     const limit = followUpQuery ? 4 : 12;
     if (!followUpQuery) {
       for (const url of confirmedSourceUrls) {
+        if (personal && isPeopleDirectory(url)) continue;
         const key = urlKey(url);
         if (roundKeys.has(key)) continue;
         const candidate = { url, status: 'pending', query: 'Player-confirmed original' };

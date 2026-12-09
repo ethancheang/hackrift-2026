@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { collectCandidates } from './evidence-ranking.mjs';
 import { createGuidedDiscovery } from './guided.mjs';
-import { playerMemoryFinding } from './player-memory.mjs';
+import { playerMemoryFinding, signedExposure } from './player-memory.mjs';
 import { createSearchSession } from './workflow.mjs';
 
 const name = 'Mira Vale', url = 'https://artist.example/journal';
@@ -12,6 +12,7 @@ test('a signed caption supplies both the reported memory and its original words'
   for (const [caption, fact] of [
     ['I shared an old photo from my first race.', 'shared an old photo from their first race'],
     ['I learnt to bake bread with my grandmother.', 'learnt to bake bread with family'],
+    ['In my spare time, I enjoy making pottery.', 'enjoy making pottery'],
   ]) {
     const finding = playerMemoryFinding(header + caption, { name }, url);
     assert.ok(finding.claim.includes(fact));
@@ -20,6 +21,17 @@ test('a signed caption supplies both the reported memory and its original words'
     assert.equal(group.rows[0].sources[0].passage, 'By Mira Vale\n' + caption);
     assert.deepEqual(collectCandidates({ findings: [{ ...finding, claim: name + ' won the race.' }] }, name, 'live'), []);
   }
+});
+
+test('a signed birthday can be reviewed as an exposure without storing the date', () => {
+  const exposure = { kind: 'birthday', matchedName: name, url };
+  for (const line of ['My birthday is on 14 March.', 'I was born on May 3rd.']) {
+    assert.deepEqual(signedExposure(header + line, [name], url), exposure);
+  }
+  for (const line of ['My sister was born on May 3rd.', 'My birthday is a mystery.', 'The next concert is 4 May.']) {
+    assert.equal(signedExposure(header + line, [name], url), null);
+  }
+  assert.equal(signedExposure('By Avery Vale\nMy birthday is 14 March.', [name], url), null);
 });
 
 test('uncredited photos, comment threads, other authors, and disclosures about a named relative stay out', () => {

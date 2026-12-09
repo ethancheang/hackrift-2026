@@ -47,5 +47,9 @@ test('the notebook bridge handles stale replies, per-finding review, and ending 
   assert.equal(reversed.state.name, 'Vale Mira');
   assert.equal(reversed.state.prompt, null);
   assert.deepEqual(reversed.state.findings, []);
+  await send({ action: 'end' });
+  const { state: review } = await send({ action: 'start', mode: 'fictional', firstName: 'Mira', lastName: 'Vale', reviewFocus: 'personal' });
+  const { state: personal } = await send({ action: 'answer', promptId: review.prompt.id, text: 'yes' });
+  assert.deepEqual(personal.findings.map(row => row.category), ['interest']);
   child.stdin.end();
 });

@@ -1,9 +1,10 @@
 import { eligiblePublicPassage } from './discover.mjs';
 import { matchedFullName } from './full-name.mjs';
-import { publicSourceUrl } from './public-source.mjs';
+import { isPeopleDirectory, publicSourceUrl } from './public-source.mjs';
 import { originalRole } from './role-candidates.mjs';
+import { describesPersonalActivity } from './personal-review.mjs';
 
-const directory = /(?:^|\.)(?:signalhire\.com|rocketreach\.co|contactout\.com|zoominfo\.com|leadiq\.com|lusha\.com|theorg\.com|wiza\.co|exa\.ai|elitetrackr\.com|velocitra\.com)$/iu;
+const directory = /(?:^|\.)(?:theorg\.com|exa\.ai|elitetrackr\.com|velocitra\.com)$/iu;
 const feed = /\b(?:started|updated) this project\s*[\p{Pd}:|]\s*(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\w*\s+\d{1,2},?\s+\d{4}/iu;
 const unsuitable = /\?|\b(?:image|sign in|total professional experience|personal best|gossip|diagnos\w*|private|rumour\w*|alleg\w*)\b/iu;
 const social = /(?:^|\.)linkedin\.com$/iu;
@@ -12,7 +13,7 @@ const action = /\b(?:attend(?:ed)?|took part|present(?:ed)?|exhibit(?:ed)?|demon
 const orgMarker = /\b(?:[A-Z][A-Z\d]{1,}|[Gg]roup|[Ll]td|[Ii]nc|[Uu]niversity|[Cc]ollege|[Aa]rts|[Ll]abs|[Ss]tudios|[Gg]allery|[Aa]cademy|[Ii]nstitute|[Cc]ouncil|[Bb]oard)\b/u;
 
 export function unsuitableWorkSource(source) {
-  return !publicSourceUrl(source?.url) || directory.test(new URL(source.url).hostname) || feed.test(source.passage);
+  return !publicSourceUrl(source?.url) || isPeopleDirectory(source.url) || directory.test(new URL(source.url).hostname) || feed.test(source.passage);
 }
 
 // A named card or a signed first-person headline can establish the public
@@ -27,8 +28,11 @@ export function publishedWorkCredit(source, name) {
   if (separator > 0) {
     const label = headline.slice(separator + 3), text = headline.slice(0, separator);
     if (matchedFullName(label, name) === label && eligiblePublicPassage(headline) &&
-        /^(?:I |We |Our team |Just wrapped up |Had the chance to )/iu.test(text) &&
-        publicActivity.test(text) && action.test(text) && !/\b(?:never|didn’t|didn't|might|could have|would have)\b/iu.test(text)) {
+        !/\b(?:never|didn’t|didn't|did not|might|could have|would have)\b/iu.test(text)) {
+      const firstPerson = /^(?:I |In my (?:free|spare) time,? I )/iu.test(text);
+      if (firstPerson && describesPersonalActivity(text)) return { passage: headline, category: 'anecdote' };
+      if (!/^(?:I |We |Our team |Just wrapped up |Had the chance to )/iu.test(text) ||
+          !publicActivity.test(text) || !action.test(text)) return null;
       return { passage: headline, category: 'community' };
     }
   }
