@@ -33,7 +33,7 @@ Reveal the top three by harm, in third/second/first order. With fewer than three
 
 Below confidence 0.7, a finding with a question requires clarification. Buttons and keys 1/2/3 resolve `yes`, `no`, or `unsure`. `hideClarify` clears controls/listeners and settles any pending request as `unsure`. After awaiting, the game must check the encounter is still active before speaking, including after end/restart.
 
-A `no` skips speech and excludes that finding's harm from the numerator. Score = round(sum of non-rejected harms / (all findings count × 10) × 100). The denominator stays fixed. Prepared score: 58. Rejecting the run routine: 45. Empty findings: 0.
+A `no` skips speech and drops that finding from the score. The debrief score comes from `logic/rank.js`: category severity weighted by confidence, plus a bonus when a risky set of categories is present together. Prepared fixture score: 66. Saying "no" to the morning run scores 54, because the futsal routine still completes the home-area combination. Empty findings: 0. The exposure meter counts only findings a stranger has already delivered, so it starts at 0.
 
 `showDebrief({ findings, answers, prepared })` displays all findings ranked. Keep/change choices start unset, do not alter the score or account settings, and exclude rejected rows. The existing `#again` node is preserved; game.js owns replay.
 

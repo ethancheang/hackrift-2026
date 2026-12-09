@@ -10,3 +10,7 @@ Prototype: uses a fictional sample profile (`persona.js`). No real search yet.
 3. `node server.js`, then open http://localhost:8765.
 
 Controls: WASD or arrow keys to walk, drag to look around, Space to reply.
+
+## Test
+
+From this directory, `npm test` runs the ranking checks with Node's built-in test runner. No install step.
