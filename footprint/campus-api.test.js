@@ -1,0 +1,159 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import test from 'node:test';
+import { createCampusHandler } from './campus-api.js';
+
+async function startServer(t, options) {
+  const campus = createCampusHandler(options);
+  const server = createServer((req, res) => campus(req, res, req.url === '/api/tts' ? req.url : '/api/campus/' + req.url.slice(1)));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const base = 'http://127.0.0.1:' + server.address().port;
+  return async function request(path, { body, sessionId, origin } = {}) {
+    const headers = {};
+    if (sessionId) headers['x-campus-session'] = sessionId;
+    if (origin) headers.origin = origin;
+    if (body !== undefined) headers['content-type'] = 'application/json';
+    const response = await fetch(base + '/' + path, {
+      headers,
+      ...(body !== undefined && { method: 'POST', body: JSON.stringify(body) }),
+    });
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    const data = response.headers.get('content-type') === 'audio/mpeg' ? await response.text() : await response.json();
+    return { status: response.status, data };
+  };
+}
+
+async function nextState(request, sessionId) {
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const { status, data } = await request('state', { sessionId });
+    assert.equal(status, 200);
+    if (data.status !== 'searching') return data;
+    await delay(10);
+  }
+  assert.fail('The session did not leave the searching state.');
+}
+
+test('the campus API plays a fictional question and creates a source receipt without verdicts', async t => {
+  const request = await startServer(t);
+  const start = await request('start', { body: { mode: 'fictional' } });
+  assert.equal(start.status, 201);
+  const { sessionId } = start.data;
+  assert.equal((await request('state')).status, 404);
+  assert.equal((await request('state', { sessionId: randomUUID() })).status, 404);
+  let state = await nextState(request, sessionId);
+  assert.equal(state.status, 'question');
+  assert.equal(state.prompt.number, 1);
+  const firstId = state.prompt.id;
+  assert.equal((await request('answer', { sessionId, body: { promptId: firstId, answer: 'skip' } })).status, 409);
+  const answered = await request('answer', { sessionId, body: { promptId: firstId, answer: 'yes' } });
+  assert.equal(answered.status, 200);
+  assert.equal((await request('answer', { sessionId, body: { promptId: firstId, answer: 'yes' } })).status, 409);
+  state = await nextState(request, sessionId);
+  if (state.status === 'question') {
+    assert.equal(state.prompt.number, 2);
+    await request('answer', { sessionId, body: { promptId: state.prompt.id, answer: 'yes' } });
+    state = await nextState(request, sessionId);
+  }
+  assert.equal(state.status, 'complete');
+  assert.ok(state.findings.some(row => row.line.includes('Mira')));
+  const receipt = await request('end', { sessionId, body: {} });
+  assert.equal(receipt.status, 200);
+  assert.equal(receipt.data.mode, 'fictional');
+  assert.equal(receipt.data.score, null);
+  assert.ok(receipt.data.findings.every(row => row.sources.every(source => source.url.startsWith('fixture:'))));
+  assert.ok(receipt.data.findings.length >= state.findings.length);
+  assert.equal((await request('state', { sessionId })).status, 404);
+});
+
+test('live sessions require consent, respect capacity, and cancel when ended while searching', async t => {
+  const ended = [];
+  let loadCount = 0;
+  const request = await startServer(t, {
+    maxLiveSessions: 1,
+    loadSettings: () => { loadCount++; },
+    createSession(input) {
+      const sessionId = randomUUID();
+      assert.equal(input.firstName, 'Mira');
+      assert.equal(input.lastName, 'Vale');
+      return {
+        start() {},
+        snapshot: () => ({ sessionId, mode: input.mode, status: 'searching', reason: null, prompt: null, findings: [] }),
+        end: () => { ended.push(sessionId); },
+      };
+    },
+  });
+  const body = { firstName: 'Mira', lastName: 'Vale', consent: true, mode: 'live' };
+  assert.equal((await request('start', { body: { ...body, consent: false } })).status, 400);
+  assert.equal((await request('start', { body, origin: 'https://outside.example' })).status, 403);
+  assert.equal(loadCount, 0);
+  const { data } = await request('start', { body });
+  assert.equal(data.status, 'searching');
+  assert.equal((await request('start', { body })).status, 429);
+  const stopped = await request('end', { sessionId: data.sessionId, body: {} });
+  assert.deepEqual(stopped.data, {
+    sessionId: data.sessionId, mode: 'live', status: 'interrupted', reason: 'player-ended', findings: [], score: null,
+  });
+  assert.deepEqual(ended, [data.sessionId]);
+  const restarted = await request('start', { body });
+  assert.equal(restarted.status, 201);
+  assert.equal(loadCount, 1);
+  await request('end', { sessionId: restarted.data.sessionId, body: {} });
+});
+
+test('a live receipt omits excluded and unsupported sources and estimates from direct attribution only', async t => {
+  const sessionId = randomUUID();
+  const direct = {
+    id: 'school', category: 'school', claim: 'Mira Vale studies at Orchard College.', attribution: 'direct', line: '',
+    sources: [{ url: 'https://example.org/school', source: 'College', passage: 'Mira Vale studies at Orchard College.' }],
+  };
+  const possible = {
+    id: 'employer', category: 'employer', claim: 'Mira Vale works at Harbour Studio.', attribution: 'provisional', line: '',
+    sources: [{ url: 'https://example.org/work', source: 'Studio', passage: 'Mira Vale works at Harbour Studio.' }],
+  };
+  const unsupported = { ...direct, id: 'unsafe', sources: [{ ...direct.sources[0], url: 'http://example.org/school' }] };
+  const request = await startServer(t, {
+    loadSettings() {},
+    createSession: () => ({
+      start() {},
+      end() {},
+      snapshot: () => ({ sessionId, mode: 'live', status: 'complete', reason: null, prompt: null, findings: [possible] }),
+      reviewEvidence: () => ({
+        findings: [direct, possible, unsupported],
+        filteredOut: [{ ...direct, id: 'other-namesake' }],
+        selfExposures: [{ kind: 'email' }],
+      }),
+    }),
+  });
+  const start = await request('start', { body: { firstName: 'Mira', lastName: 'Vale', consent: true } });
+  assert.deepEqual(start.data.findings.map(finding => finding.id), ['employer']);
+  const { data } = await request('end', { sessionId, body: {} });
+  assert.deepEqual(data.findings.map(finding => finding.id), ['school', 'employer']);
+  assert.equal(data.score, 5);
+  assert.deepEqual(Object.keys(data), ['sessionId', 'mode', 'status', 'reason', 'findings', 'score']);
+});
+
+test('speech requires a current campus line and an approved voice before calling the provider', async t => {
+  const seen = [];
+  const request = await startServer(t, {
+    voices: ['approved-voice'],
+    synthesise: async args => {
+      seen.push(args);
+      return Buffer.from('fixture audio');
+    },
+  });
+  const { data: { sessionId } } = await request('start', { body: { mode: 'fictional' } });
+  const { prompt } = await nextState(request, sessionId);
+  const body = { text: 'Eh ' + prompt.question, voice: 'approved-voice' };
+  assert.equal((await request('api/tts', { body })).status, 404);
+  assert.equal((await request('api/tts', { sessionId, body: { ...body, text: 'A different line.' } })).status, 400);
+  assert.equal((await request('api/tts', { sessionId, body: { ...body, voice: 'another-voice' } })).status, 400);
+  assert.deepEqual(seen, []);
+  assert.deepEqual(await request('api/tts', { sessionId, body }), { status: 200, data: 'fixture audio' });
+  assert.deepEqual(seen, [body]);
+  await request('answer', { sessionId, body: { promptId: prompt.id, answer: 'yes' } });
+  assert.equal((await request('api/tts', { sessionId, body })).status, 400);
+  await request('end', { sessionId, body: {} });
+});

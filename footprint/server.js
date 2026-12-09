@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createCampusHandler } from './campus-api.js';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const env = await readFile(join(root, '.env'), 'utf8').catch(() => '');
@@ -14,32 +15,44 @@ const MODEL = 'eleven_flash_v2_5'; // lowest latency
 // Singaporean-accent voices from the ElevenLabs library, in the same order as the NPC roles in game.js.
 export const VOICES = ['O3B4h9iVPqH69Lunrme0', 'keq9BWrGRYbiHfZFjX0i', 'i9SZdx1xJqqryIiaFdmN', 'SuG4FbxBzXRts1WBLBrE', 'PHS7Re4X5gu9oeMk7Pms'];
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.glb': 'model/gltf-binary' };
-const PUBLIC = new Set(['/index.html', '/game.js', '/persona.js', '/world.js', '/flow.js', '/shared/findings.js', '/logic/rank.js', '/world-floorplan.js', '/data/campus-layout.json']);
+const PUBLIC = new Set([
+  '/index.html', '/game.js', '/persona.js', '/world.js', '/flow.js', '/shared/findings.js',
+  '/logic/rank.js', '/world-floorplan.js', '/data/campus-layout.json',
+  '/campus-session.js', '/campus-receipt.js', '/campus-ui.css',
+]);
+const campus = createCampusHandler({ voices: VOICES, synthesise: KEY ? synthesiseSpeech : undefined });
 const isPublic = f => PUBLIC.has(f) || (/^\/assets\/[\w\-./]+\.(glb|png|jpg)$/.test(f) && !f.includes('..'));
 
-async function tts(req, res) {
-  let body = '';
-  for await (const chunk of req) { body += chunk; if (body.length > 4000) return res.writeHead(413).end(); }
-  const { text, voice } = JSON.parse(body || '{}');
-  if (!KEY) return res.writeHead(503, { 'content-type': 'text/plain' }).end('No ElevenLabs key configured');
-  if (typeof text !== 'string' || !text || text.length > 400 || !VOICES.includes(voice)) return res.writeHead(400).end();
-  const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voice}?output_format=mp3_44100_128`, {
-    method: 'POST', headers: { 'xi-api-key': KEY, 'content-type': 'application/json', accept: 'audio/mpeg' },
-    body: JSON.stringify({ text, model_id: MODEL })
+async function synthesiseSpeech({ text, voice }, signal) {
+  const response = await fetch('https://api.elevenlabs.io/v1/text-to-speech/' + voice + '?output_format=mp3_44100_128', {
+    method: 'POST',
+    headers: { 'xi-api-key': KEY, 'content-type': 'application/json', accept: 'audio/mpeg' },
+    body: JSON.stringify({ text, model_id: MODEL }),
+    redirect: 'error',
+    signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
   });
-  if (!r.ok) { console.error('ElevenLabs', r.status, await r.text()); return res.writeHead(502).end(); }
-  res.writeHead(200, { 'content-type': 'audio/mpeg', 'cache-control': 'no-store' });
-  res.end(Buffer.from(await r.arrayBuffer()));
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error('Speech unavailable.');
+  }
+  return Buffer.from(await response.arrayBuffer());
 }
 
 createServer(async (req, res) => {
   try {
     const path = new URL(req.url, 'http://x').pathname;
-    if (req.method === 'POST' && path === '/api/tts') return await tts(req, res);
+    if (path === '/api/tts' || path.startsWith('/api/campus/')) return await campus(req, res, path);
     if (path === '/api/voices') return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ voices: KEY ? VOICES : [] }));
     const file = path === '/' ? '/index.html' : normalize(path).replaceAll('\\', '/');
     if (!isPublic(file)) return res.writeHead(404).end();
+    let content;
+    try {
+      content = await readFile(join(root, file));
+    } catch (error) {
+      if (['ENOENT', 'ENOTDIR', 'EISDIR'].includes(error.code)) return res.writeHead(404).end();
+      throw error;
+    }
     res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream' });
-    res.end(await readFile(join(root, file)));
+    res.end(content);
   } catch (e) { console.error(e); if (!res.headersSent) res.writeHead(500); res.end(); }
 }).listen(PORT, () => console.log(`Footprint on http://localhost:${PORT} (ElevenLabs ${KEY ? 'on' : 'OFF: no key'})`));
