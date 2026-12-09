@@ -1,7 +1,12 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
-import { buildWorld, collide, SPAWN, MAP_BOUNDS, FOOTPRINTS, GREEN_PTS, FLOORS, floorY, levelAtY, FLOOR_AREAS, LIFTS, ROOMS, floorWalkable, clampFloor, roomAt, setViewLevel, buildingAt } from './world.js';
+// world.js stays the default campus. ?map=floorplan builds both plots from data/campus-layout.json.
+const useFloorplan = new URLSearchParams(location.search).get('map') === 'floorplan';
+const {
+  buildWorld, collide, SPAWN, MAP_BOUNDS, FOOTPRINTS, GREEN_PTS, FLOORS, floorY, levelAtY,
+  FLOOR_AREAS, LIFTS, ROOMS, floorWalkable, clampFloor, roomAt, setViewLevel, buildingAt
+} = await import(useFloorplan ? './world-floorplan.js' : './world.js');
 import { FINDINGS } from './persona.js';
 import { PREPARED_LABEL, revealQueue, needsClarify, askClarify, hideClarify, showDebrief, footprintScore } from './flow.js';
 
@@ -97,8 +102,11 @@ function nearest(p) {
 const floorNodes={}, allUpper=Object.values(FLOOR_AREAS).flat(2);
 const upperBounds={x1:Math.min(...allUpper.map(p=>p[0])),x2:Math.max(...allUpper.map(p=>p[0])),z1:Math.min(...allUpper.map(p=>p[1])),z2:Math.max(...allUpper.map(p=>p[1]))};
 for(const l of FLOORS.filter(l=>l>2)) {
-  const list=floorNodes[l]=[], lookup=new Map();
-  for(let x=Math.floor(upperBounds.x1),i=0;x<=upperBounds.x2;x++,i++)for(let z=Math.floor(upperBounds.z1),j=0;z<=upperBounds.z2;z++,j++) {
+  const list=floorNodes[l]=[], lookup=new Map(), pts=FLOOR_AREAS[l].flat();
+  if(!pts.length) continue;
+  const x1=Math.min(...pts.map(p=>p[0])), x2=Math.max(...pts.map(p=>p[0]));
+  const z1=Math.min(...pts.map(p=>p[1])), z2=Math.max(...pts.map(p=>p[1]));
+  for(let x=Math.floor(x1),i=0;x<=x2;x++,i++)for(let z=Math.floor(z1),j=0;z<=z2;z++,j++) {
     if(floorWalkable(l,x,z)){const n={p:new THREE.Vector3(x,floorY(l),z),i,j,links:[]};list.push(n);lookup.set(`${i},${j}`,n);}
   }
   for(const n of list)for(const [di,dj] of [[1,0],[0,1],[1,1],[1,-1]]){const b=lookup.get(`${n.i+di},${n.j+dj}`);if(b&&clear(n.p,b.p)){n.links.push(b);b.links.push(n);}}
@@ -371,6 +379,7 @@ function finish() {
 }
 
 const keys=new Set(); let yaw=Math.PI, pitch=.42, zoom=10, dragging=false, dragDistance=0;
+if(useFloorplan){yaw=-2.36;pitch=.58;zoom=18;}
 addEventListener('keydown',e=>{
   if(awaitingStart && ['Enter','Space'].includes(e.code)) {
     e.preventDefault(); if(!e.repeat)begin(); return;
@@ -407,11 +416,13 @@ function step(n,dt,speed) {
   n.mesh.rotation.y=Math.atan2(delta.x,delta.z);animate(n,speed>8?'sprint':'walk');
 }
 const ray=new THREE.Raycaster(), focus=new THREE.Vector3(), desired=new THREE.Vector3(), direction=new THREE.Vector3();
-camera.position.copy(spawn).add(new THREE.Vector3(0,7,-14));
+camera.position.copy(spawn).add(useFloorplan
+  ? new THREE.Vector3(Math.sin(yaw)*Math.cos(pitch)*zoom, Math.sin(pitch)*zoom+2, Math.cos(yaw)*Math.cos(pitch)*zoom)
+  : new THREE.Vector3(0,7,-14));
 function updateCamera(dt) {
-  const inBuilding = level > 2 ? buildingAt(player.position.x, player.position.z) : null;
+  const inBuilding = level > 2 || useFloorplan ? buildingAt(player.position.x, player.position.z) : null;
   if (`${level}|${inBuilding}` !== viewKey) applyView(level, inBuilding);
-  for(const n of npcs) n.mesh.visible = level===2 || n.level<=level;
+  for(const n of npcs) n.mesh.visible = useFloorplan ? n.level===level : (level===2 || n.level<=level);
   focus.copy(player.position);focus.y+=1.4;
   desired.set(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch)).multiplyScalar(zoom).add(focus);
   camera.position.lerp(desired,1-Math.exp(-8*dt));
@@ -434,7 +445,10 @@ function minimap() {
   ctx.save();ctx.translate(mx(player.position.x),mz(player.position.z));ctx.rotate(-player.rotation.y);
   ctx.fillStyle='#163d50';ctx.beginPath();ctx.moveTo(0,7);ctx.lineTo(-4,-4);ctx.lineTo(4,-4);ctx.closePath();ctx.fill();ctx.restore();
   if(talker){ctx.fillStyle='#bf3028';ctx.beginPath();ctx.arc(mx(talker.mesh.position.x),mz(talker.mesh.position.z),4,0,Math.PI*2);ctx.fill();}
-  ctx.fillStyle='#24333b';ctx.font='11px system-ui';ctx.fillText(`Campus Heart \u00b7 Level ${level} \u00b7 N \u2191`,8,map.height-8);
+  ctx.fillStyle='#24333b';ctx.font='11px system-ui';
+  const here=useFloorplan && LIFTS.find(d=>d.level===level);
+  const floorName=here ? LIFTS.filter(d=>d.level===level).sort((a,b)=>(a.p[0]-player.position.x)**2+(a.p[1]-player.position.z)**2-(b.p[0]-player.position.x)**2-(b.p[1]-player.position.z)**2)[0].title.split('·')[0].trim() : `Level ${level}`;
+  ctx.fillText(`${useFloorplan ? 'SIT Punggol' : 'Campus Heart'} · ${useFloorplan ? floorName : `Level ${level}`} · N \u2191`,8,map.height-8);
 }
 let last=performance.now();
 function frame(now) {
