@@ -1,6 +1,6 @@
 ﻿<h1 align="center">Breadcrumbs</h1>
 
-<p align="center"><img src="docs/images/banner.png" alt="Breadcrumbs: a stranger on campus tells the player where they live and when they run" width="100%"></p>
+<p align="center"><img src="docs/images/banner.png" alt="Breadcrumbs at the SIT campus" width="100%"></p>
 
 <p align="center">
   <img alt="HackRift 2026" src="https://img.shields.io/badge/HackRift-2026-b3261e?style=for-the-badge">
@@ -14,14 +14,12 @@
   <a href="LIVE_URL">Play it</a> &middot;
   <a href="VIDEO_URL">Demo video</a> &middot;
   <a href="DECK_URL">Pitch deck</a> &middot;
-  <a href="footprint/FINDINGS.md">Findings format</a>
+  <a href="breadcrumbs/FINDINGS.md">Findings format</a>
 </p>
 
 ---
 
 A tagged photo, a shared hobby, or a workplace on a profile can connect details that appear on separate public pages. Breadcrumbs lets you explore what a stranger could learn about you and inspect the evidence yourself.
-
-Choose a live self-search or a clearly labelled fictional run.
 
 ## How a run works
 
@@ -63,7 +61,7 @@ flowchart LR
 
 <p align="center"><img src="docs/images/plaza.png" alt="Students and the SIT sign in the campus plaza" width="100%"><br><sub>The SIT campus plaza.</sub></p>
 
-Select **Try a fictional run** to rehearse with a sample profile. Try answering the identity question differently on a second walk to see how the results change.
+For a live playtest, use the [campus checklist](breadcrumbs/README.md#playtest).
 
 ## How scoring works
 
@@ -89,7 +87,7 @@ flowchart LR
     class S,BAND score
 ```
 
-[`logic/rank.js`](footprint/logic/rank.js) calculates each finding's vulnerability as **category severity × confidence × 10, plus combination bonuses**, rounded and capped at 100. Invalid findings and those below the default confidence floor of 0.5 do not count.
+[`logic/rank.js`](breadcrumbs/logic/rank.js) calculates each finding's vulnerability as **category severity × confidence × 10, plus combination bonuses**, rounded and capped at 100. Invalid findings and those below the default confidence floor of 0.5 do not count.
 
 | Public details combined | Risk | Bonus per involved finding |
 |---|---|---|
@@ -152,17 +150,17 @@ Requires **Node.js 24.18.0**. No dependency install or build step. The browser l
 From the repository root:
 
 ```sh
-cd footprint
+cd breadcrumbs
 cp .env.example .env
 # Set EXA_API_KEY, ADAPTION_API_KEY, and ELEVENLABS_API_KEY in .env.
-node server.js
+npm start
 ```
 
-In PowerShell, use `Copy-Item .env.example .env` for the copy step. Open [the game](http://localhost:8765). A fictional run needs no discovery keys. Without an ElevenLabs key, dialogue remains visible and uses local browser speech where available.
+In PowerShell, use `Copy-Item .env.example .env` for the copy step. Open [the game](http://localhost:8765). Without an ElevenLabs key, dialogue remains visible and uses local browser speech where available.
 
-Keep the keys in the ignored `footprint/.env` file. Set `FOOTPRINT_ENV_FILE` to the absolute path of that file when you want to share the same provider settings with another local checkout.
+Keep the keys in the ignored `breadcrumbs/.env` file. Set `BREADCRUMBS_ENV_FILE` to the absolute path of that file when you want to share the same provider settings with another local checkout.
 
-Run the tests from `footprint/`:
+Run the tests from `breadcrumbs/`:
 
 ```sh
 npm test
@@ -173,15 +171,15 @@ npm test
 | Part | Implementation |
 |---|---|
 | 3D world | three.js r160 through an import map; no build step |
-| Server and voices | Node `server.js` serves the game and proxies ElevenLabs text-to-speech; the key never reaches the browser |
+| Server and voices | Node `breadcrumbs/server/server.js` serves the game and proxies ElevenLabs text-to-speech with a server-side key |
 | Voice fallback | Browser speech synthesis |
 | Public self-search | Exa reads public originals, and Adaption Gemma checks evidence and drafts dialogue |
-| Assets | Kenney CC0 characters and props; see [asset credits](footprint/assets/CREDITS.md) |
+| Assets | Kenney CC0 characters and props; see [asset credits](breadcrumbs/assets/CREDITS.md) |
 | Tests | Node's built-in runner, `node --test`, through `npm test` |
 
 ## Privacy
 
-The live session sends name-based queries to Exa and selected public evidence to Adaption. When ElevenLabs voices are enabled, NPC lines go to ElevenLabs through the server proxy. The game keeps player information in memory for the walk and does not persist findings. The fictional run uses sample evidence.
+The live session sends name-based queries to Exa and selected public evidence to Adaption. When ElevenLabs voices are enabled, NPC lines go to ElevenLabs through the server proxy. The game keeps player information in memory for the walk and does not persist findings.
 
 <a id="getting-started"></a>
 

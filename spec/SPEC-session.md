@@ -4,7 +4,7 @@
 
 ## Objective and interface
 
-Let a player knowingly choose between exploring their own footprint and experiencing a prepared demonstration. Live onboarding asks for their name and LinkedIn URL and describes the public search and how its results will be used in the game. Age and gender are unnecessary for this flow.
+Let a player knowingly choose between exploring their own public trail and experiencing a prepared demonstration. Live onboarding asks for their name and LinkedIn URL and describes the public search and how its results will be used in the game. Age and gender are unnecessary for this flow.
 
 Supply the selected mode to findings, the game, and the debrief. A prepared session identifies its material as a replay or a fictional example. Ending the session establishes the cut-off for the debrief. Starting again creates a fresh session.
 

@@ -1,0 +1,6 @@
+{
+  "name": "breadcrumbs-game",
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "node server/server.js", "test": "node --test" }
+}

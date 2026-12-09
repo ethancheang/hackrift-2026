@@ -1,10 +1,10 @@
-# HackRift Footprint V1 capability map
+# HackRift Breadcrumbs V1 capability map
 
 **Status:** Capability map approved by the team on 8 December 2026. The team also approved the six linked V1 specifications.
 
 ## Product intent
 
-A player who has been active online walks through a crowded SIT Campus Heart. A stranger mentions a detail the player never supplied. The player can trace it to its public source, see why it might matter, and decide whether to change anything. People worldwide with a public footprint are the primary audience. University students are a secondary audience. A player who understands the finding and chooses to keep it public has achieved the intended outcome.
+A player who has been active online walks through a crowded SIT Campus Heart. A stranger mentions a detail the player never supplied. The player can trace it to its public source, see why it might matter, and decide whether to change anything. People worldwide with a public trail are the primary audience. University students are a secondary audience. A player who understands the finding and chooses to keep it public has achieved the intended outcome.
 
 ## Capabilities
 
@@ -31,15 +31,15 @@ For an impact test, invite a volunteer to predict what a stranger could learn, t
 
 ## Shared engineering conventions for all six specifications
 
-**Baseline.** The reference is [the prototype at `2f4a1a2`](https://github.com/ethancheang/hackrift-2026/tree/2f4a1a244d0059f58e03c112e0da94350f13b436/footprint). Its browser UI is in `footprint/index.html`, its scene and interactions are in `footprint/game.js`, its fictional data is in `footprint/persona.js`, and its Node.js server is in `footprint/server.js`. The prototype uses Node.js 18+ and Three.js 0.160.0. These paths describe the feature branch. Each spec describes a responsibility and leaves the eventual application file layout to implementation.
+**Baseline.** The reference is [the prototype at `2f4a1a2`](https://github.com/ethancheang/hackrift-2026/tree/2f4a1a244d0059f58e03c112e0da94350f13b436). In the current checkout, the browser UI is in `breadcrumbs/client/index.html`, its scene and interactions are in `breadcrumbs/client/campus/game.js`, its fictional data is in `breadcrumbs/data/persona.js`, and its Node.js server is in `breadcrumbs/server/server.js`. The current version uses Node.js 24 and Three.js 0.160.0. Each spec describes a responsibility and leaves the eventual application file layout to implementation.
 
-**Commands.** From a repository root containing the prototype, run `npm --prefix footprint start` and open `http://localhost:8765`. From the repository root, inspect the pinned baseline with `git show 2f4a1a2:footprint/README.md`. For a proposed commit, the repository whitespace check is `git diff --staged --check`. The prototype declares a start script only. Build, formatter, linter, and automated test commands and test locations are to be documented with the first implementation that introduces them.
+**Commands.** From the repository root, run `npm --prefix breadcrumbs start` and open `http://localhost:8765`. From the repository root, inspect the pinned baseline with `git show --stat 2f4a1a2`. For a proposed commit, the repository whitespace check is `git diff --staged --check`. Run `npm --prefix breadcrumbs test` to check the current implementation.
 
 **Style.** Follow [the repository conventions](../CONTRIBUTING.md) and [EditorConfig](../.editorconfig). Use British English in team-facing material. The prototype uses JavaScript modules. For example, the existing scene setup makes its dependencies explicit:
 
 ```js
 import * as THREE from 'three';
-import { FINDINGS, RISK } from './persona.js';
+import { FINDINGS, RISK } from '../../data/persona.js';
 ```
 
 **Verification.** Each specification gives checks a reviewer can perform with fictional examples, controlled delayed or failed searches, or an opted-in live run. A prepared example can establish downstream behaviour. The discovery acceptance check needs independent live evidence. Proposed checks below are review criteria, not completed tests.

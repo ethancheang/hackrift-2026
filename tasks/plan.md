@@ -16,7 +16,7 @@ Each person owns both the prerequisite and the task that consumes it within thei
 | Siang Woo | Build the Campus Heart route and the player-facing screens. Own all wiring from onboarding, the game loop, clarification prompts, and the debrief to Ethan’s session data. | T2 → T5 → T8 → T11 |
 | Ethan | Build the session model with a fictional source, draft the rubric, and generate grounded dialogue and debrief data. Own demo coordination. | Start T3 and T6 independently. Both feed T9, then T12. |
 
-**Working base.** Use the prototype at `2f4a1a2` on `feature/footprint-game` and the [V1 specifications in this PR](../spec/capability-map.md). Jiro owns the discovery adapter and replay data. Ethan owns the session, assessment, and dialogue modules, including connecting the session to the discovery adapter. Siang Woo owns the frontend session adapter, `footprint/index.html`, and the scene loop in `footprint/game.js`. Each owner controls the connection on their side.
+**Working base.** Use the prototype at `2f4a1a2` and the [V1 specifications in this PR](../spec/capability-map.md). Jiro owns the discovery adapter and replay data. Ethan owns the session, assessment, and dialogue modules, including connecting the session to the discovery adapter. Siang Woo owns the frontend session adapter, `breadcrumbs/client/index.html`, and the scene loop in `breadcrumbs/client/campus/game.js`. Each owner controls the connection on their side.
 
 ## Shared example and interface for day one
 
@@ -45,7 +45,7 @@ These checks run when their inputs are available. Nobody pauses their own stream
 
 ## First end-to-end demo test
 
-**Setup.** Ethan runs `npm --prefix footprint start` from the prototype checkout and opens `http://localhost:8765`. Siang Woo selects Ethan’s actual session model with the fictional provider through the frontend adapter. Use the two fictional findings above, disable live search and ElevenLabs, and leave the browser text visible. The prototype declares a start script only. Use runtime checks from the checklist until the implementation introduces focused tests.
+**Setup.** Ethan runs `npm --prefix breadcrumbs start` from the current checkout and opens `http://localhost:8765`. Siang Woo selects Ethan’s actual session model with the fictional provider through the frontend adapter. Use the two fictional findings above, disable live search and ElevenLabs, and leave the browser text visible. The prototype declares a start script only. Use runtime checks from the checklist until the implementation introduces focused tests.
 
 1. **Enter.** Siang Woo selects the prepared fictional session without supplying an identity. Jiro verifies that its mode label persists into the world and that no live search request is made.
 2. **Encounter.** Siang Woo walks the two-landmark route, lets one NPC approach, checks the line against the showcase source, dismisses it, and resumes walking.

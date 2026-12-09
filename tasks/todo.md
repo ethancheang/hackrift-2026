@@ -2,7 +2,7 @@
 
 [Implementation plan, shared interface, and demo scripts](plan.md) · [Approved specifications](../spec/capability-map.md)
 
-Each task has one owner. Every numbered prerequisite belongs to that owner. Local checks use the shared examples in the plan. The final section records tests that exercise more than one person’s work. File hints are relative to the prototype’s `footprint/` directory or describe proposed adjacent files. S covers one or two files and M covers three to five.
+Each task has one owner. Every numbered prerequisite belongs to that owner. Local checks use the shared examples in the plan. The final section records tests that exercise more than one person’s work. File hints are relative to the prototype’s `breadcrumbs/` directory or describe proposed adjacent files. S covers one or two files and M covers three to five.
 
 ## Jiro’s workstream
 
