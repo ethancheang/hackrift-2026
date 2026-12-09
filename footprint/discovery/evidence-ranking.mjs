@@ -1,7 +1,7 @@
 import { rankSources } from './ranking.mjs';
 import { findingLine, npcVoice } from './npc-dialogue.mjs';
 import { isAffiliationCategory, namedAffiliation } from './affiliation.mjs';
-import { fictionalSource } from './fictional-discovery.mjs';
+import { fictionalSource } from './fictional-sources.mjs';
 import { clueWords, publicClue } from './context-credit.mjs';
 import { claimId, isPublicFindingCategory, normaliseClaim } from './discover.mjs';
 import { containsFullName, matchedFullName, visibleText } from './full-name.mjs';
