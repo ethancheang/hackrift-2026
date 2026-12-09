@@ -11,7 +11,9 @@ import { binaryAnswer, nextIdentityQuestion, reviewPublicEvidence, supportsPropo
 import { rosterCandidateGroups } from './roster-evidence.mjs';
 import { rankIdentityCandidates } from './evidence-ranking.mjs';
 import { originalCreditsEmployer } from './role-candidates.mjs';
-import { discoveryName, visibleText } from './full-name.mjs';
+import { discoveryName, discoveryNameVariants, matchedFullName, visibleText } from './full-name.mjs';
+import { urlKey } from './provider.mjs';
+import { normaliseClaim } from './discover.mjs';
 import { loadDiscoverySettings } from './settings.mjs';
 
 const validName = value => typeof value === 'string' && value.length <= 120 &&
@@ -19,40 +21,68 @@ const validName = value => typeof value === 'string' && value.length <= 120 &&
 
 function rosterPerson(entry) {
   const name = discoveryName(entry);
+  if (entry.firstName !== undefined) return { ...entry, name };
   const { givenName, familyName, nameOrder, ...details } = entry;
   return { ...details, name };
 }
 
-// The reviewer identifies people from public work. Their answers never enter player scoring.
-export async function collectPublicWork(person, providers = {}) {
-  const displayName = discoveryName(person);
-  const name = person.searchName || displayName;
-  if (!validName(name)) throw new Error('Supply a full public name.');
+function rosterBylines(person) {
+  const primary = person.firstName === undefined && person.searchName ? { name: person.searchName } : person;
+  const variants = discoveryNameVariants(primary);
+  const alias = person.searchName && !variants.some(form => form.toLowerCase() === person.searchName.toLowerCase())
+    ? person.searchName : null;
+  return { primary, variants: alias ? [...variants, alias] : variants, alias };
+}
+
+// Reviewer answers describe public work and never enter player scoring.
+export async function collectPublicWork(entry, providers = {}) {
+  const person = rosterPerson(entry);
+  const { primary, variants, alias } = rosterBylines(person);
+  if (person.searchName && !validName(person.searchName)) throw new Error('Supply a full public byline.');
   const topics = [
     'staff biography employer alumni profile',
     'conference speaker panel event programme',
     'project contributor showcase competition',
     'publication professional achievement' + (person.hint ? ' ' + person.hint : ''),
   ];
-  const initialSearches = topics.map(topic => ({
-    label: topic,
-    query: '"' + name + '" ' + topic,
-    objective: 'Find original public work and professional credits. Prefer explicit full names, organisations, and attributed activities.',
-  }));
-  const discovery = createGuidedDiscovery({ name, profileUrl: '' }, {
-    ...providers, identityMode: 'name-only', initialSearches, shouldClarify: () => false,
-  });
-  const result = await discovery.start();
-  const { status, reason, note, requests, pageReads, matchesForReview } = result;
-  const findings = result.findings.filter(item => !['anecdote', 'interest', 'public_contact'].includes(item.category));
-  const evidence = { status, reason, note, requests, pageReads, findings, matchesForReview };
+  async function collectByline(input, terms) {
+    const name = discoveryName(input);
+    const initialSearches = terms.map(topic => ({
+      label: topic,
+      query: '"' + name + '" ' + topic,
+      objective: 'Find original public work and professional credits. Prefer explicit full names, organisations, and attributed activities.',
+    }));
+    const discovery = createGuidedDiscovery({ ...input, profileUrl: '' }, {
+      ...providers, identityMode: 'name-only', initialSearches, shouldClarify: () => false,
+    });
+    const result = await discovery.start();
+    const searches = result.searches.filter(search => search.searchedName || input.name === alias).map(search => ({
+      name: search.searchedName || name, leadOnly: Boolean(search.leadOnly), status: search.status, returned: search.returned,
+      urls: [...new Set(result.candidates.filter(c => c.query === search.query && publicSourceUrl(c.url)).map(c => c.url))],
+    }));
+    return { result, searches };
+  }
+  const runs = [await collectByline(primary, topics)];
+  if (alias) runs.push(await collectByline({ name: alias }, [topics[0]]));
+  const results = runs.map(run => run.result);
+  const { status, reason, note } = results.find(result => result.status !== 'complete') || results[0];
+  const findings = results.flatMap(result => result.findings).filter(item => !['anecdote', 'interest', 'public_contact'].includes(item.category));
+  const matchesForReview = results.flatMap(result => result.matchesForReview);
+  const evidence = { status, reason, note, requests: results.reduce((n, r) => n + r.requests, 0),
+    pageReads: results.reduce((n, r) => n + r.pageReads, 0), findings, matchesForReview };
+  if (person.firstName !== undefined) {
+    evidence.nameVariants = variants;
+    evidence.bylineSearches = runs.flatMap(run => run.searches);
+  }
   if (person.profileUrl) {
     if (!publicSourceUrl(person.profileUrl)) throw new Error('Supply a public HTTPS roster reference.');
     evidence.pageReads++;
     try {
       const original = await (providers.read ?? fetchExaPage)(person.profileUrl);
-      const credits = scopedReviewCredits(original, { name, profileUrl: person.profileUrl });
-      matchesForReview.push(...credits.map(credit => ({ url: person.profileUrl, ...credit })));
+      const credits = variants.flatMap(byline => scopedReviewCredits(original, { name: byline, profileUrl: person.profileUrl })
+        .map(credit => ({ url: person.profileUrl, ...credit,
+          ...(person.firstName !== undefined && { matchedName: matchedFullName(credit.passage, byline) }) })));
+      matchesForReview.push(...credits);
       evidence.seedStatus = credits.length ? 'retrieved with exact-name passages' : 'retrieved without an eligible exact-name passage';
     } catch {
       evidence.status = 'incomplete';
@@ -80,8 +110,13 @@ async function save(path, content) {
 
 const checkpoint = (folder, index) => join(folder, 'subject-' + (index + 1) + '.json');
 function searchIdentity(person) {
-  const { confirmedOrganisation, confirmedProject, ...inputs } = rosterPerson(person);
+  const { confirmedOrganisation, confirmedProject, firstName, middleName, lastName, nameOrder, ...inputs } = rosterPerson(person);
   return inputs;
+}
+
+function compatibleCheckpoint(saved, person) {
+  if (!isDeepStrictEqual(searchIdentity(saved.person), searchIdentity(person))) return false;
+  return !saved.evidence.nameVariants || isDeepStrictEqual(saved.evidence.nameVariants, rosterBylines(person).variants);
 }
 
 export async function markIssued(folder, index, number) {
@@ -99,7 +134,7 @@ async function collect(folder, roster, subset) {
     const person = roster[index];
     const saved = await readSaved(path);
     if (saved) {
-      if (!isDeepStrictEqual(searchIdentity(saved.person), searchIdentity(person))) throw new Error('The search inputs changed. Start a new review folder.');
+      if (!compatibleCheckpoint(saved, person)) throw new Error('The search inputs changed. Start a new review folder.');
       return;
     }
     const evidence = await collectPublicWork(person);
@@ -120,47 +155,55 @@ function findingLines(rows) {
   if (!rows.length) return ['- None.'];
   return rows.map(row => {
     const links = row.sources.filter(source => publicSourceUrl(source.url))
-      .map(source => '[' + printable(source.source) + '](<' + source.url.replace(/[<>]/gu, encodeURIComponent) + '>)');
+      .map(source => '[' + printable(source.source) + '](<' + source.url.replace(/[<>]/gu, encodeURIComponent) + '>)' +
+        (source.matchedName ? ' (original byline **' + printable(source.matchedName) + '**)' : ''));
     return '- ' + printable(row.line) + ' ' + links.join(', ') +
       (row.reason ? ' (' + printable(row.reason) + ')' : '');
   });
 }
 
 function creditedEmployer(group, name, employer, approvedProfile) {
-  return group.rows.some(row => row.sources.some(source => originalCreditsEmployer(source, name, employer, row.verified ? approvedProfile : undefined)));
+  return group.rows.some(row => row.sources.some(source => originalCreditsEmployer(source, source.matchedName || name, employer, row.verified ? approvedProfile : undefined)));
 }
 
 function creditedProject(group, name, project) {
   const fold = text => text.normalize('NFKC').trim().toLowerCase();
   return group.rows.some(row => row.sources.some(source => {
     const lines = visibleText(source.passage).split(/\r?\n/u).map(fold).filter(Boolean);
-    return lines.some((line, i) => line === '# ' + fold(project) && lines[i + 1] === 'project by ' + fold(name));
+    return lines.some((line, i) => line === '# ' + fold(project) && lines[i + 1] === 'project by ' + fold(source.matchedName || name));
   }));
 }
 
-function unlinkedFindings(groups, name, displayName, reason) {
-  const review = reviewPublicEvidence({}, name, [], { displayName, groups });
+function unlinkedFindings(groups, name, displayName, reason, nameVariants) {
+  const review = reviewPublicEvidence({}, name, [], { displayName, groups, nameVariants });
   return [...review.findings, ...review.filteredOut].map(item => ({ ...item, reason }));
 }
 
 function reviewContext(evidence, supplement, person, name) {
-  let groups = rosterCandidateGroups(evidence, name);
+  const nameVariants = evidence.nameVariants;
+  let groups = rosterCandidateGroups(evidence, name, nameVariants, nameVariants && rosterBylines(person).alias);
   const unlinked = [];
   const employer = person.confirmedOrganisation;
   const target = employer || person.confirmedProject;
   const targetType = employer ? 'employer' : 'project';
   if (target) {
-    const ranked = rankIdentityCandidates(evidence, name, 'live', groups);
+    const ranked = rankIdentityCandidates(evidence, name, 'live', groups, undefined, nameVariants);
     groups = ranked.filter(group => employer ? creditedEmployer(group, name, target, person.profileUrl) : creditedProject(group, name, target));
     unlinked.push(...unlinkedFindings(ranked.filter(g => !groups.includes(g)), name, person.name,
-      'The originals do not link this candidate to the specified ' + targetType + ', ' + target + '.'));
-    if (employer && name !== person.name && supplement.excludedFindings?.length) {
-      const earlier = rosterCandidateGroups({ findings: supplement.excludedFindings }, person.name);
+      'The originals do not link this candidate to the specified ' + targetType + ', ' + target + '.', nameVariants));
+    if (employer && supplement.excludedFindings?.length) {
+      const earlier = rosterCandidateGroups({ findings: supplement.excludedFindings }, person.name, nameVariants && [person.name]);
       if (earlier.some(group => creditedEmployer(group, person.name, employer))) {
         throw new Error('An earlier spelling has a sourced employer match. Review its evidence before excluding it.');
       }
-      unlinked.push(...unlinkedFindings(earlier, person.name, person.name,
-        'The earlier search for “' + person.name + '” found this original, which does not link that spelling to ' + employer + '.'));
+      const current = ranked.flatMap(group => group.rows);
+      for (const archived of unlinkedFindings(earlier, person.name, person.name,
+        'The earlier search for “' + person.name + '” found this original, which does not link that spelling to ' + employer + '.')) {
+        const sources = archived.sources.filter(source => !current.some(row => row.sources.some(other =>
+          urlKey(other.url) === urlKey(source.url) && (normaliseClaim(other.passage) === normaliseClaim(source.passage) ||
+            normaliseClaim(row.passage) === normaliseClaim(archived.claim)))));
+        if (sources.length) unlinked.push({ ...archived, sources });
+      }
     }
   }
   return { groups, target, targetType, unlinked };
@@ -213,18 +256,31 @@ export async function updateReview(folder, roster, selected, number, response, a
       output.push('Search pending.', '');
       continue;
     }
-    if (!isDeepStrictEqual(searchIdentity(saved.person), searchIdentity(person))) throw new Error('The search inputs changed. Start a new review folder.');
+    if (!compatibleCheckpoint(saved, person)) throw new Error('The search inputs changed. Start a new review folder.');
     const supplement = await readSaved(join(folder, 'supplement-' + (i + 1) + '.json')) || {};
     const original = saved.evidence;
     const evidence = { ...original, findings: [...original.findings, ...(supplement.findings || [])],
       matchesForReview: [...original.matchesForReview, ...(supplement.matchesForReview || [])],
       requests: original.requests + (supplement.requests || 0), pageReads: original.pageReads + (supplement.pageReads || 0) };
     const { decisions } = saved;
-    const name = person.searchName || person.name;
+    const name = discoveryName(rosterBylines(person).primary);
     const { groups, target, targetType, unlinked } = reviewContext(evidence, supplement, person, name);
-    const options = { displayName: person.name, groups };
+    const options = { displayName: person.name, groups, nameVariants: evidence.nameVariants };
     await resumeInterview(path, saved, evidence, name, options, i === selected ? { number, response } : null, ask);
+    const review = reviewPublicEvidence(evidence, name, decisions, options);
     if (name !== person.name) output.push('The exact name searched was **' + printable(name) + '**.', '');
+    if (evidence.bylineSearches?.length) {
+      output.push('**Exact-phrase searches and raw Exa hits**', '');
+      const cited = new Set([...review.findings, ...review.filteredOut, ...unlinked].flatMap(row => row.sources.map(s => urlKey(s.url))));
+      for (const search of evidence.bylineSearches) {
+        const references = (search.urls || []).filter(url => cited.has(urlKey(url)))
+          .map(url => '[' + printable(new URL(url).hostname) + '](<' + url.replace(/[<>]/gu, encodeURIComponent) + '>)');
+        output.push('- ' + printable(search.name) + ' · ' + (search.leadOnly ? 'shortened lead' : 'full byline') +
+          ' · ' + (search.returned === null ? printable(search.status) : search.returned + (search.returned === 1 ? ' hit' : ' hits')) +
+          ' · ' + references.length + ' cited' + (references.length ? ' (' + references.join(', ') + ')' : ''));
+      }
+      output.push('');
+    }
     if (target) output.push('The reviewer supplied **' + printable(target) + '** as the ' + targetType + '. ' +
       (groups.length ? 'A named original supports this affiliation.' : 'The target profile is unverified. No retrieved original connects the exact searched name to that ' + targetType + '.'), '');
     const counts = evidence.requests + ' web searches and ' + evidence.pageReads + ' original page requests.';
@@ -234,7 +290,6 @@ export async function updateReview(folder, roster, selected, number, response, a
       printable(evidence.seedStatus || 'provided as context only') + '.', '');
     output.push('**Questions and reviewer answers**', '');
     for (const [index, d] of decisions.entries()) output.push('- Q' + (index + 1) + '. ' + printable(d.question) + ' **' + d.answer + '**');
-    const review = reviewPublicEvidence(evidence, name, decisions, options);
     if (saved.pending) {
       const item = 'Q' + (decisions.length + 1) + '. ' + printable(saved.pending.question);
       output.push('- ' + item + ' **Awaiting your answer.**', '', '**Provisional example from the current leading profile**', '',

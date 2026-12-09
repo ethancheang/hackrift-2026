@@ -46,6 +46,35 @@ test('separate roster fields search the chosen name order and resume matching le
   await assert.rejects(updateReview(folder, [{ ...entry, nameOrder: 'given-first' }]), /search inputs changed/u);
 });
 
+test('an approved literal byline accompanies the complete permutations and shorter query leads', async t => {
+  const person = { firstName: 'Mira (May)', middleName: 'Jade', lastName: 'Vale', searchName: 'May Vale' };
+  const queries = [];
+  const evidence = await collectPublicWork(person, { async search(query) { queries.push(query); return []; } });
+  assert.equal(queries.length, 9);
+  assert.equal(evidence.bylineSearches.length, 9);
+  assert.equal(evidence.nameVariants.length, 7);
+  assert.deepEqual(evidence.bylineSearches.filter(row => row.leadOnly).map(row => row.name), ['Mira (May) Vale', 'Vale Mira (May)']);
+  assert.equal(evidence.bylineSearches.filter(row => row.name === 'May Vale').length, 1);
+
+  const folder = await mkdtemp(join(tmpdir(), 'roster-permutations-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const byline = 'Jade Vale Mira (May)';
+  const claim = byline + ' presented Paper Atlas at Harbour Arts.';
+  const aliasClaim = 'May Vale presented Lantern Loop at Harbour Arts.';
+  evidence.matchesForReview = [{ url: first, passage: claim }, { url: second, passage: aliasClaim }];
+  const ledger = evidence.bylineSearches.find(row => row.name === byline);
+  Object.assign(ledger, { urls: [first], returned: 1 });
+  await writeFile(join(folder, 'subject-1.json'), JSON.stringify({ person, evidence, decisions: [] }));
+  const { report, pending } = await updateReview(folder, [person], undefined, undefined, undefined, async () => ({ option: 0 }));
+  assert.equal(pending.length, 1);
+  assert.match(await readFile(report, 'utf8'), /1 hit · 1 cited/u);
+  const { report: final } = await updateReview(folder, [person], 0, 1, 'no', async () => ({ option: 0 }));
+  const md = await readFile(final, 'utf8');
+  assert.ok(md.includes(first) && md.includes(second));
+  assert.match(md, /original byline \*\*Jade Vale Mira \(May\)\*\*/u);
+  assert.match(md, /Mira \(May\) Jade Vale, /u);
+});
+
 test('the local review resumes an issued question after new evidence and reports both sides of the answer', async t => {
   const folder = await mkdtemp(join(tmpdir(), 'roster-review-'));
   t.after(() => rm(folder, { recursive: true, force: true }));
@@ -154,4 +183,19 @@ test('an approved alternate spelling preserves other exact-spelling sources with
   assert.deepEqual(pending, []);
   assert.ok(leading.includes(first) && filtered.includes(second));
   assert.match(filtered, /earlier search for “Mira Vale”/u);
+});
+
+test('revisiting the original spelling retains historical exclusions and counts repeated originals once', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'roster-repeat-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const known = { firstName: 'Mira', lastName: 'Vale', confirmedOrganisation: 'Harbour Arts' };
+  const one = credit(first, 'Solar Canopy'), two = credit(second, 'Paper Atlas');
+  const evidence = { status: 'complete', requests: 4, pageReads: 1, nameVariants: ['Mira Vale', 'Vale Mira'],
+    matchesForReview: [], findings: [one] };
+  await writeFile(join(folder, 'subject-1.json'), JSON.stringify({ person: known, evidence, decisions: [] }));
+  await writeFile(join(folder, 'supplement-1.json'), JSON.stringify({ excludedFindings: [one, two] }));
+  const { report } = await updateReview(folder, [known]);
+  const filtered = (await readFile(report, 'utf8')).split('**Filtered-out findings**')[1];
+  assert.equal(filtered.split(first).length, 2);
+  assert.equal(filtered.split(second).length, 2);
 });
