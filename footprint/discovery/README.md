@@ -1,6 +1,78 @@
 # Live search
 
-Start with the [live search notebook](../../live_search.ipynb). It is a client of the same Node.js module the game can use. The workflow runs in process, with no application server or front-end dependencies.
+Start with the [live search notebook](../../live_search.ipynb). The notebook starts a local Node.js subprocess and exchanges data over standard input and output. The game can import the same workflow module on its server.
+
+## Level 1 data flow diagram
+
+Footprint has two runnable paths on this branch. The notebook performs live discovery. The campus prototype plays prepared encounters. The two views below share one process numbering scheme. Rectangles represent external participants or services, rounded boxes represent processes, and cylinders represent data stores. Solid arrows carry data in the current implementation. The dashed arrow marks the integration hand-off.
+
+### Live search and review
+
+```mermaid
+flowchart TD
+    player["Player via notebook"]
+    exa["Exa"]
+    gemma["Adaption Gemma"]
+    ranker["Vulnerability scoring integration"]
+    session[("D1 · In-memory session evidence and decisions")]
+    p1("1.0 · Start consented name search")
+    p2("2.0 · Retrieve and check public originals")
+    p3("3.0 · Match a Singapore-based profile")
+    p4("4.0 · Rank exposure and prepare NPC reveals")
+    p5("5.0 · Record verdicts and prepare hand-off")
+
+    player -->|"First, optional middle, and last name plus consent"| p1
+    p1 -->|"Session and complete name variants"| p2
+    p2 -->|"Singapore-focused queries and original URLs"| exa
+    exa -->|"Search hits, page text, or access failure"| p2
+    p2 -->|"Eligible named excerpts"| gemma
+    gemma -->|"Claim selections and evidence checks"| p2
+    p2 -->|"Named credits, country evidence, citations, and coverage"| session
+    session -->|"Named credits, candidate sources, and country evidence"| p3
+    p3 -->|"Candidate public clues when ambiguous"| gemma
+    gemma -->|"Selected question topic"| p3
+    p3 -->|"Up to two yes/no identity questions"| player
+    player -->|"Yes/no answers"| p3
+    p3 -->|"Grounded activity or linked social original"| p2
+    p3 -->|"Match decision, answered clues, and exclusions"| session
+    session -->|"Matched facts, identity clues, and redacted exposure types"| p4
+    p4 -->|"Selected claims and supporting passages"| gemma
+    gemma -->|"Proposed NPC wording and grounding checks"| p4
+    p4 -->|"Cited reveals, ranked review, or coverage explanation"| player
+    p4 -->|"Selected finding IDs, claims, citations, and session mode"| p5
+    player -->|"Mine, wrong person, or unsure per finding"| p5
+    p5 -->|"Reviewed findings and scoreInputs"| player
+    p5 -.->|"Player-confirmed live scoreInputs"| ranker
+```
+
+The player supplies only their name as a search identifier. An original must link the candidate to a Singapore base before a finding can be revealed. Stage 4 selects up to three independent personal findings. With none available, it selects up to two facts the person stated on LinkedIn. The notebook can return fewer findings or an empty result. The kernel receives the scoring hand-off, and Jupyter can save the visible cell outputs locally.
+
+### Prepared campus game
+
+```mermaid
+flowchart TD
+    player["Campus player"]
+    voice["ElevenLabs"]
+    sample[("D2 · Bundled fictional findings and source examples")]
+    replay[("D3 · Browser session storage")]
+    p6("6.0 · Run campus encounters and voice NPC lines")
+    p7("7.0 · Calculate the demo score and present the debrief")
+
+    player -->|"Prototype form, consent, movement, and encounter replies"| p6
+    sample -->|"Prepared facts, weights, and dialogue"| p6
+    replay -->|"Saved form values and replay choices"| p6
+    p6 -->|"Form values"| replay
+    p6 -->|"NPC text and selected voice via the server"| voice
+    voice -->|"Synthesised audio when available"| p6
+    p6 -->|"Encounter dialogue, captions, and exposure meter"| player
+    p6 -->|"Encounter outcomes and replay choices"| p7
+    sample -->|"Weights, example sources, and privacy actions"| p7
+    p7 -->|"Demo score, source explanations, and replay options"| player
+    player -->|"Items marked as changed for replay"| p7
+    p7 -->|"Changed item IDs"| replay
+```
+
+The browser uses its speech synthesiser when remote audio is unavailable. Its demo score comes from the prepared findings. Connecting the live hand-off to campus encounters and the team's scoring module is a separate integration. [Notebook and live workflow](./workflow.mjs) · [Campus encounters](../game.js) · [Demo scoring and debrief](../flow.js)
 
 ## Run a local review
 
@@ -54,7 +126,7 @@ Pass the name parts as strings. `firstName` and `lastName` are required fields. 
 | --- | --- |
 | `status` | `idle` or `searching` allows play to continue. At `question`, present the current prompt. `complete` and `incomplete` both allow review of the available findings. A completed search can return zero. `ended` closes the session. |
 | `prompt` | `{id, number, question, origin}`. Render the supplied wording only when the state is `question`. Origin is `model`, `fallback`, or `fictional`. Submit **yes** or **no**. A second question can distinguish profiles still competing after the first reply. A blank or unrecognised reply returns `false` and leaves the same prompt open. |
-| `findings[]` | Up to three distinct findings for the leading candidate. Each has `id`, `category`, `claim`, `line`, `attribution`, and `sources[]`. Every source carries a publisher label, a URL or fictional reference, and the supporting passage. Render `line` as NPC dialogue. Present `claim`, each source’s full `matchedName` when available, the original passage, and the citation in the evidence view. |
+| `findings[]` | Up to three distinct personal findings for the leading Singapore-based candidate, or up to two self-stated LinkedIn fallback facts. Each has `id`, `category`, `claim`, `line`, `attribution`, and `sources[]`. Render the supplied `line` as NPC dialogue. Show the source byline, original passage, and citation in the evidence view. |
 | `attribution` | `direct` means the original supports the claim, the full name appears, and the player recognised its distinguishing credit. `provisional` means the NPC attributes the claim to the source and the person could be a namesake. |
 | `verdicts` | Map finding IDs to `mine`, `wrong-person`, or `unsure`. Missing verdicts remain `unreviewed`. Call `prepareHandoff` again after a correction. |
 
@@ -75,9 +147,15 @@ Only confirmed **live** findings enter `scoreInputs`. Fictional, unreviewed, rej
 
 ## Following a clue and voicing a finding
 
-The notebook and the integration example use `reviewFocus: 'personal'`. The shortlist favours sourced personal experiences, sports, and hobbies. A personal finding with a work connection or an explicit request to vote, buy, or register has lower priority. A public URL by itself says little about the author's intention. The audit preserves the broader evidence for inspection. Callers that omit `reviewFocus` receive the broader selection.
+Live sessions default to `reviewFocus: 'personal'`. The shortlist favours sourced personal experiences, sports, and hobbies. Where the personal shortlist is empty, a named member's first-person LinkedIn profile or signed post can supply up to two distinct facts. A title, an endorsement, or a repeated identity answer cannot fill a slot. The audit records the choice in `revealPathway`. A selected fallback row carries `revealBasis: 'linkedin-fallback'`. An explicit `reviewFocus: 'all'` selects the broader review.
+
+Live queries include Singapore. For a candidate to qualify, an original must establish that person's current base, such as a named biography stating they live in Singapore or a named member profile listing Singapore as its location. A Singapore domain, employer headquarters, national team, or event is insufficient on its own. `audit.region` records the decision and supporting sources. If no candidate qualifies, the notebook explains the result and keeps the exclusions for review.
+
+`audit.exposureReview` orders evidence by potential privacy exposure. **High** covers a linked, signed email or birthday disclosure and shows only its kind and source. **Moderate** covers a signed family experience or personal-photo disclosure. **Low** covers public pursuits and profile facts. An excluded identity retains its exclusion reason and has no exposure rating for the player. The levels guide the player's review. The vulnerability scorer receives its existing, separately confirmed inputs.
 
 Personal searches pair each principal quoted name order with Instagram, Facebook, YouTube or TikTok, personal blogs, and hobby or sports terms. With a middle name, both shorter forms also search those channels as leads, and the other complete permutations search for personal interests. Search previews can identify originals to read. A reveal requires evidence on the original. A documented activity can lead to one further search, and an independent link must establish that a new source refers to the same person. Private posts and login-only pages can leave gaps.
+
+When an original establishes a Singapore base and identifies the person's own public social account or post, discovery can read up to two such links directly. The target must still identify the author and support the finding. `audit.socialLinks` records the referring original, linked URL, ownership wording, and outcome. The player supplies no handle, profile URL, or account export.
 
 An answered question consumes the credit used to identify the player. For example, after a player confirms attending an event, a paraphrase of that attendance stays in the audit with `identityQuestionNumber` and an empty NPC line. A different claim from the same page can still qualify, such as a documented sporting result. `audit.findings` and `audit.filteredOut` expose the full review inventory independently of the three-finding limit in the playable snapshot.
 
@@ -98,6 +176,8 @@ When multiple compatible candidates remain, the ranking considers corroborating 
 The offline fixture tests the conversation and evidence flow. Accuracy for real names depends on source coverage and namesake ambiguity. When evaluating a live session, count the player’s verdicts and record incomplete coverage separately.
 
 ## Local roster review
+
+For a manual comparison, each roster entry can optionally supply `referenceSourceUrls` for known public pages. The report records whether each original was readable. A reference URL carries no confirmation weight. The player's name-only workflow discovers its own sources.
 
 Use an ignored folder such as `build/roster-review/` for the roster, source checkpoints, and Markdown report. Save `roster.json` there as an array of objects. An entry accepts `firstName`, optional `middleName`, and `lastName`. Existing single-name-string and given/family records remain readable. Other optional fields are `group`, an organisation or public work `hint`, and a public `profileUrl`. Use `searchName` only for a supplied alternate full spelling. In a new structured entry, that byline is searched in addition to the complete name orders if it is distinct. Legacy entries keep their original byline override. To collect the new searches for previously reviewed people, use a fresh local folder. The original folder retains its actual queries, decisions, and citations.
 
