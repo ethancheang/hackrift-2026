@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
-import { buildWorld, collide, SPAWN, MAP_BOUNDS, FOOTPRINTS, GREEN_PTS, FLOORS, floorY, levelAtY, FLOOR_AREAS, LIFTS, ROOMS, floorWalkable, clampFloor, roomAt, setViewLevel, buildingAt } from './world.js';
+import { buildWorld, collide, SPAWN, MAP_BOUNDS, NEIGHBOURHOOD, FOOTPRINTS, GREEN_PTS, FLOORS, floorY, levelAtY, FLOOR_AREAS, LIFTS, ROOMS, floorWalkable, clampFloor, roomAt, setViewLevel, buildingAt } from './world.js';
 import { FINDINGS } from './persona.js';
 import { PREPARED_LABEL, revealQueue, needsClarify, askClarify, hideClarify, showDebrief, footprintScore } from './flow.js';
 
@@ -430,6 +430,7 @@ function polygon(pts,color) {ctx.fillStyle=color;ctx.beginPath();pts.forEach(([x
 function minimap() {
   ctx.fillStyle='#f3eee3';ctx.fillRect(0,0,map.width,map.height);polygon(GREEN_PTS,'#98b57b');
   for(const b of FOOTPRINTS)polygon(b.pts,b.kind==='hub'?'#b66a58':'#a5aaac');
+  for(const b of NEIGHBOURHOOD){polygon(b.pts,b.color);ctx.fillStyle='#24333b';ctx.font='9px system-ui';ctx.textAlign='center';ctx.fillText(b.name,mx((b.pts[0][0]+b.pts[2][0])/2),mz(b.pts[2][1])+10);ctx.textAlign='left';}
   if(level>2)for(const pts of FLOOR_AREAS[level])polygon(pts,'#dbb664');
   for(const d of LIFTS.filter(d=>d.level===level)){ctx.fillStyle='#315e77';ctx.fillRect(mx(d.p[0])-2,mz(d.p[1])-2,4,4);}
   ctx.save();ctx.translate(mx(player.position.x),mz(player.position.z));ctx.rotate(-player.rotation.y);

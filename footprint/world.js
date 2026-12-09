@@ -128,9 +128,14 @@ export const BRIDGES = [
   { y: 4, path: [[605, 1068], [660, 1050], [940, 1060]] },
   { y: 4, path: [[1365, 735], [1380, 560], [1395, 470], [1380, 390]] }
 ];
-// Playable area: the campus heart (Campus Green and the plaza under the W4 bridge).
-// The rest of the campus stays visible as scenery.
-export const MAP_BOUNDS = { x1: P([820, 0])[0], x2: P([1245, 0])[0], z1: P([0, 560])[1], z2: P([0, 1090])[1] };
+// Preserve the original campus extent for its seeded plaza props.
+// Playable ground also extends east/north-east to the station and mall.
+const CAMPUS_BOUNDS = { x1: P([820, 0])[0], x2: P([1245, 0])[0], z1: P([0, 560])[1], z2: P([0, 1090])[1] };
+export const MAP_BOUNDS = { ...CAMPUS_BOUNDS, x2: 128, z1: -64 };
+export const NEIGHBOURHOOD = [
+  { name: "NE18", color: "#9900AA", pts: [[48,-49],[68,-49],[68,-29],[48,-29]] },
+  { name: "Coast Mall", color: "#7b9ca5", pts: [[78,-59],[118,-59],[118,-33],[78,-33]] }
+];
 export const SPAWN = P([900, 1010]);
 export const FOOTPRINTS = BLOCKS.map(b => ({ name: b.name, kind: b.kind, pts: b.pts.map(P) }));
 export const GREEN_PTS = GREEN.map(P);
@@ -192,6 +197,8 @@ function inside([x, z], pts) {
 
 // A disk clearance test protects the entire plant, including overhanging foliage.
 function vegetationClear(x, z, radius) {
+  // Reserve the new linkway, station and mall apron, including overhanging crowns.
+  if(x+radius>18 && x-radius<120 && z+radius>-60 && z-radius<-17)return false;
   if (Math.abs(x) < 6 + radius && z > P([0, 550])[1] - radius && z < P([0, 980])[1] + radius) return false;
   if (Math.hypot(x - SPAWN[0], z - SPAWN[1]) < 5 + radius) return false;
   if (LIFTS.some(d => d.level === 2 && Math.hypot(x - d.p[0], z - d.p[1]) < 6 + radius)) return false;
@@ -283,7 +290,12 @@ function buildCourtyardVegetation(scene) {
 
 export function buildWorld(scene) {
   // Ground: paving, roads, campus green
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), new THREE.MeshLambertMaterial({ map: photoTex('assets/textures/rectangular_paving.jpg', 900 / 4) }));
+  // Cut an actual opening for the visual-only escalator well; its rim is collidable.
+  const paving = new THREE.Shape([[-450,-450],[450,-450],[450,450],[-450,450]].map(p => new THREE.Vector2(...p)));
+  paving.holes.push(new THREE.Path([[53,35],[53,44],[61,44],[61,35]].map(p => new THREE.Vector2(...p))));
+  const ground = new THREE.Mesh(new THREE.ShapeGeometry(paving), new THREE.MeshLambertMaterial({ map: photoTex('assets/textures/rectangular_paving.jpg', 900 / 4) }));
+  const uv = ground.geometry.attributes.uv;
+  for(let i=0;i<uv.count;i++)uv.setXY(i,uv.getX(i)/900+.5,uv.getY(i)/900+.5);
   ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
 
   const flat = (pts, color, y) => { const m = extrude(pts, 0.02, new THREE.MeshLambertMaterial({ color }), y); m.castShadow = false; scene.add(m); return m; };
@@ -291,7 +303,7 @@ export function buildWorld(scene) {
   flat([[1100, 95], [1700, 60], [1700, 90], [1100, 125]].map(P), '#8d8a84', 0.02);  // Campus Boulevard link
   flat(GREEN_PTS, '#7fae5f', 0.03).material = new THREE.MeshLambertMaterial({ map: photoTex('assets/textures/leafy_grass.jpg', 1 / 5) });
   // rain gardens
-  for (const [cx, cy, rx, ry] of [[1180, 900, 26, 14], [1060, 620, 20, 10], [1460, 500, 22, 40]]) {
+  for (const [cx, cy, rx, ry] of [[1180, 900, 26, 14], [1060, 620, 20, 10], [970, 465, 22, 40]]) {
     const pond = new THREE.Mesh(new THREE.CircleGeometry(1, 28), new THREE.MeshLambertMaterial({ color: '#5f93a6' }));
     pond.rotation.x = -Math.PI / 2; const [x, z] = P([cx, cy]); pond.position.set(x, 0.07, z); pond.scale.set(rx * M, ry * M, 1); scene.add(pond);
   }
@@ -339,7 +351,7 @@ export function buildWorld(scene) {
   hedge.count = hn; hedge.castShadow = true; scene.add(hedge);
 
   const colliders = FOOTPRINTS.filter(b => b.kind !== 'podium' || b.name === 'Food Court' || b.name === 'W6').map(b => b.pts);
-  colliders.push(...GROUND_LOBBIES, ...plazaFurniture(scene));
+  colliders.push(...GROUND_LOBBIES, ...plazaFurniture(scene), ...buildNeighbourhood(scene));
   return { colliders, inside };
 }
 
@@ -404,60 +416,178 @@ function prop(l,x,z,w,h,d,kind='wood',bottom=0) {
   fixtures.push({l,x,z,w,h,d,kind,bottom,model});
   if(bottom<1.8) FLOOR_OBSTACLES[l].push(rect(x,z,w,d));
 }
+// Room primitives use the same material-batched instance path as the Kenney models.
+// Cached unit geometry lets each placement vary in size without extra draw calls.
+const roomMaterials = new Map();
+function roomShape(shape, color) {
+  const key = `room-${shape}-${color.replace('#','')}`;
+  if (!modelCache.has(`assets/furniture/${key}.glb`)) {
+    let material = roomMaterials.get(color);
+    if (!material) {
+      material = new THREE.MeshStandardMaterial({color, roughness:.92, metalness:0});
+      if(color==='#fff9df') { material.emissive.set(color); material.emissiveIntensity=.65; }
+      roomMaterials.set(color, material);
+    }
+    const geometry = shape==='round' ? new THREE.CylinderGeometry(.5,.5,1,16) :
+      shape==='flask' ? new THREE.CylinderGeometry(.15,.5,1,12) : new THREE.BoxGeometry(1,1,1);
+    geometry.translate(0,.5,0);
+    modelCache.set(`assets/furniture/${key}.glb`, Promise.resolve({size:new THREE.Vector3(1,1,1),parts:[{geometry,material}]}));
+  }
+  return key;
+}
 const names={
-  3:[['Anatomy Lab'],['Chemistry Lab','CT X-ray Lab']],
-  4:[['Manual Therapy Lab'],['Computer Lab','Food Product Development Lab']],
-  5:[['Anatomy Museum','Computer Lab'],['Rapid Prototyping Lab']],
-  6:[['Physiology Lab'],['Design Wet Lab and Heavy Duty Workshop','Analytical Lab']],
-  7:[['ICU Simulation Ward'],['Design Studio','Photography Studio']],
-  8:[['HDB Living Lab','Human Performance Lab'],['Communication Design Studio']]
+  3:[['Seminar Room','Seminar Room'],['Chemistry Lab','Chemistry Teaching Lab']],
+  4:[['Lecture Theatre'],['Lecture Theatre']],
+  5:[['Tutorial Room','Tutorial Room'],['Student Lounge','Tutorial Room']],
+  6:[['Seminar Room','Seminar Room'],['Analytical Lab','Instrumentation Lab']],
+  7:[['Tutorial Room','Tutorial Room'],['Design Studio','Design Studio']],
+  8:[['Student Lounge','Student Lounge'],['Lecture Theatre']]
 };
 function furnish(room) {
-  const {level:l,x,z,name}=room;
-  const start = fixtures.length;
-  if(/ICU|Therapy|Anatomy Lab/.test(name)) {
-    for(const dx of [-2,2]) {prop(l,x+dx,z-1,1.4,.65,2.5,'cream');prop(l,x+dx,z-1.8,1.2,.15,.6,'cushion',.65);}
-  } else if(/HDB/.test(name)) {
-    prop(l,x-2,z,1.3,.7,3,'cushion');prop(l,x+2,z-2,2.5,1,1,'cream');
-  } else if(/Human Performance/.test(name)) {
-    for(const dx of [-2,2]){prop(l,x+dx,z-1,.25,2.1,1,'metal');prop(l,x+dx,z-1,1.6,.15,.3,'metal',1.8);}
-  } else if(/Studio/.test(name)) {
-    for(const dx of [-2,2]){prop(l,x+dx,z-1,.2,1.6,.7,'wood');prop(l,x+dx,z-1,1.2,.9,.15,'cream',.9);}
+  const {level:l,x,z,name,w,d}=room, lab=/Lab/.test(name), lecture=/Theatre/.test(name),
+    lounge=/Lounge/.test(name), seminar=/Seminar/.test(name), studio=/Studio/.test(name);
+  const ink='#252c30', white='#f1f1e9', wood='#cdbb95', grey='#a9afb0', yellow='#dfae28', orange='#cb733c';
+  const model=(model,dx,dz,w,h,d,bottom=0,solid=true,rotation=0)=>{
+    if(solid) prop(l,x+dx,z+dz,w,h,d,'cream',bottom);
+    else fixtures.push({l,x:x+dx,z:z+dz,w,h,d,bottom});
+    Object.assign(fixtures[fixtures.length-1],{model,rotation});
+  };
+  const box=(dx,dz,w,h,d,color,bottom=0,solid=true,shape='box',rotation=0)=>
+    model(roomShape(shape,color),dx,dz,w,h,d,bottom,solid,rotation);
+  const chair=(dx,dz,bottom=0)=>model('chairDesk',dx,dz,.65,.9,.65,bottom);
+  const table=(dx,dz,tw=2.6,td=1.2,color=white,bottom=0)=>{
+    // One footprint for the complete table, including the open space below its top.
+    box(dx,dz,tw,.76,td,color,bottom);
+    fixtures.pop();
+    box(dx,dz,tw,.09,td,color,bottom+.72,false);
+    for(const sx of [-1,1]) for(const sz of [-1,1]) box(dx+sx*(tw/2-.12),dz+sz*(td/2-.12),.09,.72,.09,grey,bottom,false);
+  };
+  const screen=(dx,dz,sw=3.6,bottom=1.25)=>{
+    box(dx,dz,sw,1.65,.12,ink,bottom,false);
+    box(dx,dz+.07,sw-.15,1.48,.025,white,bottom+.08,false);
+    box(dx-.3,dz+.09,sw-.65,.18,.03,'#307e91',bottom+1.13,false);
+    for(let i=0;i<3;i++) box(dx-.25,dz+.09,sw-.9-i*.3,.07,.03,grey,bottom+.83-i*.23,false);
+  };
+  const floorColor=lecture?'#777b7d':lounge?'#c9c5b9':seminar?'#cdbfa7':lab?'#b6c1c2':'#d3d0c5';
+  box(0,0,w-.25,.025,d-.25,floorColor,.012,false);
+  // Fine joints provide a flat wood/tile/carpet decal without obstructing movement.
+  for(let dx=-w/2+1;dx<w/2;dx+=seminar?.55:2) box(dx,0,.015,.003,d-.3,seminar?'#b4a58d':'#aaaead',.039,false);
+  if(!seminar) for(let dz=-d/2+2;dz<d/2;dz+=2) box(0,dz,w-.3,.003,.015,'#aaaead',.039,false);
+  const accent=lecture?'#bdca42':lounge?yellow:lab?'#558c9b':studio?'#cb8061':'#8baea6';
+  box(0,-d/2+.15,w-.3,1.3,.2,accent);
+  for(const dx of [-w/2+.1,w/2-.1]) box(dx,-.3,.2,1.25,d-.8,white);
+  const side=(w-3)/2;
+  for(const sign of [-1,1]) box(sign*(1.5+side/2),d/2-.6,side,1.25,.2,white);
+  // Lights stay near the perimeter to keep the overhead camera's central view clear.
+  for(const dx of [-w/2+2,w/2-2]) for(const dz of [-d/2+2,0,d/2-2]) box(dx,dz,1.15,.06,1.15,'#fff9df',3.12,false);
+  if(lecture) {
+    screen(0,-d/2+.3,5.8);
+    table(-w/2+3,-d/2+1.3,2.6,1,wood);
+    model('computerScreen',-w/2+3,-d/2+1.3,.65,.45,.2,.81,false);
+    // Two long desk banks leave a 2.4 m central aisle and >1.2 m row aisles.
+    const bank=(w-7)/2;
+    for(let row=0;row<3;row++) {
+      const dz=-2.4+row*2.6, rise=row*.12;
+      for(const sign of [-1,1]) {
+        const dx=sign*(1.2+bank/2);
+        box(dx,dz+.2,bank,.08,1.45,'#64696c',rise,false);
+        table(dx,dz,bank,.65,wood,rise);
+        box(dx,dz-.26,bank,.58,.06,white,rise+.12,false);
+        for(let q=-bank/2+.4;q<bank/2;q+=.35) for(const h of [.28,.43,.58]) box(dx+q,dz-.30,.045,.045,.012,grey,rise+h,false);
+        for(let q=-bank/2+.6;q<bank/2;q+=1.2) chair(dx+q,dz+.75,rise);
+      }
+    }
+    for(const dx of [-w/4,w/4]) {
+      box(dx,0,.07,.6,.07,ink,2.75,false);
+      box(dx,0,2,1,.16,ink,1.9,false);
+      box(dx,2,.5,.22,.55,grey,2.9,false);
+      box(dx,1.72,.15,.13,.04,ink,2.94,false);
+    }
+  } else if(lab) {
+    for(const dx of [-w/2+2,w/2-2]) {
+      box(dx,-d/2+.8,2.4,2.5,1.15,grey);
+      box(dx,-d/2+1.39,2.1,1.25,.04,ink,.9,false);
+      box(dx,-d/2+1.43,1.85,.7,.03,'#638792',1.15,false);
+      box(dx,-d/2+1.5,2.1,.09,.5,white,.88,false);
+    }
+    for(const dx of [-3.4,3.4]) for(const dz of [-.6,2.7]) {
+      box(dx,dz,4,.83,1.1,grey);
+      box(dx,dz,4.15,.1,1.25,wood,.83,false);
+      for(const sx of [-1.4,-.5,.5,1.4]) {
+        box(dx+sx,dz+.56,.7,.65,.035,'#c6cccc',.1,false);
+        box(dx+sx,dz+.59,.28,.04,.025,ink,.6,false);
+      }
+      box(dx+1.3,dz,.65,.025,.65,ink,.94,false);
+      box(dx+1.3,dz-.3,.04,.35,.04,grey,.94,false);
+      box(dx+1.15,dz-.3,.35,.04,.04,grey,1.26,false);
+      for(const sx of [-1.5,-.8,0]) {
+        box(dx+sx,dz,.32,.36,.32,'#b7dce0',.94,false,'flask');
+        box(dx+sx,dz+.03,.26,.18,.26,'#189ed0',.95,false,'flask');
+        box(dx+sx,dz,.09,.15,.09,'#d4eceb',1.29,false,'round');
+      }
+      box(dx+.6,dz,.5,.25,.4,dz<0?'#3274af':orange,.94,false);
+      for(const sx of [-1,1]) model('chair',dx+sx,dz+.95,.5,.65,.5);
+    }
+    if(/Analytical|Instrumentation/.test(name)) for(const dx of [-3.4,3.4]) {
+      box(dx,-.6,1,.65,.7,white,.94,false);
+      box(dx,-.22,.65,.35,.025,'#385966',1.12,false);
+    }
+  } else if(lounge) {
+    // Two curved modular arcs, each segment has its own conservative collider.
+    for(const sign of [-1,1]) for(let i=0;i<5;i++) {
+      const a=(i-2)*.34, dx=sign*(2.1+Math.cos(a)*1.5), dz=Math.sin(a)*1.5;
+      box(dx,dz,.8,.44,.8,yellow,.12,true,'box',-sign*a);
+      box(dx+sign*.32,dz,.18,.55,.8,yellow,.5,false,'box',-sign*a);
+    }
+    for(const dx of [-2.1,2.1]) model('tableRound',dx,0,1.2,.55,1.2);
+    // Window-facing orange pods and a low glazed wall.
+    box(0,-d/2+.18,w-.6,1.35,.06,'#9fbec5',1.3,false);
+    for(const dx of [-3,0,3]) {
+      box(dx,-d/2+1.3,1.15,.48,1.15,orange,.12,true,'round');
+      box(dx,-d/2+1.65,1,.55,.35,orange,.5,false);
+    }
+    const fx=-w/2+2;
+    table(fx,2.8,2.2,1.25,ink);
+    box(fx,2.8,1.95,.08,1,'#527b61',.82,false);
+    for(let i=0;i<4;i++) {
+      box(fx-.75+i*.5,2.8,.035,.035,1.6,grey,.99,false);
+      for(const dz of [-.3,.3]) box(fx-.75+i*.5,2.8+dz,.1,.22,.1,i%2?orange:white,.88,false);
+    }
+    box(w/2-1.1,-1,1.1,1.8,.9,ink);
+    screen(w/2-1.1,-.52,.85,.9);
+    box(w/2-1.1,-.35,1.05,.12,.4,orange,.8,false);
+    table(w/2-2,2.8,2.7,.65,wood);
+    for(const dx of [w/2-2.8,w/2-1.2]) box(dx,3.8,.5,.65,.5,orange,0,true,'round');
+    box(-w/2+.3,-1,.15,1,2,ink,1.5,false);
+    model('pottedPlant',-w/2+1,-d/2+1,.65,1.7,.65);
   } else {
-    for(const dx of [-2,2]) {
-      prop(l,x+dx,z-1,1.6,.8,2.4,/Museum/.test(name)?'glass':'wood');
-      prop(l,x+dx,z-1,1,.65,.25,/Computer|Prototyping/.test(name)?'screen':'cream',.8);
+    screen(0,-d/2+.25,studio?4:3.6);
+    box(-w/2+2.6,-d/2+.3,3.5,1.2,.06,white,1.1,false);
+    table(w/2-2.2,-d/2+1.2,2,1,wood);
+    for(const dx of [-3.4,3.4]) for(const dz of [-1.5,2.3]) {
+      table(dx,dz,3.2,1.45,studio?wood:white);
+      for(const sx of [-.9,.9]) for(const sz of [-1,1]) chair(dx+sx,dz+sz*.95);
+      if(!seminar) for(const sx of [-.8,.8]) {
+        model('computerScreen',dx+sx,dz,.65,.42,.12,.81,false);
+        model('computerKeyboard',dx+sx,dz+.3,.55,.035,.22,.81,false);
+      }
+    }
+    if(studio) {
+      model('bookcaseOpen',-w/2+1,-d/2+1,1.2,1.8,.5);
+      for(const dx of [-3.4,3.4]) box(dx,-1.3,.65,.35,.5,accent,.81,false,'flask');
     }
   }
-  // A chair is visual only; the seated actor's feet remain on the navigable floor.
-  // Retain the obstacle rectangles generated above, replacing only their visuals.
-  fixtures.splice(start);
-  const model = (model, dx, dz, w, h, d, bottom = 0) => fixtures.push({l, x:x+dx, z:z+dz, w,h,d,bottom,model});
-  if (/HDB|Lounge/.test(name)) {
-    model('loungeSofa', -2, 0, 1.3, .9, 3);
-    model('loungeChair', 2, -2, 1, 1, 1);
-    model('pottedPlant', 3, -2, .7, 1.5, .7);
-  } else {
-    for (const dx of [-2,2]) {
-      model('desk', dx, -1, 1.6, .8, 2.4);
-      model('chairDesk', dx, .6, .65, 1, .65);
-      model('computerScreen', dx, -1.5, .75, .55, .22, .8);
-      model('computerKeyboard', dx, -.9, .55, .05, .2, .8);
-    }
-  }
-  model('chairDesk', 0, 2, .7, 1, .7);
+  // This visual chair is the activity seat: its feet must remain walkable for NPCs.
+  model('chairDesk',0,d/2-1.3,.65,.9,.65,0,false);
 }
 for(const l of FLOORS.filter(l=>l>2)) for(const [tower,ti,px,pz] of [['W5',0,440,1097],['W3',1,1040,1092]]) {
   const list=names[l][ti];
-  for(let i=0;i<Math.max(2,list.length);i++) {
-    const [x,cz]=P([px+i*80,pz]),z=cz-5,area=rect(x,z,10,9);
-    const room={level:l,name:`${tower} ${list[i%list.length]}`,x,z,area,seat:[x,z+2]};
+  for(let i=0;i<list.length;i++) {
+    const theatre=/Theatre/.test(list[i]), w=theatre?34:16, d=12;
+    const [x,cz]=P([px,pz]);
+    const rx=x+(theatre?9:i*18), z=cz-.4-d/2, area=rect(rx,z,w,d);
+    const room={level:l,name:`${tower} ${list[i]} ${l}0${i+1}`,x:rx,z,w,d,area,seat:[rx,z+d/2-1.3]};
     ROOMS.push(room);FLOOR_AREAS[l].push(area);
-    // Three low walls, with a split front wall leaving a 2.8 m doorway.
-    prop(l,x,z-4.4,10,1.1,.2,'cream');
-    for(const dx of [-4.9,4.9])prop(l,x+dx,z,.2,1.1,8.8,'cream');
-    for(const dx of [-3.2,3.2])prop(l,x+dx,z+4.4,3.6,1.1,.2,'cream');
-    fixtures.push({l,x,z:z-3.8,w:6,h:.04,d:.3,kind:'glow',bottom:1.15});
     furnish(room);
   }
 }
@@ -684,9 +814,9 @@ function plazaFurniture(scene) {
   const blocked = (x, z, m) => FOOTPRINTS.some(b => inside([x, z], b.pts) || [[m, 0], [-m, 0], [0, m], [0, -m]].some(([dx, dz]) => inside([x + dx, z + dz], b.pts)))
     || inside([x, z], GREEN_PTS) || Math.hypot(x - SPAWN[0], z - SPAWN[1]) < 5
     || LIFTS.some(d => d.level === 2 && Math.hypot(x - d.p[0], z - d.p[1]) < 6)
-    || x < MAP_BOUNDS.x1 + 3 || x > MAP_BOUNDS.x2 - 3 || z < MAP_BOUNDS.z1 + 3 || z > MAP_BOUNDS.z2 - 3;
+    || x < CAMPUS_BOUNDS.x1 + 3 || x > CAMPUS_BOUNDS.x2 - 3 || z < CAMPUS_BOUNDS.z1 + 3 || z > CAMPUS_BOUNDS.z2 - 3;
   let n = 0;
-  for (let x = MAP_BOUNDS.x1 + 6; x < MAP_BOUNDS.x2 - 4; x += 8.5) for (let z = MAP_BOUNDS.z1 + 6; z < MAP_BOUNDS.z2 - 4; z += 8.5) {
+  for (let x = CAMPUS_BOUNDS.x1 + 6; x < CAMPUS_BOUNDS.x2 - 4; x += 8.5) for (let z = CAMPUS_BOUNDS.z1 + 6; z < CAMPUS_BOUNDS.z2 - 4; z += 8.5) {
     const jx = x + Math.sin(n * 12.9) * 1.5, jz = z + Math.cos(n * 7.3) * 1.5; n++;
     if (blocked(jx, jz, 3)) continue;
     const type = n % 4;
@@ -723,5 +853,126 @@ function plazaFurniture(scene) {
     list.forEach((m, i) => mesh.setMatrixAt(i, m)); mesh.castShadow = mesh.receiveShadow = true; scene.add(mesh);
   }
   instanceModels(scene, models);
+  return colliders;
+}
+
+// Ground-level Punggol context, deliberately simplified rather than a surveyed site plan.
+// All repeated solid parts share one instanced draw per colour; signs use canvas text.
+function buildNeighbourhood(scene) {
+  const group = new THREE.Group(); group.name = 'Punggol Coast neighbourhood'; scene.add(group);
+  const colors = { cream:'#f2eee5', white:'#faf9f4', metal:'#53666b', glass:'#7398a5', dark:'#253b46', teal:'#86cfc5', blue:'#1F3A93', purple:'#9900AA', paving:'#d8d4c9', yellow:'#e7cb71' };
+  const batches = new Map(), colliders = [], models = [];
+  const footprint = (x,z,w,d) => [[x-w/2,z-d/2],[x+w/2,z-d/2],[x+w/2,z+d/2],[x-w/2,z+d/2]];
+  function box(kind,x,y,z,w,h,d,solid=false) {
+    if(!batches.has(kind))batches.set(kind,[]);
+    batches.get(kind).push(new THREE.Matrix4().makeScale(w,h,d).setPosition(x,y,z));
+    if(solid)colliders.push(footprint(x,z,w,d));
+  }
+  function sign(text,x,y,z,w,h,bg='white',fg='dark',roundel=false) {
+    if(roundel){
+      sign(text,x+.6,y,z,w-1.2,h,bg,fg);
+      const map=canvasTex(256,256,g=>{g.fillStyle=colors.purple;g.fillRect(0,0,256,256);g.fillStyle='#fff';g.font='bold 72px system-ui';g.textAlign='center';g.textBaseline='middle';g.fillText('NE18',128,132);});
+      const badge=new THREE.Mesh(new THREE.CircleGeometry(h*.46,32),new THREE.MeshBasicMaterial({map,side:THREE.DoubleSide}));
+      badge.position.set(x-w/2+h*.6,y,z+.01);group.add(badge);return;
+    }
+    const map=canvasTex(1024,256,(g,cw,ch)=>{
+      g.fillStyle=colors[bg];g.fillRect(0,0,cw,ch);
+      g.fillStyle=colors[fg];g.font='600 90px system-ui';g.textAlign='center';g.textBaseline='middle';g.fillText(text,512,130,960);
+    });
+    const mesh=new THREE.Mesh(new THREE.PlaneGeometry(w,h),new THREE.MeshBasicMaterial({map,side:THREE.DoubleSide}));
+    mesh.position.set(x,y,z);group.add(mesh);
+  }
+  function canopy(x,z,w,d,y=3.3) {
+    box('cream',x,y,z,w,.22,d);box('metal',x,y-.15,z+d/2,w,.12,.12);
+    const bays=Math.max(1,Math.ceil(w/7));
+    for(let i=0;i<=bays;i++)for(const side of [-1,1])box('metal',x-w/2+.3+(w-.6)*i/bays,y/2,z+side*(d/2-.3),.16,y,.16,true);
+  }
+  // The east link crosses the existing road on a clearly marked pedestrian table.
+  box('paving',69,.065,-22,102,.09,6);
+  canopy(58,-22,80,4.8);
+  for(let x=66;x<74;x+=1.25)box('white',x,.12,-22,.65,.025,4.2);
+  canopy(64,-26.5,5,9);canopy(77,-26.5,5,9);
+  sign('MRT / Mall  >',29,2.65,-19.55,5,.65,'dark','white');
+  sign('<  SIT Campus Heart',85,2.65,-19.55,6,.65,'dark','white');
+
+  // Station forecourt: an open canopy, gates and two escalators descending into a dark well.
+  canopy(58,-39,20,20,4.1);
+  box('purple',58,3.45,-28.95,19,.9,.18);
+  sign('Punggol Coast',58,3.45,-28.84,9.5,.86,'white','dark',true);
+  sign('North East Line / To city',58,2.72,-29,8,.42,'dark','white');
+  box('dark',57,-2.9,-39.5,8,.2,9);
+  box('metal',53.08,-1,-39.5,.16,4,9);
+  box('metal',60.92,-1,-39.5,.16,4,9);
+  box('dark',57,-1,-43.92,8,4,.16);
+  // Guard the visual shaft and gates: underground travel is not part of gameplay.
+  colliders.push(footprint(57,-39.5,8,9));
+  for(const x of [55,59]) {
+    for(let i=0;i<18;i++){
+      const z=-35.25-i*.46,y=-.08-i*.15;
+      box('metal',x,y-.08,z,2.5,.16,.46);
+      box('yellow',x,y+.015,z+.2,2.5,.025,.045);
+      for(const side of [-1,1])box('dark',x+side*1.35,y+.85,z,.12,.13,.5);
+    }
+  }
+  for(const x of [52.5,55.5,58.5,61.5]){
+    box('metal',x,.52,-33, .48,1.04,1.6,true);
+    box('blue',x,1.06,-32.7,.32,.08,.3);
+    box('teal',x+.6,.65,-33,.7,.7,.08,true);
+  }
+  for(const x of [52.7,61.3])box('metal',x,.55,-39.5,.12,1.1,9,true);
+
+  // Three-storey mall with a recessed, accessible arcade on the south frontage.
+  box('cream',98,5.7,-46,40,11.4,26,true);
+  box('glass',98,7.2,-32.91,39,6.8,.14);
+  for(const y of [4.1,7.5,10.9])box('white',98,y,-32.8,40,.24,.3);
+  for(let x=79;x<=117;x+=3)box('cream',x,7.4,-32.75,.12,6.7,.25);
+  box('cream',98,11.65,-46,41,.45,27);
+  sign('Punggol Coast Mall',98,10,-32.56,18,1.1,'cream','dark');
+  box('paving',98,.07,-29,42,.1,8);
+  canopy(98,-29,41,7,3.65);
+  // Shop display recesses are outside the collidable main block, behind the arcade.
+  for(const [x,label,brand] of [[86,'Playmade','teal'],[108,'Luckin Coffee','blue']]){
+    box('white',x,1.5,-32.65,17,3,.35);
+    box('dark',x,1.4,-32.42,15,2.5,.06);
+    box('white',x,.5,-32.1,13,1,.7,true);
+    for(const dx of [-7.5,-2,2,7.5])box('white',x+dx,1.5,-32.08,.13,3,.2);
+    box(brand,x,3,-31.8,17,.65,.5);
+    sign(label,x,3,-31.53,10,.6,brand,brand==='teal'?'dark':'white');
+    box(brand,x,2.65,-31,17,.12,2.1);
+    // Human-scale glazed door and handle, display windows stay open enough to see props.
+    box('glass',x+5.7,1.25,-31.98,1.5,2.5,.08);
+    box('metal',x+5.2,1.1,-31.88,.06,.45,.05);
+  }
+  for(let i=0;i<7;i++){
+    const x=80.5+i*.55;
+    box(i%2?'teal':'cream',x,1.22,-31.87,.28,.43,.28);
+    box('white',x,1.45,-31.87,.32,.04,.32);
+    box('dark',x+.06,1.58,-31.87,.035,.24,.035);
+  }
+  sign('MILK TEA / FRUIT TEA',89,1.75,-31.86,3,.6,'dark','white');
+  sign('Fresh pearls daily',89,1.1,-31.86,3,.4,'teal','dark');
+  box('blue',103,1.13,-31.85,1.6,.4,.35);
+  sign('COFFEE / PICK UP',108,1.9,-32.05,4,.5,'white','blue');
+  for(const x of [103,108,113]){
+    models.push({model:'tableRound',x,z:-27.4,h:.75,w:.85,d:.85});
+    for(const dx of [-.8,.8])models.push({model:'chair',x:x+dx,z:-27.4,h:.82,w:.4,d:.4,rotation:dx<0?Math.PI/2:-Math.PI/2});
+    colliders.push(footprint(x,-27.4,2.1,1.1));
+  }
+
+  // Taxi/bus waiting area stays out of the campus-to-station route.
+  canopy(58,-12,15,4,2.9);
+  sign('BUS / TAXI',58,2.5,-9.92,6,.55,'blue','white');
+  box('blue',66,1.6,-12,.18,3.2,.18,true);
+  sign('BUS',66,2.6,-11.85,1.1,.65,'blue','white');
+  for(const x of [53,58,63]){models.push({model:'bench',x,z:-12.5,h:.85,w:2,d:.5});colliders.push(footprint(x,-12.5,2,.5));}
+  for(const [x,z] of [[45,-53],[73,-55],[122,-52],[122,-14]]){
+    box('cream',x,.3,z,2.6,.6,2.6,true);
+    models.push({kit:'nature',model:'tree_palmTall',x,z,y:.6,h:7,radius:2});
+  }
+  for(const [kind,matrices] of batches){
+    const mesh=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshLambertMaterial({color:colors[kind]}),matrices.length);
+    matrices.forEach((matrix,i)=>mesh.setMatrixAt(i,matrix));mesh.castShadow=mesh.receiveShadow=true;group.add(mesh);
+  }
+  instanceModels(group,models);
   return colliders;
 }
