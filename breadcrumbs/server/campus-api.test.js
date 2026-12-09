@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { createCampusHandler } from './campus-api.js';
+import { SEVERITY, TIPS } from '../logic/rank.js';
 
 async function startServer(t, options) {
   const campus = createCampusHandler({ allowFictional: true, ...options });
@@ -64,6 +65,8 @@ test('the campus API plays a fictional question and creates a source receipt wit
   assert.equal(receipt.status, 200);
   assert.equal(receipt.data.mode, 'fictional');
   assert.equal(receipt.data.score, null);
+  assert.equal(receipt.data.band, null);
+  assert.deepEqual(receipt.data.ranked, []);
   assert.ok(receipt.data.findings.every(row => row.sources.every(source => source.url.startsWith('fixture:'))));
   assert.ok(receipt.data.findings.length >= state.findings.length);
   assert.equal((await request('state', { sessionId })).status, 404);
@@ -95,7 +98,8 @@ test('live sessions require consent, respect capacity, and cancel when ended whi
   assert.equal((await request('start', { body })).status, 429);
   const stopped = await request('end', { sessionId: data.sessionId, body: {} });
   assert.deepEqual(stopped.data, {
-    sessionId: data.sessionId, mode: 'live', status: 'interrupted', reason: 'player-ended', findings: [], score: null,
+    sessionId: data.sessionId, mode: 'live', status: 'interrupted', reason: 'player-ended',
+    findings: [], score: null, band: null, ranked: [],
   });
   assert.deepEqual(ended, [data.sessionId]);
   const restarted = await request('start', { body });
@@ -133,7 +137,16 @@ test('a live receipt omits excluded and unsupported sources and estimates from d
   const { data } = await request('end', { sessionId, body: {} });
   assert.deepEqual(data.findings.map(finding => finding.id), ['school', 'employer']);
   assert.equal(data.score, 5);
-  assert.deepEqual(Object.keys(data), ['sessionId', 'mode', 'status', 'reason', 'findings', 'score']);
+  assert.equal(data.band, 'low');
+  assert.deepEqual(data.ranked, [{
+    id: 'school',
+    vulnerability: 32,
+    tier: 'low',
+    reasons: [SEVERITY.school.rationale],
+    tips: [...TIPS.school],
+  }]);
+  assert.deepEqual(Object.keys(data), ['sessionId', 'mode', 'status', 'reason', 'findings', 'score', 'band', 'ranked']);
+  assert.deepEqual(Object.keys(data.ranked[0]), ['id', 'vulnerability', 'tier', 'reasons', 'tips']);
 });
 
 test('speech requires a current campus line and an approved voice before calling the provider', async t => {
