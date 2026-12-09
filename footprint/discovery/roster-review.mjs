@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { createGuidedDiscovery } from './guided.mjs';
 import { fetchExaPage } from './exa.mjs';
 import { askGemma } from './adaption.mjs';
@@ -10,16 +11,23 @@ import { binaryAnswer, nextIdentityQuestion, reviewPublicEvidence, supportsPropo
 import { rosterCandidateGroups } from './roster-evidence.mjs';
 import { rankIdentityCandidates } from './evidence-ranking.mjs';
 import { originalCreditsEmployer } from './role-candidates.mjs';
-import { visibleText } from './full-name.mjs';
+import { discoveryName, visibleText } from './full-name.mjs';
 import { loadDiscoverySettings } from './settings.mjs';
 
 const validName = value => typeof value === 'string' && value.length <= 120 &&
   /\p{L}/u.test(value) && !/[\x00-\x1f\x7f"]/u.test(value);
 
+function rosterPerson(entry) {
+  const name = discoveryName(entry);
+  const { givenName, familyName, nameOrder, ...details } = entry;
+  return { ...details, name };
+}
+
 // The reviewer identifies people from public work. Their answers never enter player scoring.
 export async function collectPublicWork(person, providers = {}) {
-  const name = person.searchName || person.name;
-  if (!validName(name) || !validName(person.name)) throw new Error('Supply a full public name.');
+  const displayName = discoveryName(person);
+  const name = person.searchName || displayName;
+  if (!validName(name)) throw new Error('Supply a full public name.');
   const topics = [
     'staff biography employer alumni profile',
     'conference speaker panel event programme',
@@ -71,7 +79,10 @@ async function save(path, content) {
 }
 
 const checkpoint = (folder, index) => join(folder, 'subject-' + (index + 1) + '.json');
-const searchIdentity = ({ confirmedOrganisation, confirmedProject, ...rest }) => JSON.stringify(rest);
+function searchIdentity(person) {
+  const { confirmedOrganisation, confirmedProject, ...inputs } = rosterPerson(person);
+  return inputs;
+}
 
 export async function markIssued(folder, index, number) {
   const path = checkpoint(folder, index);
@@ -88,7 +99,7 @@ async function collect(folder, roster, subset) {
     const person = roster[index];
     const saved = await readSaved(path);
     if (saved) {
-      if (searchIdentity(saved.person) !== searchIdentity(person)) throw new Error('The search inputs changed. Start a new review folder.');
+      if (!isDeepStrictEqual(searchIdentity(saved.person), searchIdentity(person))) throw new Error('The search inputs changed. Start a new review folder.');
       return;
     }
     const evidence = await collectPublicWork(person);
@@ -189,7 +200,8 @@ export async function updateReview(folder, roster, selected, number, response, a
     'Reviewer answers distinguish candidate profiles. Each NPC line links to an original page with a named public credit. Directory listings, search snippets, and unrelated mentions are excluded. Coverage depends on which pages Exa returned and could retrieve.', ''];
   const pending = [];
   let lastGroup;
-  for (const [i, person] of roster.entries()) {
+  for (const [i, entry] of roster.entries()) {
+    const person = rosterPerson(entry);
     const group = person.group || 'People';
     if (group !== lastGroup) output.push('## ' + printable(group), '');
     lastGroup = group;
@@ -201,7 +213,7 @@ export async function updateReview(folder, roster, selected, number, response, a
       output.push('Search pending.', '');
       continue;
     }
-    if (searchIdentity(saved.person) !== searchIdentity(person)) throw new Error('The search inputs changed. Start a new review folder.');
+    if (!isDeepStrictEqual(searchIdentity(saved.person), searchIdentity(person))) throw new Error('The search inputs changed. Start a new review folder.');
     const supplement = await readSaved(join(folder, 'supplement-' + (i + 1) + '.json')) || {};
     const original = saved.evidence;
     const evidence = { ...original, findings: [...original.findings, ...(supplement.findings || [])],
@@ -253,9 +265,10 @@ async function main() {
   if (!['collect', 'review', 'issue', 'answer'].includes(action) || !file) {
     throw new Error('Use collect or review <local-roster.json>, issue <local-roster.json> <person-number> <question-number>, or answer <local-roster.json> <person-number> <question-number> yes|no.');
   }
-  const roster = JSON.parse(await readFile(file, 'utf8'));
-  if (!Array.isArray(roster) || !roster.length || roster.some(p => !validName(p?.name) ||
-    (p.searchName !== undefined && !validName(p.searchName)) || (p.hint !== undefined && !validName(p.hint)) ||
+  const entries = JSON.parse(await readFile(file, 'utf8'));
+  if (!Array.isArray(entries) || !entries.length) throw new Error('Supply a non-empty roster.');
+  const roster = entries.map(rosterPerson);
+  if (roster.some(p => (p.searchName !== undefined && !validName(p.searchName)) || (p.hint !== undefined && !validName(p.hint)) ||
     (p.group !== undefined && !validName(p.group)) || (p.profileUrl !== undefined && !publicSourceUrl(p.profileUrl)) ||
     (p.confirmedOrganisation !== undefined && !validName(p.confirmedOrganisation)) ||
     (p.confirmedProject !== undefined && !validName(p.confirmedProject)) || (p.confirmedOrganisation && p.confirmedProject))) {

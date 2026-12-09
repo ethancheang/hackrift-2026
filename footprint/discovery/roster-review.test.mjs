@@ -29,6 +29,23 @@ test('roster searches fetch public work with the exact supplied name and report 
   assert.equal(evidence.pageReads, 1);
 });
 
+test('separate roster fields search the chosen name order and resume matching legacy checkpoints', async t => {
+  const entry = { group: 'Speakers', givenName: 'Kai Ming', familyName: 'Lee', nameOrder: 'family-first' };
+  const queries = [];
+  const evidence = await collectPublicWork(entry, { async search(query) { queries.push(query); return []; } });
+  assert.equal(queries.length, 4);
+  assert.ok(queries.every(query => query.startsWith('"Lee Kai Ming" ')));
+
+  const folder = await mkdtemp(join(tmpdir(), 'roster-name-fields-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const existing = { person: { name: 'Lee Kai Ming', group: 'Speakers' }, evidence, decisions: [] };
+  await writeFile(join(folder, 'subject-1.json'), JSON.stringify(existing));
+  const { report, pending } = await updateReview(folder, [entry]);
+  assert.deepEqual(pending, []);
+  assert.match(await readFile(report, 'utf8'), /### 1\. Lee Kai Ming/u);
+  await assert.rejects(updateReview(folder, [{ ...entry, nameOrder: 'given-first' }]), /search inputs changed/u);
+});
+
 test('the local review resumes an issued question after new evidence and reports both sides of the answer', async t => {
   const folder = await mkdtemp(join(tmpdir(), 'roster-review-'));
   t.after(() => rm(folder, { recursive: true, force: true }));
