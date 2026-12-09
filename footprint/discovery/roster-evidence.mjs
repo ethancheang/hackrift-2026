@@ -21,6 +21,41 @@ function explicitCredit(source, name) {
   return activity.test(text.slice(name.length).trimStart());
 }
 
+// An editor may identify a person across originals after checking the cited
+// biography. Keep that evidence distinct from the source for the finding.
+function biographyProof(source, name) {
+  const proof = source.identityEvidence;
+  if (!proof || !acceptable({ url: proof.url, passage: proof.namePassage }, name)) return null;
+  if (proof.url === source.url) return proof;
+  if (proof.link && typeof proof.link.label === 'string' && proof.link.label.trim() &&
+      publicSourceUrl(proof.link.target) && proof.link.target === source.url) return proof;
+  const credit = proof.sharedCredit;
+  if (typeof credit !== 'string' || credit.trim().length < 3 ||
+      /^(?:director|engineer|manager|university|school|college|student|researcher|speaker|project|Singapore)$/iu.test(credit)) return null;
+  const support = proof.sourcePassage ?? source.passage;
+  if (!acceptable({ url: source.url, passage: support }, name) ||
+      !eligiblePublicPassage(proof.bioPassage ?? '') || noise.test(proof.bioPassage)) return null;
+  return containsFullName(proof.bioPassage, credit) && containsFullName(support, credit) ? proof : null;
+}
+
+function linkReviewedBiographies(groups, proofs) {
+  const owner = new Map(groups.map(group => [group, new Set([group])]));
+  for (const owners of proofs.values()) {
+    const members = new Set([...owners].flatMap(group => [...owner.get(group)]));
+    for (const group of members) owner.set(group, members);
+  }
+  const seen = new Set();
+  return groups.flatMap(group => {
+    const members = owner.get(group);
+    const profiles = new Set([...members].map(member => member.profile).filter(Boolean));
+    if (members.size === 1 || profiles.size > 1) return [group];
+    if (seen.has(members)) return [];
+    seen.add(members);
+    return [{ profile: [...profiles][0] ?? null, reviewedBiography: true,
+      rows: groups.filter(member => members.has(member)).flatMap(member => member.rows) }];
+  });
+}
+
 // Unreviewed page fragments must explicitly credit the named subject. A human
 // reviewer can also verify named speaker rows and bylines against the original.
 export function rosterEvidence(evidence, name) {
@@ -38,8 +73,13 @@ export function rosterEvidence(evidence, name) {
 export function rosterCandidateGroups(evidence, name) {
   const accepted = rosterEvidence(evidence, name);
   const groups = collectCandidates({ ...accepted, findings: accepted.findings.filter(f => !f.reviewedOriginal) }, name, 'live');
+  const proofs = new Map();
   for (const finding of accepted.findings.filter(f => f.reviewedOriginal)) {
-    const sources = finding.sources.map(({ url, passage }) => ({ url, passage, source: new URL(url).hostname }));
+    const sources = finding.sources.map(source => {
+      const { url, passage } = source;
+      const identityEvidence = biographyProof(source, name);
+      return { url, passage, source: new URL(url).hostname, ...(identityEvidence && { identityEvidence }) };
+    });
     const members = [...new Set(finding.sources.map(s => publicMemberUrl(s.memberUrl ?? s.url)).filter(Boolean))];
     if (members.length > 1) continue;
     const profile = members[0] ?? null;
@@ -50,6 +90,12 @@ export function rosterCandidateGroups(evidence, name) {
       groups.push(group);
     }
     if (finding.sources.every(s => s.singleSubject === true)) group.reviewedBiography = true;
+    for (const { identityEvidence } of sources) {
+      if (!identityEvidence) continue;
+      const key = JSON.stringify([identityEvidence.url, identityEvidence.namePassage]);
+      if (!proofs.has(key)) proofs.set(key, new Set());
+      proofs.get(key).add(group);
+    }
     const key = normaliseClaim(finding.claim);
     const row = group.rows.find(item => normaliseClaim(item.passage) === key);
     if (row) {
@@ -60,5 +106,5 @@ export function rosterCandidateGroups(evidence, name) {
       group.rows.push({ passage: finding.claim, category: finding.category, verified: true, sources });
     }
   }
-  return groups;
+  return linkReviewedBiographies(groups, proofs);
 }

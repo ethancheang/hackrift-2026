@@ -34,3 +34,30 @@ test('a reviewed credit preserves the exact structured original separately from 
     assert.deepEqual(rosterCandidateGroups({ findings: [bad] }, name), []);
   }
 });
+test('reviewed named biographies connect previously credited public roles across originals', () => {
+  const url = 'https://civic.example/mira';
+  const namePassage = 'Mira Vale, director of Harbour Arts';
+  const original = (site, passage, link) => ({ reviewedOriginal: true, category: 'contribution',
+    claim: passage, sources: [{ url: 'https://' + site + '.example/credit', passage, identityEvidence: {
+      url, namePassage, ...link,
+    } }] });
+  const now = original('event', 'Mira Vale discussed Harbour Arts at the conference.',
+    { sharedCredit: 'Harbour Arts', bioPassage: namePassage });
+  const past = original('summit', 'Mira Vale spoke on behalf of City Histories.',
+    { sharedCredit: 'City Histories', bioPassage: 'She previously directed City Histories.' });
+  const linked = original('works', 'Mira Vale created the Tide Lines project.',
+    { link: { label: 'Tide Lines', target: 'https://works.example/credit' } });
+  const other = original('unknown', 'Mira Vale presented a different project.',
+    { sharedCredit: 'Harbour Arts', bioPassage: namePassage });
+  const collections = rosterCandidateGroups({ findings: [now, past, linked, other] }, name);
+  assert.deepEqual(collections.map(group => group.rows.length), [3, 1]);
+  assert.equal(collections[0].profile, null);
+  assert.deepEqual(collections[0].rows[1].sources[0].identityEvidence, past.sources[0].identityEvidence);
+  assert.equal(collections[1].rows[0].sources[0].identityEvidence, undefined);
+  const mismatch = structuredClone(linked);
+  mismatch.sources[0].identityEvidence.link.target = 'https://different.example/events';
+  assert.equal(rosterCandidateGroups({ findings: [now, mismatch] }, name).length, 2);
+  now.sources[0].memberUrl = 'https://github.com/mira';
+  past.sources[0].memberUrl = 'https://github.com/another-mira';
+  assert.equal(rosterCandidateGroups({ findings: [now, past, linked] }, name).length, 3);
+});
