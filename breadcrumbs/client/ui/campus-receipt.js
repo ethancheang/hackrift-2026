@@ -4,6 +4,14 @@ const coverage = {
   interrupted: 'Walk ended early',
 };
 
+const BAND_LINE = {
+  high: 'Band: high. Higher exposure: these findings include more details that can identify or locate you.',
+  medium: 'Band: medium. Moderate exposure: several personal details are publicly connected.',
+  low: 'Band: low. Lower exposure: these findings contain fewer details that can identify or locate you.',
+};
+
+const TIER_LABEL = { high: 'High tier', medium: 'Medium tier', low: 'Low tier' };
+
 function element(tag, text, className) {
   const node = document.createElement(tag);
   if (text !== undefined) node.textContent = text;
@@ -29,7 +37,7 @@ function sourceItem(source, mode) {
   return item;
 }
 
-function findingItem(finding, heard, mode) {
+function findingItem(finding, heard, mode, ranked) {
   const item = element('li', undefined, 'receipt-finding');
   const category = finding.category ? finding.category.replaceAll('_', ' ') : 'Public finding';
   const context = element('div', undefined, 'receipt-item-context');
@@ -40,6 +48,17 @@ function findingItem(finding, heard, mode) {
   if (mode === 'live') {
     const match = finding.attribution === 'direct' ? 'Linked to the selected profile' : 'Possible match';
     item.append(element('p', match, 'receipt-match'));
+  }
+  if (ranked) {
+    item.append(element('p', TIER_LABEL[ranked.tier] ?? ranked.tier, 'receipt-tier receipt-tier-' + ranked.tier));
+    if (ranked.tips?.length) {
+      const tips = element('div', undefined, 'receipt-tips');
+      tips.append(element('p', 'What you can do', 'receipt-tips-title'));
+      const list = element('ul');
+      list.append(...ranked.tips.map(tip => element('li', tip)));
+      tips.append(list);
+      item.append(tips);
+    }
   }
   if (heard) item.append(element('blockquote', heard, 'receipt-dialogue'));
   if (finding.sources?.length) {
@@ -86,9 +105,10 @@ export function showReceipt(receipt, spokenLines) {
       : 'Search coverage was incomplete. This receipt includes the evidence available for this walk.';
     contents.append(element('p', note, 'receipt-note'));
   }
+  const rankedById = new Map((receipt.ranked ?? []).map(row => [row.id, row]));
   if (findings.length) {
     const list = element('ol', undefined, 'receipt-list');
-    list.append(...findings.map(finding => findingItem(finding, spokenLines.get(finding.id), receipt.mode)));
+    list.append(...findings.map(finding => findingItem(finding, spokenLines.get(finding.id), receipt.mode, rankedById.get(finding.id))));
     contents.append(list);
   } else {
     contents.append(element('p', emptyReason(receipt), 'receipt-empty'));
@@ -99,6 +119,7 @@ export function showReceipt(receipt, spokenLines) {
     const score = element('p', undefined, 'receipt-score');
     score.append(element('span', 'Estimated exposure'), element('strong', receipt.score + ' / 100'));
     footer.append(score);
+    if (BAND_LINE[receipt.band]) footer.append(element('p', BAND_LINE[receipt.band], 'receipt-band'));
   }
   const again = element('button', 'Play again');
   again.id = 'again';

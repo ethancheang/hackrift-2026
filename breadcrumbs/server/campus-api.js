@@ -77,15 +77,35 @@ function presentState(snapshot) {
   return { sessionId, mode, status, reason, prompt, findings, notes };
 }
 
+function presentRanked(assessment) {
+  return assessment.ranked.map(({ finding, vulnerability, tier, reasons, tips }) => ({
+    id: finding.id,
+    vulnerability,
+    tier,
+    reasons,
+    tips,
+  }));
+}
+
 function makeReceipt(session) {
   const { sessionId, mode, status, reason } = session.snapshot();
   if (status !== 'complete' && status !== 'incomplete') {
-    return { sessionId, mode, status: 'interrupted', reason: 'player-ended', findings: [], score: null };
+    return { sessionId, mode, status: 'interrupted', reason: 'player-ended', findings: [], score: null, band: null, ranked: [] };
   }
   const findings = presentFindings(session.reviewEvidence().findings, mode);
   const verified = findings.filter(row => row.attribution === 'direct');
-  const { ranked, score } = rank(fromDiscovery({ mode, findings: verified }).findings);
-  return { sessionId, mode, status, reason, findings, score: ranked.length ? score : null };
+  const assessment = rank(fromDiscovery({ mode, findings: verified }).findings);
+  const ranked = presentRanked(assessment);
+  return {
+    sessionId,
+    mode,
+    status,
+    reason,
+    findings,
+    score: ranked.length ? assessment.score : null,
+    band: ranked.length ? assessment.band : null,
+    ranked,
+  };
 }
 
 export function createCampusHandler({
