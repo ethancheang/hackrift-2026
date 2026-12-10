@@ -2,6 +2,10 @@
 
 **Status:** Approved for V1 on 8 December 2026. **Depends on:** None. See the [approved map and shared commands, structure, and conventions](capability-map.md).
 
+## Current implementation
+
+The default Three.js map includes both Campus Heart and Campus Court at SIT Punggol. The original Campus Heart map is available locally with `?map=heart`. The floor plan notes record which dimensions and routes are approximate. [Maps](../README.md#two-maps) · [Campus layout](../breadcrumbs/data/CAMPUS-LAYOUT.md)
+
 ## Objective and interface
 
 Give the player a recognisable part of SIT Campus Heart to explore while the public search runs. The approved reference is the Campus Heart floor plan provided by SIT Estates. The prototype already models a simplified Level 2 in Three.js. Blender is a candidate for asset authoring. Campus Court can extend the environment when its plan becomes available.
