@@ -6,7 +6,7 @@ Walk around SIT Punggol while strangers share what public sources reveal. End th
 
 1. Use Node.js 24.18.0.
 2. From this directory, copy `.env.example` to `.env`. Set `EXA_API_KEY` and `ADAPTION_API_KEY` for live discovery. Set `ELEVENLABS_API_KEY` if you want hosted dialogue. The file is ignored by Git. To share it across local checkouts, set `BREADCRUMBS_ENV_FILE` to its absolute path before starting the game or notebook.
-3. Run `npm start` and open [the game](http://localhost:8765). The full SIT Punggol map is the default. Open [Campus Heart](http://localhost:8765/?map=heart) to use the original map.
+3. Run `npm start` and open [the game](http://localhost:8765). Campus Heart is the default. Open [the full floor plan](http://localhost:8765/?map=floorplan) to use the full SIT Punggol map.
 
 Enter your first name, optional middle name, and last name, then consent to a live self-search. Walk while the search runs. A stranger may ask up to two yes/no questions to distinguish namesakes before sharing sourced findings in Singlish. The game looks for three distinct reveals. If the evidence is sparse, it makes one bounded follow-up search. Any remaining gap is marked as incomplete coverage, and search notes explain the available results. Select **Keep walking** after each encounter and **End run** to open the receipt. Ending before the search reaches a result returns an interrupted receipt.
 

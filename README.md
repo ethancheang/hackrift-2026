@@ -65,8 +65,8 @@ The search is for the consenting player and reads public pages. Each finding kee
 ## Two maps
 
 | Map | Open locally | Preview |
-|---|---|---|
-| Default SIT Punggol map, including Campus Court and Campus Heart | [localhost:8765](http://localhost:8765) | [Student lounge](docs/images/lounge.png) |
+| Campus Heart with Punggol Coast (default) | [localhost:8765](http://localhost:8765) | [Campus spawn with the SIT sign](docs/images/plaza.png) |
+| Full SIT Punggol floor plan, including Campus Court | [localhost:8765/?map=floorplan](http://localhost:8765/?map=floorplan) | [Student lounge](docs/images/lounge.png) |
 | Original Campus Heart | [localhost:8765/?map=heart](http://localhost:8765/?map=heart) | [Campus spawn with the SIT sign](docs/images/plaza.png) |
 
 <table>

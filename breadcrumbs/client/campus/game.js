@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
-// The full Punggol campus is the default; ?map=heart opens the original Campus Heart.
-const useFloorplan = new URLSearchParams(location.search).get('map') !== 'heart';
+// Campus Heart is the default; ?map=floorplan opens the full Punggol floor plan.
+const useFloorplan = new URLSearchParams(location.search).get('map') === 'floorplan';
 const {
   buildWorld, collide, SPAWN, MAP_BOUNDS, BUILDING_OUTLINES, GREEN_PTS, FLOORS, floorY, levelAtY,
   FLOOR_AREAS, LIFTS, ROOMS, NEIGHBOURHOOD = [], floorWalkable, clampFloor, roomAt, setViewLevel, buildingAt

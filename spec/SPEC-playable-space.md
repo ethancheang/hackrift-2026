@@ -4,7 +4,7 @@
 
 ## Current implementation
 
-The default Three.js map includes both Campus Heart and Campus Court at SIT Punggol. The original Campus Heart map is available locally with `?map=heart`. The floor plan notes record which dimensions and routes are approximate. [Maps](../README.md#two-maps) · [Campus layout](../breadcrumbs/data/CAMPUS-LAYOUT.md)
+The default Three.js map is Campus Heart with Punggol Coast. The full floor plan with Campus Court is available locally with `?map=floorplan`. The floor plan notes record which dimensions and routes are approximate. [Maps](../README.md#two-maps) · [Campus layout](../breadcrumbs/data/CAMPUS-LAYOUT.md)
 
 ## Objective and interface
 
