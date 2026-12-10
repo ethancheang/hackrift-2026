@@ -1,26 +1,22 @@
-# Campus receipt
+# Findings hand-off
 
-A walk ends in a receipt. The player consents, the search runs while they move around campus, and strangers may ask up to two yes/no questions before speaking sourced lines. Ending the walk asks the server for the receipt. `client/ui/campus-receipt.js` renders it. `client/campus/game.js` owns the walk and calls that receipt. There is no separate debrief screen.
+The campus API returns JSON findings for the NPC queue and the end-of-run receipt. Both keep the supported claim and the original evidence. [Campus API](server/discovery/README.md#game-session-api)
 
-## What the receipt shows
+| Field | Meaning |
+| --- | --- |
+| `id` | Stable identifier for the finding within the session. |
+| `category` and `claim` | The discovery category and the detail supported by the cited source. |
+| `sources[]` | Public originals with `url`, `source`, and the supporting `passage`. |
+| `line` and `dialogueStatus` | The grounded dialogue and its status. `generated` labels a checked Gemma line, `source-fallback` labels locally sourced wording, and `withheld` preserves the evidence for review. |
+| `attribution` | `direct` has supporting claim and identity evidence. `provisional` keeps the statement tied to its original because the person could be a namesake. |
+| `identityQuestionNumber` | When present, marks evidence used to distinguish candidates through a question. |
 
-- Header: Breadcrumbs · SIT Punggol, the title, and the mode. Live play is "Live self-search". The fictional example is "Fictional walk".
-- Coverage: "Search complete", "Search incomplete", or "Walk ended early".
-- A count of findings and how many of them were heard on campus.
-- When the search is incomplete but some evidence is present, a short note about that coverage.
-- One row per finding: category, the claim, whether it was heard, used to tell profiles apart, or only found during the search, and the sources. A heard row also shows the line the stranger said.
-- On a live walk, a direct finding is "Linked to the selected profile". Anything else is "Possible match".
-- When `rank()` accepts at least one direct finding, the footer shows "Estimated exposure" as that score out of 100. The score is null when nothing direct was accepted, including a fictional walk and a receipt that only has possible matches. Provisional rows stay on the receipt and are not scored.
-- Play again reloads the page and returns to the consent form.
+## Flow integration
 
-The score comes from `logic/rank.js`. Category severity is weighted by confidence, and a bonus applies when a risky set of categories is present together. Only findings with `attribution` `direct` are passed in. The receipt shows the integer. It does not yet list a tier, tips, or a band.
+Render `prompt.question` while the session is in the `question` state. Send the current `promptId` with the player's yes/no answer. The campus queue aims for three distinct sourced reveals. Search notes explain sparse coverage separately. Speak the supplied line and keep its citations attached. [Campus coverage decision](../docs/decisions/001-campus-reveal-coverage.md)
 
-## Planned separately
+On ending a finished or incomplete run, the receipt returns the matched evidence, including items that never reached an NPC. The browser records which finding IDs reached an encounter. Ending during the search or a pending question returns an interrupted receipt. `client/ui/campus-receipt.js` renders it. The header names the walk ("Live self-search" or "Fictional walk") and the coverage: "Search complete", "Search incomplete", or "Walk ended early". When the reason is `exa-access-denied` or `adaption-not-configured`, that label is "Live search isn’t configured". Each row shows the category, the claim, whether it was heard, used to distinguish profiles, or only found during the search, and the sources. A heard row also shows the line the stranger said.
 
-These are not part of the receipt described above:
+On a live walk, a direct finding is labelled "Linked to the selected profile". Any other row is "Not scored, unconfirmed match" and is not scored. Provisional rows stay on the receipt. When every sourced finding is unconfirmed, the footer says "No confirmed findings to score" and the score stays null. When `rank()` accepts at least one direct finding, the footer shows "Estimated exposure" as that score out of 100, and the band: high, medium, or low. Each scored row shows its tier ("High tier", "Medium tier", or "Low tier") and a "What you can do" list of tips. The player can mark a scored finding "I'll lock this down" and choose "See new score". That reruns `rank()` on the findings still open and shows the previous score and the new one. It does not start another search. While the player is still walking, the HUD exposure meter counts only direct findings a stranger has already said. It starts at 0 and stays at 0 for a fictional walk.
 
-- Show each scored finding's tier and "What you can do" tips, plus the overall band.
-- Say when live search is not configured, instead of a generic incomplete search.
-- Label an unconfirmed match as not scored, and say when there is no confirmed finding to score.
-- Show a live exposure meter during the walk for direct findings already heard.
-- Let the player mark scored findings to lock down and see the score before and after, without a new search.
+The optional notebook records separate player reviews and produces a scoring hand-off from live sourced findings marked **mine**. [Notebook scoring hand-off](server/discovery/README.md#notebook-scoring-hand-off)

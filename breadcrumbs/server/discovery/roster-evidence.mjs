@@ -84,8 +84,8 @@ function indexOriginals(groups) {
   return originals;
 }
 
-// Only the local roster reviewer supplies reviewedOriginal and memberUrl. The
-// claim is the reviewer's reading of the source; citations keep the exact text.
+// reviewedOriginal and memberUrl are optional. The claim is a reading of the
+// source; citations keep the exact text.
 export function rosterCandidateGroups(evidence, name, nameVariants, approvedAlias) {
   const accepted = rosterEvidence(evidence, name, nameVariants);
   const raw = { ...accepted, findings: accepted.findings.filter(f => !f.reviewedOriginal) };
