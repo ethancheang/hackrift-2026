@@ -2,6 +2,10 @@
 
 **Status:** Approved for V1 on 8 December 2026. **Depends on:** [Session](SPEC-session.md), [findings](SPEC-findings.md), and [exposure assessment](SPEC-exposure-assessment.md). See the [approved map and shared commands, structure, and conventions](capability-map.md).
 
+## Current implementation
+
+After a finished or incomplete search, the receipt preserves matched facts and citations. It marks which findings reached an encounter, labels provisional matches, and can show an estimated exposure score. Ending during discovery or a question returns an interrupted receipt. The optional remediation actions and prepared examples below remain part of the earlier proposal. [Current receipt contract](../breadcrumbs/server/discovery/README.md#game-session-api)
+
 ## Objective and interface
 
 Answer the player's questions at the end of the walk: What did this session find? Where did each detail come from? Which detail deserves my attention, and what could I do about it? Read the full set of attributed findings available at session end, the assessment, the search status, and the mode. Make the exact source or sources inspectable and offer a practical action appropriate to the source. A player can also keep the information public.

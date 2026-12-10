@@ -4,6 +4,7 @@ import { createSearchSession } from './discovery/workflow.mjs';
 import { npcRevealLimit } from './discovery/linkedin-fallback.mjs';
 import { fromDiscovery } from '../logic/from-discovery.js';
 import { rank } from '../logic/rank.js';
+import { searchNotConfigured } from '../shared/search-status.js';
 
 const requestLimit = 4096;
 const maxSpeechRequests = 10;
@@ -60,7 +61,9 @@ function presentState(snapshot) {
   const notes = [];
   if (status === 'complete' || status === 'incomplete') {
     let available = 'Eh, that’s everything I managed to find on this walk.';
-    if (reason === 'insufficient-sourced-reveals') {
+    if (searchNotConfigured(reason)) {
+      available = 'Eh, live search isn’t configured.';
+    } else if (reason === 'insufficient-sourced-reveals') {
       available = 'Eh, I found fewer than three things I could trace to a source.';
     } else if (status === 'incomplete') {
       available = 'Eh, the search was incomplete. I left what I found in your receipt.';
@@ -77,15 +80,40 @@ function presentState(snapshot) {
   return { sessionId, mode, status, reason, prompt, findings, notes };
 }
 
+function presentRanked(assessment) {
+  return assessment.ranked.map(({ finding, vulnerability, tier, reasons, tips }) => ({
+    id: finding.id,
+    vulnerability,
+    tier,
+    reasons,
+    tips,
+    category: finding.category,
+    claim: finding.claim,
+    sourceUrl: finding.sourceUrl,
+    sourceType: finding.sourceType,
+    confidence: finding.confidence,
+  }));
+}
+
 function makeReceipt(session) {
   const { sessionId, mode, status, reason } = session.snapshot();
   if (status !== 'complete' && status !== 'incomplete') {
-    return { sessionId, mode, status: 'interrupted', reason: 'player-ended', findings: [], score: null };
+    return { sessionId, mode, status: 'interrupted', reason: 'player-ended', findings: [], score: null, band: null, ranked: [] };
   }
   const findings = presentFindings(session.reviewEvidence().findings, mode);
   const verified = findings.filter(row => row.attribution === 'direct');
-  const { ranked, score } = rank(fromDiscovery({ mode, findings: verified }).findings);
-  return { sessionId, mode, status, reason, findings, score: ranked.length ? score : null };
+  const assessment = rank(fromDiscovery({ mode, findings: verified }).findings);
+  const ranked = presentRanked(assessment);
+  return {
+    sessionId,
+    mode,
+    status,
+    reason,
+    findings,
+    score: ranked.length ? assessment.score : null,
+    band: ranked.length ? assessment.band : null,
+    ranked,
+  };
 }
 
 export function createCampusHandler({

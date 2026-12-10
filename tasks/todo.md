@@ -4,6 +4,8 @@
 
 Each task has one owner. Every numbered prerequisite belongs to that owner. Local checks use the shared examples in the plan. The final section records tests that exercise more than one person’s work. File hints are relative to the prototype’s `breadcrumbs/` directory or describe proposed adjacent files. S covers one or two files and M covers three to five.
 
+This checklist records the original division of work and proposed acceptance checks. The live campus guide and session API describe the integrated behaviour. [Playtest](../breadcrumbs/README.md#playtest) · [Session API](../breadcrumbs/server/discovery/README.md#game-session-api)
+
 ## Jiro’s workstream
 
 ### T1 Compare live discovery approaches
