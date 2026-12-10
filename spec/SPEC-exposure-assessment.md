@@ -2,6 +2,10 @@
 
 **Status:** Approved for V1 on 8 December 2026. **Depends on:** [Findings](SPEC-findings.md). See the [approved map and shared commands, structure, and conventions](capability-map.md).
 
+## Current implementation
+
+The current scorer assigns confidence-weighted severity and applicable combination bonuses to eligible findings. The campus receipt uses directly attributed live evidence. The notebook produces separate scoring inputs for live sourced findings marked **mine**. The rubric estimates exposure, and the calibration and display questions below remain open. [Score calculation](../README.md#how-scoring-works)
+
 ## Objective and interface
 
 Help a player decide which discovered detail deserves attention and why. Assess attributed findings, including supported combinations, and supply a review priority and a plain-language explanation linked to the evidence. Keep the quantity discovered and the completion status visible separately from any potential consequence. A single finding may merit attention.

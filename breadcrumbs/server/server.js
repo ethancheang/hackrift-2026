@@ -21,7 +21,8 @@ const PUBLIC = new Set([
   '/client/index.html',
   '/client/api/campus-session.js',
   '/client/campus/game.js', '/client/campus/world.js', '/client/campus/world-floorplan.js',
-  '/client/ui/campus-receipt.js', '/client/ui/campus-ui.css',
+  '/client/ui/campus-receipt.js', '/client/ui/campus-ui.css', '/client/ui/exposure-meter.js',
+  '/logic/rank.js', '/logic/from-discovery.js', '/shared/findings.js',
   '/shared/search-status.js',
   '/data/campus-layout.json',
 ]);

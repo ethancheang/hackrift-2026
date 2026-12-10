@@ -162,6 +162,10 @@ input { accent-color: var(--campus-rust); font: inherit; }
 .run-details { display: grid; gap: .125rem; min-width: 0; }
 .run-actions { display: flex; gap: .375rem; flex-shrink: 0; }
 .run-count { font-size: .8125rem; }
+.exposure-meter { display: grid; gap: .2rem; }
+.exposure-readout { font-size: .8125rem; font-variant-numeric: tabular-nums; }
+.exposure-bar { display: block; height: .35rem; border-radius: 2px; background: #e7dcc8; overflow: hidden; }
+.exposure-bar i { display: block; height: 100%; width: 0; background: var(--campus-rust); }
 #run-status { color: var(--campus-secondary); font-size: .8125rem; }
 #count { font-variant-numeric: tabular-nums; }
 #hud #end { background: var(--campus-ink); border-color: var(--campus-ink); color: white; }
@@ -292,6 +296,15 @@ input { accent-color: var(--campus-rust); font: inherit; }
 .receipt-note,
 .receipt-empty { margin: .375rem 0 0; }
 .receipt-match { font-size: .875rem; }
+.receipt-tier { margin: .5rem 0 0; font: 700 .8125rem/1.4 var(--campus-mono); letter-spacing: .04em; text-transform: uppercase; }
+.receipt-tier-high { color: var(--campus-rust); }
+.receipt-tier-medium { color: #9a5b10; }
+.receipt-tier-low { color: #2e7d5b; }
+.receipt-tips { margin-top: .75rem; }
+.receipt-tips-title { margin: 0; font-weight: 700; }
+.receipt-tips ul { margin: .25rem 0 0; padding-left: 1.125rem; }
+.receipt-tips li + li { margin-top: .25rem; }
+.receipt-band { margin: 0 0 1rem; color: var(--campus-secondary); }
 .receipt-dialogue { margin: .75rem 0 0; padding-left: .75rem; border-left: 2px solid var(--campus-rust); }
 
 .receipt-sources { margin-top: .5rem; }
@@ -305,7 +318,8 @@ input { accent-color: var(--campus-rust); font: inherit; }
 }
 .receipt-sources ul { display: grid; gap: .625rem; padding-left: 1.125rem; }
 .receipt-sources blockquote { margin: .25rem 0 0; color: var(--campus-secondary); font-size: .875rem; white-space: pre-line; }
-.receipt-score { margin: 0 0 1rem; }
+.receipt-score { margin: 0 0 .375rem; }
+.receipt-score:last-child { margin-bottom: 1rem; }
 .receipt-footer button { min-width: 9rem; }
 
 @media (max-width: 36rem) {

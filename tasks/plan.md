@@ -2,6 +2,8 @@
 
 **Status:** Proposed for team review, 8 December 2026. [Approved capability map](../spec/capability-map.md) · [Task checklist](todo.md)
 
+This plan records the original HackRift V1 milestones, owners, and proposed checks. Use the current run guide and session contract for the integrated name-only campus game. [Run guide](../breadcrumbs/README.md) · [Session API](../breadcrumbs/server/discovery/README.md#game-session-api)
+
 ## First milestone
 
 A player enters the prepared fictional demo, walks between two Campus Heart landmarks, hears or reads one grounded NPC line, and opens the debrief to see where it came from. In parallel, test the riskiest assumption privately: can a willing teammate verify a genuinely new source discovered from just their name and LinkedIn URL? A successful prepared run and a successful live run answer different questions.
