@@ -55,7 +55,7 @@ export function createGuidedDiscovery(input, {
   let startedAt, stoppedAt, firstVerifiedMs = null, completion;
   let pageReads = 0, inferenceCalls = 0, note = '', followUpQuery;
   let missingOriginal = false, assessmentFailed = false, coverageTimedOut = false;
-  let readAccountFailure;
+  let readAccountFailure, missingProvider;
   let followUpDisplay;
   const elapsed = () => startedAt === undefined ? 0 : Math.round((stoppedAt ?? now()) - startedAt);
 
@@ -73,7 +73,7 @@ export function createGuidedDiscovery(input, {
     const state = session.snapshot();
     const status = state?.searchState ?? 'pending';
     const failed = searches.some(s => s.status === 'failed');
-    const accountIssue = searches.find(s => s.reason && s.reason !== 'search-failed')?.reason ?? readAccountFailure;
+    const accountIssue = searches.find(s => s.reason && s.reason !== 'search-failed')?.reason ?? readAccountFailure ?? missingProvider;
     const coverageIssue = accountIssue ?? (failed ? 'search-failed' : coverageTimedOut ? 'reveal-coverage-timeout' :
       missingOriginal ? 'original-unavailable' : assessmentFailed ? 'evidence-check-failed' : null);
     const reason = state?.reason === 'provider-failed' ? coverageIssue ?? state.reason : state?.reason ?? coverageIssue;
@@ -106,10 +106,15 @@ export function createGuidedDiscovery(input, {
   const session = createLiveDiscovery(async (bound, callbacks) => {
     const { signal: sessionSignal } = callbacks;
     let signal = sessionSignal;
-    const infer = (instruction, data) => {
+    const infer = async (instruction, data) => {
       signal.throwIfAborted();
       inferenceCalls++;
-      return ask(instruction, data, { signal });
+      try {
+        return await ask(instruction, data, { signal });
+      } catch (error) {
+        if (error?.code === 'adaption-not-configured') missingProvider = error.code;
+        throw error;
+      }
     };
     const originalCache = new Map();
     const ownedLinks = new Map();
