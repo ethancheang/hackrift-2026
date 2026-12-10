@@ -1,8 +1,18 @@
+import { SEARCH_NOT_CONFIGURED, searchNotConfigured } from '../../shared/search-status.js';
+
 const coverage = {
   complete: 'Search complete',
   incomplete: 'Search incomplete',
   interrupted: 'Walk ended early',
 };
+
+const BAND_LINE = {
+  high: 'Band: high. Higher exposure: these findings include more details that can identify or locate you.',
+  medium: 'Band: medium. Moderate exposure: several personal details are publicly connected.',
+  low: 'Band: low. Lower exposure: these findings contain fewer details that can identify or locate you.',
+};
+
+const TIER_LABEL = { high: 'High tier', medium: 'Medium tier', low: 'Low tier' };
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -40,7 +50,7 @@ export function confirmedScoreNote(receipt) {
   return sourced && !direct ? 'No confirmed findings to score' : '';
 }
 
-function findingItem(finding, heard, mode) {
+function findingItem(finding, heard, mode, ranked) {
   const item = element('li', undefined, 'receipt-finding');
   const category = finding.category ? finding.category.replaceAll('_', ' ') : 'Public finding';
   const context = element('div', undefined, 'receipt-item-context');
@@ -50,6 +60,17 @@ function findingItem(finding, heard, mode) {
   item.append(context, element('h3', finding.claim));
   if (mode === 'live') {
     item.append(element('p', matchLabel(finding), 'receipt-match'));
+  }
+  if (ranked) {
+    item.append(element('p', TIER_LABEL[ranked.tier] ?? ranked.tier, 'receipt-tier receipt-tier-' + ranked.tier));
+    if (ranked.tips?.length) {
+      const tips = element('div', undefined, 'receipt-tips');
+      tips.append(element('p', 'What you can do', 'receipt-tips-title'));
+      const list = element('ul');
+      list.append(...ranked.tips.map(tip => element('li', tip)));
+      tips.append(list);
+      item.append(tips);
+    }
   }
   if (heard) item.append(element('blockquote', heard, 'receipt-dialogue'));
   if (finding.sources?.length) {
@@ -63,8 +84,14 @@ function findingItem(finding, heard, mode) {
   return item;
 }
 
-function emptyReason({ status, reason, mode }) {
+export function receiptStatusLabel(receipt) {
+  if (searchNotConfigured(receipt?.reason)) return SEARCH_NOT_CONFIGURED;
+  return coverage[receipt?.status] ?? coverage.incomplete;
+}
+
+export function receiptEmptyText({ status, reason, mode }) {
   if (status === 'interrupted') return 'The walk ended before any findings were ready.';
+  if (searchNotConfigured(reason)) return 'Live search isn’t configured, so this walk has no public findings.';
   if (reason === 'insufficient-sourced-reveals') return 'There were too few details in the available sources for an NPC reveal.';
   if (status === 'incomplete') return 'The search could not finish. There were no sourced findings to show.';
   if (mode === 'fictional') return 'There were no findings for this example profile.';
@@ -82,7 +109,7 @@ export function showReceipt(receipt, spokenLines) {
   const heading = element('h2', 'Your Breadcrumbs receipt');
   heading.id = 'debrief-title';
   heading.tabIndex = -1;
-  header.append(heading, element('p', modeLabel + ' · ' + (coverage[receipt.status] ?? coverage.incomplete), 'receipt-mode'));
+  header.append(heading, element('p', modeLabel + ' · ' + receiptStatusLabel(receipt), 'receipt-mode'));
 
   const contents = element('section', undefined, 'receipt-contents');
   const summary = element('div', undefined, 'receipt-summary');
@@ -91,17 +118,20 @@ export function showReceipt(receipt, spokenLines) {
   summary.append(findingTitle, element('span', heardCount + ' heard on campus'));
   contents.append(summary);
   if (receipt.status === 'incomplete' && findings.length) {
-    const note = receipt.reason === 'insufficient-sourced-reveals'
+    const note = searchNotConfigured(receipt.reason)
+      ? 'Live search isn’t configured. This receipt includes only the evidence already in hand.'
+      : receipt.reason === 'insufficient-sourced-reveals'
       ? 'The search found fewer than three distinct details the NPCs could share. The available evidence is below.'
       : 'Search coverage was incomplete. This receipt includes the evidence available for this walk.';
     contents.append(element('p', note, 'receipt-note'));
   }
+  const rankedById = new Map((receipt.ranked ?? []).map(row => [row.id, row]));
   if (findings.length) {
     const list = element('ol', undefined, 'receipt-list');
-    list.append(...findings.map(finding => findingItem(finding, spokenLines.get(finding.id), receipt.mode)));
+    list.append(...findings.map(finding => findingItem(finding, spokenLines.get(finding.id), receipt.mode, rankedById.get(finding.id))));
     contents.append(list);
   } else {
-    contents.append(element('p', emptyReason(receipt), 'receipt-empty'));
+    contents.append(element('p', receiptEmptyText(receipt), 'receipt-empty'));
   }
 
   const footer = element('footer', undefined, 'receipt-footer');
@@ -111,6 +141,7 @@ export function showReceipt(receipt, spokenLines) {
     const score = element('p', undefined, 'receipt-score');
     score.append(element('span', 'Estimated exposure'), element('strong', receipt.score + ' / 100'));
     footer.append(score);
+    if (BAND_LINE[receipt.band]) footer.append(element('p', BAND_LINE[receipt.band], 'receipt-band'));
   }
   const again = element('button', 'Play again');
   again.id = 'again';

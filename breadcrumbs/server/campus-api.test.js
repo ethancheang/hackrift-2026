@@ -4,6 +4,9 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { createCampusHandler } from './campus-api.js';
+import { createGuidedDiscovery } from './discovery/guided.mjs';
+import { createSearchSession } from './discovery/workflow.mjs';
+import { SEVERITY, TIPS } from '../logic/rank.js';
 
 async function startServer(t, options) {
   const campus = createCampusHandler({ allowFictional: true, ...options });
@@ -64,6 +67,8 @@ test('the campus API plays a fictional question and creates a source receipt wit
   assert.equal(receipt.status, 200);
   assert.equal(receipt.data.mode, 'fictional');
   assert.equal(receipt.data.score, null);
+  assert.equal(receipt.data.band, null);
+  assert.deepEqual(receipt.data.ranked, []);
   assert.ok(receipt.data.findings.every(row => row.sources.every(source => source.url.startsWith('fixture:'))));
   assert.ok(receipt.data.findings.length >= state.findings.length);
   assert.equal((await request('state', { sessionId })).status, 404);
@@ -95,7 +100,8 @@ test('live sessions require consent, respect capacity, and cancel when ended whi
   assert.equal((await request('start', { body })).status, 429);
   const stopped = await request('end', { sessionId: data.sessionId, body: {} });
   assert.deepEqual(stopped.data, {
-    sessionId: data.sessionId, mode: 'live', status: 'interrupted', reason: 'player-ended', findings: [], score: null,
+    sessionId: data.sessionId, mode: 'live', status: 'interrupted', reason: 'player-ended',
+    findings: [], score: null, band: null, ranked: [],
   });
   assert.deepEqual(ended, [data.sessionId]);
   const restarted = await request('start', { body });
@@ -133,7 +139,16 @@ test('a live receipt omits excluded and unsupported sources and estimates from d
   const { data } = await request('end', { sessionId, body: {} });
   assert.deepEqual(data.findings.map(finding => finding.id), ['school', 'employer']);
   assert.equal(data.score, 5);
-  assert.deepEqual(Object.keys(data), ['sessionId', 'mode', 'status', 'reason', 'findings', 'score']);
+  assert.equal(data.band, 'low');
+  assert.deepEqual(data.ranked, [{
+    id: 'school',
+    vulnerability: 32,
+    tier: 'low',
+    reasons: [SEVERITY.school.rationale],
+    tips: [...TIPS.school],
+  }]);
+  assert.deepEqual(Object.keys(data), ['sessionId', 'mode', 'status', 'reason', 'findings', 'score', 'band', 'ranked']);
+  assert.deepEqual(Object.keys(data.ranked[0]), ['id', 'vulnerability', 'tier', 'reasons', 'tips']);
 });
 
 test('provisional findings stay on the receipt and are not given a score', async t => {
@@ -202,4 +217,60 @@ test('sparse evidence still gives three campus encounters without counting notes
   assert.equal(receipt.findings.length, 1);
   assert.equal(receipt.notes, undefined);
   assert.equal(receipt.score, null);
+});
+
+test('exa access denial and a missing Adaption key are not a thin search', async t => {
+  const denied = new Error('Exa failed (HTTP 401).');
+  denied.code = 'exa-access-denied';
+  const missingAdaption = new Error('Set ADAPTION_API_KEY to use hosted inference.');
+  missingAdaption.code = 'adaption-not-configured';
+  const request = await startServer(t, {
+    loadSettings() {},
+    createSession: input => createSearchSession({
+      ...input,
+      createDiscovery: (identity, options) => createGuidedDiscovery(identity, {
+        ...options,
+        shouldClarify: () => false,
+        needsRevealCoverage: async () => false,
+        search: async () => { throw denied; },
+        read: async () => { throw denied; },
+        ask: async () => { throw missingAdaption; },
+      }),
+    }),
+  });
+  const started = await request('start', { body: { firstName: 'Mira', lastName: 'Vale', consent: true } });
+  const state = await nextState(request, started.data.sessionId);
+  assert.equal(state.status, 'incomplete');
+  assert.equal(state.reason, 'exa-access-denied');
+  assert.match(state.notes[0].line, /live search isn’t configured/i);
+  assert.equal(state.notes.some(note => /search was incomplete/i.test(note.line)), false);
+  const ended = await request('end', { sessionId: started.data.sessionId, body: {} });
+  assert.equal(ended.data.reason, 'exa-access-denied');
+  assert.equal(ended.data.score, null);
+
+  const sessionId = randomUUID();
+  const configured = await startServer(t, {
+    loadSettings() {},
+    createSession: () => ({
+      start() {},
+      end() {},
+      snapshot: () => ({ sessionId, mode: 'live', status: 'incomplete', reason: 'adaption-not-configured', prompt: null, findings: [] }),
+      reviewEvidence: () => ({ findings: [] }),
+    }),
+  });
+  const adaption = await configured('start', { body: { firstName: 'Mira', lastName: 'Vale', consent: true } });
+  assert.match(adaption.data.notes[0].line, /live search isn’t configured/i);
+  const thinId = randomUUID();
+  const thin = await startServer(t, {
+    loadSettings() {},
+    createSession: () => ({
+      start() {},
+      end() {},
+      snapshot: () => ({ sessionId: thinId, mode: 'live', status: 'incomplete', reason: 'insufficient-sourced-reveals', prompt: null, findings: [] }),
+      reviewEvidence: () => ({ findings: [] }),
+    }),
+  });
+  const little = await thin('start', { body: { firstName: 'Mira', lastName: 'Vale', consent: true } });
+  assert.match(little.data.notes[0].line, /fewer than three/i);
+  assert.equal(/isn’t configured/i.test(little.data.notes.map(note => note.line).join(' ')), false);
 });
