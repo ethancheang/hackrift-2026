@@ -20,7 +20,11 @@ export async function askGemma(instruction, data, { signal, fetchImpl = fetch } 
     throw new Error('Adaption prompt exceeds 12 KiB.');
   }
   const key = process.env.ADAPTION_API_KEY?.trim();
-  if (!key) throw new Error('Set ADAPTION_API_KEY to use hosted inference.');
+  if (!key) {
+    const error = new Error('Set ADAPTION_API_KEY to use hosted inference.');
+    error.code = 'adaption-not-configured';
+    throw error;
+  }
   const deadline = AbortSignal.timeout(20000);
   const response = await fetchImpl(endpoint, {
     method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },

@@ -1,4 +1,5 @@
 import { rank } from '../../logic/rank.js';
+import { SEARCH_NOT_CONFIGURED, searchNotConfigured } from '../../shared/search-status.js';
 
 const coverage = {
   complete: 'Search complete',
@@ -52,6 +53,17 @@ export function rescoreLocked(ranked, lockedIds) {
   return rank(remaining);
 }
 
+export function matchLabel(finding) {
+  return finding?.attribution === 'direct' ? 'Linked to the selected profile' : 'Not scored, unconfirmed match';
+}
+
+export function confirmedScoreNote(receipt) {
+  const findings = receipt?.findings ?? [];
+  const sourced = findings.some(finding => finding.sources?.length);
+  const direct = findings.some(finding => finding.attribution === 'direct');
+  return sourced && !direct ? 'No confirmed findings to score' : '';
+}
+
 function findingItem(finding, heard, mode, ranked, onLock) {
   const item = element('li', undefined, 'receipt-finding');
   const category = finding.category ? finding.category.replaceAll('_', ' ') : 'Public finding';
@@ -61,8 +73,7 @@ function findingItem(finding, heard, mode, ranked, onLock) {
   context.append(element('span', encounter));
   item.append(context, element('h3', finding.claim));
   if (mode === 'live') {
-    const match = finding.attribution === 'direct' ? 'Linked to the selected profile' : 'Possible match';
-    item.append(element('p', match, 'receipt-match'));
+    item.append(element('p', matchLabel(finding), 'receipt-match'));
   }
   if (ranked) {
     item.append(element('p', TIER_LABEL[ranked.tier] ?? ranked.tier, 'receipt-tier receipt-tier-' + ranked.tier));
@@ -99,8 +110,14 @@ function findingItem(finding, heard, mode, ranked, onLock) {
   return item;
 }
 
-function emptyReason({ status, reason, mode }) {
+export function receiptStatusLabel(receipt) {
+  if (searchNotConfigured(receipt?.reason)) return SEARCH_NOT_CONFIGURED;
+  return coverage[receipt?.status] ?? coverage.incomplete;
+}
+
+export function receiptEmptyText({ status, reason, mode }) {
   if (status === 'interrupted') return 'The walk ended before any findings were ready.';
+  if (searchNotConfigured(reason)) return 'Live search isn’t configured, so this walk has no public findings.';
   if (reason === 'insufficient-sourced-reveals') return 'There were too few details in the available sources for an NPC reveal.';
   if (status === 'incomplete') return 'The search could not finish. There were no sourced findings to show.';
   if (mode === 'fictional') return 'There were no findings for this example profile.';
@@ -118,7 +135,7 @@ export function showReceipt(receipt, spokenLines) {
   const heading = element('h2', 'Your Breadcrumbs receipt');
   heading.id = 'debrief-title';
   heading.tabIndex = -1;
-  header.append(heading, element('p', modeLabel + ' · ' + (coverage[receipt.status] ?? coverage.incomplete), 'receipt-mode'));
+  header.append(heading, element('p', modeLabel + ' · ' + receiptStatusLabel(receipt), 'receipt-mode'));
 
   const contents = element('section', undefined, 'receipt-contents');
   const summary = element('div', undefined, 'receipt-summary');
@@ -127,7 +144,9 @@ export function showReceipt(receipt, spokenLines) {
   summary.append(findingTitle, element('span', heardCount + ' heard on campus'));
   contents.append(summary);
   if (receipt.status === 'incomplete' && findings.length) {
-    const note = receipt.reason === 'insufficient-sourced-reveals'
+    const note = searchNotConfigured(receipt.reason)
+      ? 'Live search isn’t configured. This receipt includes only the evidence already in hand.'
+      : receipt.reason === 'insufficient-sourced-reveals'
       ? 'The search found fewer than three distinct details the NPCs could share. The available evidence is below.'
       : 'Search coverage was incomplete. This receipt includes the evidence available for this walk.';
     contents.append(element('p', note, 'receipt-note'));
@@ -145,11 +164,13 @@ export function showReceipt(receipt, spokenLines) {
     )));
     contents.append(list);
   } else {
-    contents.append(element('p', emptyReason(receipt), 'receipt-empty'));
+    contents.append(element('p', receiptEmptyText(receipt), 'receipt-empty'));
   }
 
   const footer = element('footer', undefined, 'receipt-footer');
-  if (Number.isFinite(receipt.score) && findings.length) {
+  const unconfirmed = confirmedScoreNote(receipt);
+  if (unconfirmed) footer.append(element('p', unconfirmed, 'receipt-unscored'));
+  else if (Number.isFinite(receipt.score) && findings.length) {
     const score = element('p', undefined, 'receipt-score');
     score.append(element('span', 'Estimated exposure'), element('strong', receipt.score + ' / 100'));
     footer.append(score);

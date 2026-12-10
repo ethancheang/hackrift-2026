@@ -2,6 +2,10 @@
 
 **Status:** Capability map approved by the team on 8 December 2026. The team also approved the six linked V1 specifications.
 
+## Current implementation
+
+Live campus play uses name-only consent, at most two evidence-backed yes/no questions, and a source-backed receipt. The game looks for three distinct reveals and can report incomplete coverage. The approved V1 plan below records the earlier prototype scope, including host binding and prepared modes. [Campus implementation](../breadcrumbs/README.md) · [Coverage decision](../docs/decisions/001-campus-reveal-coverage.md)
+
 ## Product intent
 
 A player who has been active online walks through a crowded SIT Campus Heart. A stranger mentions a detail the player never supplied. The player can trace it to its public source, see why it might matter, and decide whether to change anything. People worldwide with a public trail are the primary audience. University students are a secondary audience. A player who understands the finding and chooses to keep it public has achieved the intended outcome.

@@ -2,6 +2,10 @@
 
 **Status:** Approved for V1 on 8 December 2026. **Depends on:** [Playable space](SPEC-playable-space.md), [findings](SPEC-findings.md), and [exposure assessment](SPEC-exposure-assessment.md). See the [approved map and shared commands, structure, and conventions](capability-map.md).
 
+## Current implementation
+
+Players can roam while the search runs. NPCs may ask up to two yes/no identity questions, then share distinct grounded details in Singlish. The game keeps the captions visible and can use a local browser voice when hosted speech is unavailable. The earlier prepared ordering, skip control, and timing experiment below describe the approved prototype. [Campus playtest](../breadcrumbs/README.md#playtest)
+
 ## Objective and interface
 
 Give the player a reason to ask how a stranger knew something about them. The NPC can approach, ask a neutral attribution question, or deliver an AI-generated conversational line grounded in an attributed finding. Each reveal refers back to that finding. Text supports the whole exchange. The prototype already includes an ElevenLabs integration and browser speech fallback.
