@@ -11,6 +11,7 @@ import { startCampusSession, pollCampusSession, answerCampusQuestion, endCampusS
 import { showReceipt } from '../ui/campus-receipt.js';
 import { SEARCH_NOT_CONFIGURED, searchNotConfigured } from '../../shared/search-status.js';
 import { exposureForHeard } from '../ui/exposure-meter.js';
+import { preferUnspoken } from './strangers.js';
 
 const $ = s => document.querySelector(s);
 const scene = new THREE.Scene();
@@ -519,7 +520,15 @@ async function finish() {
 function startApproach(upcoming) {
   if (!upcoming) return;
   const candidates=npcs.filter(n=>n.level===level && (n.state==='wander'||n.state==='idle')).sort((a,b)=>a.mesh.position.distanceToSquared(player.position)-b.mesh.position.distanceToSquared(player.position));
-  let n=candidates.find(n=>{ n.path=route(n.mesh.position,player.position); return n.path.length; });
+  const reachable=[];
+  for (const candidate of candidates) {
+    const path=route(candidate.mesh.position,player.position);
+    if (!path.length) continue;
+    reachable.push({ npc: candidate, path, distance: candidate.mesh.position.distanceTo(player.position) });
+  }
+  const pick=preferUnspoken(reachable, item => item.distance, item => item.npc.met);
+  let n=pick?.npc;
+  if (n) n.path=pick.path;
   if(!n) {
     n=npcs.find(n=>n.state==='wander'||n.state==='idle');
     const doors=LIFTS.filter(d=>d.level===level).map(d=>({d,p:new THREE.Vector3(d.p[0],floorY(level),d.p[1])})).sort((a,b)=>a.p.distanceToSquared(player.position)-b.p.distanceToSquared(player.position));
@@ -536,6 +545,7 @@ function startApproach(upcoming) {
 
 function startTalk(n) {
   n.state = 'talk';
+  n.met = true;
   animate(n, 'interact-right');
   n.mesh.lookAt(player.position);
   keys.clear();
