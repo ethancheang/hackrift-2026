@@ -96,9 +96,9 @@ An answered question consumes the credit used to identify the player. For exampl
 
 The live workflow can search one step beyond a retrieved original. For example, a named athletics record supplies a discipline for an exact-name search. The audit's `followUpEvidence` entries record the clue, supporting passage, source URL, and basis. A candidate who shares a sport remains a separate candidate until the sources link the records. A host can pass `confirmedSourceUrls` when the player has already identified particular originals as theirs. The ordinary notebook flow starts with just the name fields.
 
-Existing live self-search consent covers eligible first-person material that the player published. The caption adapter recognises signed posts about old photos, family photos, and some shared hobbies. It reads the author's words and keeps the relevant excerpt alongside its link. A source's optional `exposure` explains what someone could learn from that disclosure. Bulk roster runs review public credits.
+Existing live self-search consent covers eligible first-person material that the player published. The caption adapter recognises signed posts about old photos, family photos, and some shared hobbies. It reads the author's words and keeps the relevant excerpt alongside its link. A source's optional `exposure` explains what someone could learn from that disclosure.
 
-The notebook's self-search also checks for signed birthday or email disclosures. A recognised disclosure produces an `audit.selfExposures` entry containing its kind, byline, original URL, and whether the player confirmed that source. Unconfirmed bylines remain leads. The page body is discarded before model assessment, NPC dialogue, and scoring. The audit stores no birthday or email value. Public roster searches use hobby and activity queries.
+The notebook's self-search also checks for signed birthday or email disclosures. A recognised disclosure produces an `audit.selfExposures` entry containing its kind, byline, original URL, and whether the player confirmed that source. Unconfirmed bylines remain leads. The page body is discarded before model assessment, NPC dialogue, and scoring. The audit stores no birthday or email value.
 
 Look at each reveal's `dialogueStatus`. A `generated` line was written by Gemma and passed the grounding checks. A `source-fallback` line uses the available evidence when generation or verification fails. For `withheld`, display the evidence for review and skip speech. The player's full byline belongs in the evidence panel. Speak only the supplied `line`. See the [findings design and acceptance criteria](../../../spec/SPEC-findings.md).
 
@@ -111,20 +111,3 @@ A yes favours the profiles with supporting evidence. Missing evidence remains un
 When multiple compatible candidates remain, the ranking considers corroborating originals, member links labelled with the full name, and grounded credits. An exact tie keeps the original search order. A provisional finding can still be reviewed and confirmed individually.
 
 The automated fixture tests exercise the conversation and evidence flow. Accuracy for real names depends on source coverage and namesake ambiguity. For a consented playtest, count each distinct sourced campus reveal and record incomplete coverage separately. For a notebook review, keep the player's individual verdicts with the local results.
-
-## Local roster review
-
-For a manual comparison, each roster entry can optionally supply `referenceSourceUrls` for known public pages. The report records whether each original was readable. A reference URL carries no confirmation weight. The player's name-only workflow discovers its own sources.
-
-Use an ignored folder such as `build/roster-review/` for the roster, source checkpoints, and Markdown report. Save `roster.json` there as an array of objects. An entry accepts `firstName`, optional `middleName`, and `lastName`. Existing single-name-string and given/family records remain readable. Other optional fields are `group`, an organisation or public work `hint`, and a public `profileUrl`. Use `searchName` only for a supplied alternate full spelling. In a new structured entry, that byline is searched in addition to the complete name orders if it is distinct. Legacy entries keep their original byline override. To collect the new searches for previously reviewed people, use a fresh local folder. The original folder retains its actual queries, decisions, and citations.
-
-If the reviewer can confirm the intended employer, add `confirmedOrganisation` to the entry. For a known creative or academic project, use `confirmedProject` instead. These constraints work on existing checkpoints and require a named original crediting the person with the employer or project. Eligible credits from other candidates appear under filtered-out findings. A reviewed source supplement may include `excludedFindings` from an earlier search for the original full spelling when the reviewer approves an alternate spelling. Use the same claim, category, original passage, and source URL as for other reviewed findings. To preserve reviewer notes such as a spelling correction, save them alongside the checkpoints in `review-notes.md`.
-
-```sh
-node breadcrumbs/server/discovery/roster-review.mjs collect build/roster-review/roster.json
-node breadcrumbs/server/discovery/roster-review.mjs review build/roster-review/roster.json
-node breadcrumbs/server/discovery/roster-review.mjs issue build/roster-review/roster.json 1 1
-node breadcrumbs/server/discovery/roster-review.mjs answer build/roster-review/roster.json 1 1 yes
-```
-
-For a new roster, `collect` runs broad public searches in both name orders. It can read a supplied profile as an identity reference. Older checkpoints retain their original searches and review scope. The driver saves each search once and writes the current questions to `findings-review.md`. Rerun `review` to resume. Use `issue` to preserve the exact prompt when you ask it. The final command records the reviewer’s actual reply to question 1 for person 1. The Markdown lists each retained or filtered credit with its source. Career-only credits stay available for inspection. Public roster answers are the reviewer’s assessment, separate from a player’s own consent or scoring verdicts.
