@@ -11,6 +11,7 @@
 
 <p align="center">
   <b>See what a stranger can learn about you from public sources.</b><br>
+  <a href="https://breadcrumbs-joc1.onrender.com/"><b>Play it live</b></a> &middot;
   <a href="#run-locally">Run locally</a> &middot;
   <a href="breadcrumbs/FINDINGS.md">Findings format</a>
 </p>
