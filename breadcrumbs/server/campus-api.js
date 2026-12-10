@@ -87,6 +87,11 @@ function presentRanked(assessment) {
     tier,
     reasons,
     tips,
+    category: finding.category,
+    claim: finding.claim,
+    sourceUrl: finding.sourceUrl,
+    sourceType: finding.sourceType,
+    confidence: finding.confidence,
   }));
 }
 

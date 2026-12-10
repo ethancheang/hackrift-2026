@@ -146,9 +146,16 @@ test('a live receipt omits excluded and unsupported sources and estimates from d
     tier: 'low',
     reasons: [SEVERITY.school.rationale],
     tips: [...TIPS.school],
+    category: 'school',
+    claim: 'Mira Vale studies at Orchard College.',
+    sourceUrl: 'https://example.org/school',
+    sourceType: 'College',
+    confidence: 0.8,
   }]);
   assert.deepEqual(Object.keys(data), ['sessionId', 'mode', 'status', 'reason', 'findings', 'score', 'band', 'ranked']);
-  assert.deepEqual(Object.keys(data.ranked[0]), ['id', 'vulnerability', 'tier', 'reasons', 'tips']);
+  assert.deepEqual(Object.keys(data.ranked[0]), [
+    'id', 'vulnerability', 'tier', 'reasons', 'tips', 'category', 'claim', 'sourceUrl', 'sourceType', 'confidence',
+  ]);
 });
 
 test('provisional findings stay on the receipt and are not given a score', async t => {
