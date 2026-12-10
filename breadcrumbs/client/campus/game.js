@@ -9,6 +9,7 @@ const {
 } = await import(useFloorplan ? './world-floorplan.js' : './world.js');
 import { startCampusSession, pollCampusSession, answerCampusQuestion, endCampusSession, campusVoiceIds, fetchCampusSpeech } from '../api/campus-session.js';
 import { showReceipt } from '../ui/campus-receipt.js';
+import { exposureForHeard } from '../ui/exposure-meter.js';
 
 const $ = s => document.querySelector(s);
 const scene = new THREE.Scene();
@@ -232,6 +233,13 @@ function statusMessage(message) {
   if (label.textContent !== message) label.textContent = message;
 }
 
+function updateExposure() {
+  const score = state ? exposureForHeard(state.mode, state.findings, heard.keys()) : 0;
+  $('#exposure-score').textContent = String(score);
+  $('#exposure-fill').style.width = score + '%';
+  $('#exposure-bar').setAttribute('aria-label', 'Exposure ' + score + ' out of 100');
+}
+
 function updateRun(next) {
   state = next;
   clearTimeout(pollTimer);
@@ -291,6 +299,7 @@ async function begin() {
     keys.clear();
     playing = true;
     nextEncounter = clock + 3;
+    updateExposure();
     updateRun(next);
   } catch (error) {
     $('#start-error').textContent = error.status ? error.message : 'Could not start the game. Please try again.';
@@ -505,6 +514,7 @@ function startTalk(n) {
       heard.set(finding.id, spoken);
       $('#count').textContent = String(heard.size);
       $('#count-label').textContent = heard.size === 1 ? ' reveal heard' : ' reveals heard';
+      updateExposure();
     } else {
       heardNotes.add(note.id);
     }

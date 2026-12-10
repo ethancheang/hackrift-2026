@@ -162,6 +162,10 @@ input { accent-color: var(--campus-rust); font: inherit; }
 .run-details { display: grid; gap: .125rem; min-width: 0; }
 .run-actions { display: flex; gap: .375rem; flex-shrink: 0; }
 .run-count { font-size: .8125rem; }
+.exposure-meter { display: grid; gap: .2rem; }
+.exposure-readout { font-size: .8125rem; font-variant-numeric: tabular-nums; }
+.exposure-bar { display: block; height: .35rem; border-radius: 2px; background: #e7dcc8; overflow: hidden; }
+.exposure-bar i { display: block; height: 100%; width: 0; background: var(--campus-rust); }
 #run-status { color: var(--campus-secondary); font-size: .8125rem; }
 #count { font-variant-numeric: tabular-nums; }
 #hud #end { background: var(--campus-ink); border-color: var(--campus-ink); color: white; }
