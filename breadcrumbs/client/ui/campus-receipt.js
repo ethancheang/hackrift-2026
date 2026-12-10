@@ -39,6 +39,17 @@ function sourceItem(source, mode) {
   return item;
 }
 
+export function matchLabel(finding) {
+  return finding?.attribution === 'direct' ? 'Linked to the selected profile' : 'Not scored, unconfirmed match';
+}
+
+export function confirmedScoreNote(receipt) {
+  const findings = receipt?.findings ?? [];
+  const sourced = findings.some(finding => finding.sources?.length);
+  const direct = findings.some(finding => finding.attribution === 'direct');
+  return sourced && !direct ? 'No confirmed findings to score' : '';
+}
+
 function findingItem(finding, heard, mode, ranked) {
   const item = element('li', undefined, 'receipt-finding');
   const category = finding.category ? finding.category.replaceAll('_', ' ') : 'Public finding';
@@ -48,8 +59,7 @@ function findingItem(finding, heard, mode, ranked) {
   context.append(element('span', encounter));
   item.append(context, element('h3', finding.claim));
   if (mode === 'live') {
-    const match = finding.attribution === 'direct' ? 'Linked to the selected profile' : 'Possible match';
-    item.append(element('p', match, 'receipt-match'));
+    item.append(element('p', matchLabel(finding), 'receipt-match'));
   }
   if (ranked) {
     item.append(element('p', TIER_LABEL[ranked.tier] ?? ranked.tier, 'receipt-tier receipt-tier-' + ranked.tier));
@@ -125,7 +135,9 @@ export function showReceipt(receipt, spokenLines) {
   }
 
   const footer = element('footer', undefined, 'receipt-footer');
-  if (Number.isFinite(receipt.score) && findings.length) {
+  const unconfirmed = confirmedScoreNote(receipt);
+  if (unconfirmed) footer.append(element('p', unconfirmed, 'receipt-unscored'));
+  else if (Number.isFinite(receipt.score) && findings.length) {
     const score = element('p', undefined, 'receipt-score');
     score.append(element('span', 'Estimated exposure'), element('strong', receipt.score + ' / 100'));
     footer.append(score);

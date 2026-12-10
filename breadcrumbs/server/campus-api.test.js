@@ -151,6 +151,29 @@ test('a live receipt omits excluded and unsupported sources and estimates from d
   assert.deepEqual(Object.keys(data.ranked[0]), ['id', 'vulnerability', 'tier', 'reasons', 'tips']);
 });
 
+test('provisional findings stay on the receipt and are not given a score', async t => {
+  const sessionId = randomUUID();
+  const possible = {
+    id: 'employer', category: 'employer', claim: 'Mira Vale works at Harbour Studio.', attribution: 'provisional', line: '',
+    sources: [{ url: 'https://example.org/work', source: 'Studio', passage: 'Mira Vale works at Harbour Studio.' }],
+  };
+  const request = await startServer(t, {
+    loadSettings() {},
+    createSession: () => ({
+      start() {},
+      end() {},
+      snapshot: () => ({ sessionId, mode: 'live', status: 'complete', reason: null, prompt: null, findings: [possible] }),
+      reviewEvidence: () => ({ findings: [possible] }),
+    }),
+  });
+  await request('start', { body: { firstName: 'Mira', lastName: 'Vale', consent: true } });
+  const { data } = await request('end', { sessionId, body: {} });
+  assert.equal(data.findings[0].attribution, 'provisional');
+  assert.equal(data.findings[0].sources.length, 1);
+  assert.equal(data.score, null);
+  assert.notEqual(data.score, 0);
+});
+
 test('speech requires a current campus line and an approved voice before calling the provider', async t => {
   const seen = [];
   const request = await startServer(t, {
