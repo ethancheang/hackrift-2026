@@ -9,7 +9,8 @@ const {
 } = await import(useFloorplan ? './world-floorplan.js' : './world.js');
 import { startCampusSession, pollCampusSession, answerCampusQuestion, endCampusSession, campusVoiceIds, fetchCampusSpeech } from '../api/campus-session.js';
 import { showReceipt } from '../ui/campus-receipt.js';
-import { SEARCH_NOT_CONFIGURED, searchNotConfigured } from '../../shared/search-status.js';
+import { SEARCH_NOT_CONFIGURED, searchFailureStatus, searchNotConfigured } from '../../shared/search-status.js';
+import { spokenCampusLine } from '../../shared/spoken-line.js';
 import { exposureForHeard } from '../ui/exposure-meter.js';
 
 const $ = s => document.querySelector(s);
@@ -287,6 +288,9 @@ function updateRun(next) {
   } else if (next.status === 'complete' || next.status === 'incomplete') {
     if (searchNotConfigured(next.reason)) {
       statusMessage(nextConversation() ? SEARCH_NOT_CONFIGURED + '. A stranger has something to say.' : SEARCH_NOT_CONFIGURED + '.');
+    } else if (searchFailureStatus(next.reason)) {
+      const label = searchFailureStatus(next.reason);
+      statusMessage(nextConversation() ? label + '. A stranger has something to say.' : label + '.');
     } else if (nextConversation()) {
       statusMessage('Keep walking. A stranger has something to say.');
     } else if (next.status === 'incomplete') {
@@ -544,7 +548,7 @@ function startTalk(n) {
   const { question, finding, note } = conversation;
   $('#conversation-status').textContent = note ? 'Search note' : '';
   const line = question ? question.question : (finding ?? note).line;
-  const spoken = /^Eh\b/iu.test(line) ? line : 'Eh ' + line;
+  const spoken = spokenCampusLine(line, { note: Boolean(note) });
   $('#line').textContent = spoken;
   choices.replaceChildren();
   if (question) {

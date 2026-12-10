@@ -11,6 +11,7 @@ import { singaporeExposureEvidence } from './singapore-evidence.mjs';
 import { discoveryFirstName, discoveryName, discoveryNameVariants } from './full-name.mjs';
 import { validateConfirmedSourceUrls } from './confirmed-sources.mjs';
 import { urlKey } from './provider.mjs';
+import { searchFailureLog } from '../../shared/search-status.js';
 
 export { fictionalSource } from './fictional-discovery.mjs';
 
@@ -36,7 +37,7 @@ function bylineSearches(result, audit) {
 
 export function createSearchSession(input) {
   const { consent, mode = 'live', ask = askGemma, createDiscovery, extendRevealCoverage = false,
-    reviewFocus = mode === 'live' ? 'personal' : 'all' } = input;
+    reviewFocus = mode === 'live' ? 'personal' : 'all', forceIncomplete } = input;
   if (!['live', 'fictional'].includes(mode)) throw new RangeError('Choose live or fictional mode.');
   if (!['all', 'personal'].includes(reviewFocus)) throw new RangeError('Choose all or personal for the review focus.');
   if (mode === 'live' && consent !== true) throw new Error('Consent to search your own public trail is required.');
@@ -163,6 +164,11 @@ export function createSearchSession(input) {
   function start() {
     if (status !== 'idle') return;
     status = 'searching';
+    const forced = typeof forceIncomplete === 'string' ? forceIncomplete.trim() : '';
+    if (forced && searchFailureLog(forced)) {
+      searchFinished({ status: 'incomplete', reason: forced, findings: [], matchesForReview: [] });
+      return;
+    }
     try {
       const create = createDiscovery ?? (mode === 'fictional' ? createExampleDiscovery : createGuidedDiscovery);
       engine = create(identity, { identityMode: 'name-only', onQuestion: showQuestion, ask, sessionId, reviewFocus, selfSearch: mode === 'live',

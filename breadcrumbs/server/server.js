@@ -6,6 +6,8 @@ import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCampusHandler } from './campus-api.js';
 import { loadDiscoverySettings, missingDiscoveryKeys } from './discovery/settings.mjs';
+import { createSearchSession } from './discovery/workflow.mjs';
+import { searchFailureLog } from '../shared/search-status.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 await loadDiscoverySettings();
@@ -24,9 +26,17 @@ const PUBLIC = new Set([
   '/client/ui/campus-receipt.js', '/client/ui/campus-ui.css', '/client/ui/exposure-meter.js',
   '/logic/rank.js', '/logic/from-discovery.js', '/shared/findings.js',
   '/shared/search-status.js',
+  '/shared/spoken-line.js',
   '/data/campus-layout.json',
 ]);
-const campus = createCampusHandler({ voices: VOICES, synthesise: KEY ? synthesiseSpeech : undefined });
+const forcedIncomplete = process.env.BREADCRUMBS_FORCE_INCOMPLETE?.trim();
+const campus = createCampusHandler({
+  voices: VOICES,
+  synthesise: KEY ? synthesiseSpeech : undefined,
+  ...(forcedIncomplete && searchFailureLog(forcedIncomplete) && {
+    createSession: input => createSearchSession({ ...input, forceIncomplete: forcedIncomplete }),
+  }),
+});
 const isPublic = f => PUBLIC.has(f) || (/^\/assets\/[\w\-./]+\.(glb|png|jpg)$/.test(f) && !f.includes('..'));
 
 async function synthesiseSpeech({ text, voice }, signal) {
@@ -39,7 +49,9 @@ async function synthesiseSpeech({ text, voice }, signal) {
   });
   if (!response.ok) {
     await response.body?.cancel();
-    throw new Error('Speech unavailable.');
+    const error = new Error('Speech unavailable.');
+    error.status = response.status;
+    throw error;
   }
   return Buffer.from(await response.arrayBuffer());
 }

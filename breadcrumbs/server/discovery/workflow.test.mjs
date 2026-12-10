@@ -133,6 +133,20 @@ test('an interrupted run cannot publish late results or restart', async () => {
   assert.deepEqual(play.snapshot().findings, []);
 });
 
+test('a forced incomplete reason finishes before discovery starts', async () => {
+  let called = false;
+  const play = createSearchSession({
+    name, consent: true, forceIncomplete: 'reveal-coverage-timeout',
+    createDiscovery() { called = true; return { start: async () => ({ status: 'complete', findings: [] }) }; },
+  });
+  const state = await start(play);
+  assert.equal(called, false);
+  assert.equal(state.status, 'incomplete');
+  assert.equal(state.reason, 'reveal-coverage-timeout');
+  assert.deepEqual(state.findings, []);
+  assert.equal(JSON.stringify(state).includes('Search timed out'), false);
+});
+
 test('transport failure produces an incomplete run without exposing exception details', async () => {
   const play = createSearchSession({ name, consent: true, createDiscovery: () => ({
     start: async () => { throw Error('secret diagnostic'); }, snapshot: () => ({}),
