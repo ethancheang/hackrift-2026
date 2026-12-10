@@ -4,15 +4,18 @@ import { createSearchSession } from './discovery/workflow.mjs';
 import { npcRevealLimit } from './discovery/linkedin-fallback.mjs';
 import { fromDiscovery } from '../logic/from-discovery.js';
 import { rank } from '../logic/rank.js';
-import { searchNotConfigured } from '../shared/search-status.js';
+import { searchFailureLog, searchNotConfigured, speechFailureLog } from '../shared/search-status.js';
+import { spokenCampusLine } from '../shared/spoken-line.js';
 
 const requestLimit = 4096;
 const maxSpeechRequests = 10;
 const routes = { start: 'POST', state: 'GET', answer: 'POST', end: 'POST' };
 
 function canSpeak(snapshot, text) {
-  const matches = line => line && (text === line || (!/^Eh\b/iu.test(line) && text === 'Eh ' + line));
-  return matches(snapshot.prompt?.question) || [...snapshot.findings, ...snapshot.notes].some(entry => matches(entry.line));
+  const matches = (line, note) => line && (text === line || text === spokenCampusLine(line, { note }));
+  return matches(snapshot.prompt?.question, false)
+    || snapshot.findings.some(entry => matches(entry.line, false))
+    || snapshot.notes.some(entry => matches(entry.line, true));
 }
 
 function json(res, status, value) {
@@ -54,29 +57,20 @@ function presentFindings(rows, mode) {
   });
 }
 
+function statusNote(status, reason) {
+  if (searchNotConfigured(reason)) return 'Eh, live search isn’t configured.';
+  if (reason === 'insufficient-sourced-reveals') return 'Eh, I found fewer than three things I could trace to a source.';
+  if (status === 'incomplete') return 'Eh, the search was incomplete. I left what I found in your receipt.';
+  return 'Eh, that’s everything I managed to find on this walk.';
+}
+
 function presentState(snapshot) {
   const { sessionId, mode, status, reason, prompt } = snapshot;
   const findings = presentFindings(snapshot.findings, mode);
   const speakable = findings.filter(row => row.line && row.dialogueStatus !== 'withheld').length;
-  const notes = [];
-  if (status === 'complete' || status === 'incomplete') {
-    let available = 'Eh, that’s everything I managed to find on this walk.';
-    if (searchNotConfigured(reason)) {
-      available = 'Eh, live search isn’t configured.';
-    } else if (reason === 'insufficient-sourced-reveals') {
-      available = 'Eh, I found fewer than three things I could trace to a source.';
-    } else if (status === 'incomplete') {
-      available = 'Eh, the search was incomplete. I left what I found in your receipt.';
-    }
-    const fallbacks = [
-      available,
-      'Your receipt shows the pages I could check.',
-      'You can open your receipt whenever you’re done walking, okay?',
-    ];
-    for (const [index, line] of fallbacks.slice(0, Math.max(0, npcRevealLimit - speakable)).entries()) {
-      notes.push({ id: 'search-note-' + (index + 1), line });
-    }
-  }
+  const notes = (status === 'complete' || status === 'incomplete') && speakable < npcRevealLimit
+    ? [{ id: 'search-note-1', line: statusNote(status, reason) }]
+    : [];
   return { sessionId, mode, status, reason, prompt, findings, notes };
 }
 
@@ -125,9 +119,21 @@ export function createCampusHandler({
   allowFictional = false,
   voices = [],
   synthesise,
+  log = console.log,
 } = {}) {
   const sessions = new Map();
   let settings;
+
+  function publish(saved, snapshot) {
+    if (saved && !saved.loggedSearchFailure && snapshot.status === 'incomplete') {
+      const line = searchFailureLog(snapshot.reason);
+      if (line) {
+        saved.loggedSearchFailure = true;
+        log(line);
+      }
+    }
+    return presentState(snapshot);
+  }
 
   function release(sessionId) {
     const saved = sessions.get(sessionId);
@@ -154,7 +160,7 @@ export function createCampusHandler({
     const sessionId = req.headers['x-campus-session'];
     const saved = route === 'start' ? null : sessions.get(sessionId);
     if (route !== 'start' && !saved) return json(res, 404, { error: 'This campus session has ended or expired.' });
-    if (route === 'state') return json(res, 200, presentState(saved.session.snapshot()));
+    if (route === 'state') return json(res, 200, publish(saved, saved.session.snapshot()));
 
     const { status, input } = await readInput(req);
     if (status) {
@@ -179,7 +185,10 @@ export function createCampusHandler({
       saved.speechRequests++;
       let audio;
       try { audio = await synthesise({ text, voice }, saved.speechController.signal); }
-      catch { return json(res, 503, { error: 'Speech is temporarily unavailable.' }); }
+      catch (error) {
+        if (error?.name !== 'AbortError') log(speechFailureLog(error));
+        return json(res, 503, { error: 'Speech is temporarily unavailable.' });
+      }
       if (sessions.get(sessionId) !== saved) {
         return json(res, 404, { error: 'This campus session has ended or expired.' });
       }
@@ -194,7 +203,7 @@ export function createCampusHandler({
       if (!saved.session.answer(input.promptId, input.answer)) {
         return json(res, 409, { error: 'That question has changed or already been answered.' });
       }
-      return json(res, 200, presentState(saved.session.snapshot()));
+      return json(res, 200, publish(saved, saved.session.snapshot()));
     }
 
     const { firstName, middleName, lastName, consent, mode = 'live' } = input;
@@ -225,10 +234,11 @@ export function createCampusHandler({
       return json(res, 400, { error: 'Check the name fields and try again.' });
     }
     session.start();
-    const state = presentState(session.snapshot());
-    const expiry = setTimeout(() => release(state.sessionId), sessionLifetime);
-    expiry.unref();
-    sessions.set(state.sessionId, { session, mode, expiry, speechRequests: 0, speechController: new AbortController() });
+    const record = { session, mode, speechRequests: 0, speechController: new AbortController(), loggedSearchFailure: false };
+    const state = publish(record, session.snapshot());
+    record.expiry = setTimeout(() => release(state.sessionId), sessionLifetime);
+    record.expiry.unref();
+    sessions.set(state.sessionId, record);
     return json(res, 201, state);
   };
 }

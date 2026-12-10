@@ -7,6 +7,7 @@ import { createCampusHandler } from './campus-api.js';
 import { createGuidedDiscovery } from './discovery/guided.mjs';
 import { createSearchSession } from './discovery/workflow.mjs';
 import { SEVERITY, TIPS } from '../logic/rank.js';
+import { spokenCampusLine } from '../shared/spoken-line.js';
 
 async function startServer(t, options) {
   const campus = createCampusHandler({ allowFictional: true, ...options });
@@ -192,7 +193,10 @@ test('speech requires a current campus line and an approved voice before calling
   });
   const { data: { sessionId } } = await request('start', { body: { mode: 'fictional' } });
   const { prompt } = await nextState(request, sessionId);
-  const body = { text: 'Eh ' + prompt.question, voice: 'approved-voice' };
+  const spoken = spokenCampusLine(prompt.question);
+  const body = { text: spoken, voice: 'approved-voice' };
+  assert.equal(spoken, 'Eh, ' + prompt.question);
+  assert.equal((await request('api/tts', { sessionId, body: { ...body, text: 'Eh ' + prompt.question } })).status, 400);
   assert.equal((await request('api/tts', { body })).status, 404);
   assert.equal((await request('api/tts', { sessionId, body: { ...body, text: 'A different line.' } })).status, 400);
   assert.equal((await request('api/tts', { sessionId, body: { ...body, voice: 'another-voice' } })).status, 400);
@@ -204,7 +208,7 @@ test('speech requires a current campus line and an approved voice before calling
   await request('end', { sessionId, body: {} });
 });
 
-test('sparse evidence still gives three campus encounters without counting notes as findings', async t => {
+test('sparse evidence adds one status note and does not count it as a finding', async t => {
   const request = await startServer(t, {
     voices: ['approved-voice'],
     synthesise: async () => Buffer.from('fixture audio'),
@@ -216,10 +220,16 @@ test('sparse evidence still gives three campus encounters without counting notes
   const state = await nextState(request, sessionId);
   assert.equal(state.status, 'complete');
   assert.equal(state.findings.filter(row => row.line).length, 1);
-  assert.equal(state.notes.length, 2);
-  assert.equal(new Set(state.notes.map(note => note.id)).size, 2);
+  assert.deepEqual(state.notes.map(note => note.id), ['search-note-1']);
+  assert.match(state.notes[0].line, /everything I managed to find/i);
+  assert.equal(state.notes.some(note => /^(?:Your|You)\b/u.test(note.line)), false);
   const speech = await request('api/tts', { sessionId, body: { text: state.notes[0].line, voice: 'approved-voice' } });
   assert.equal(speech.status, 200);
+  const padded = await request('api/tts', {
+    sessionId,
+    body: { text: 'Eh Your receipt shows the pages I could check.', voice: 'approved-voice' },
+  });
+  assert.equal(padded.status, 400);
   const { data: receipt } = await request('end', { sessionId, body: {} });
   assert.equal(receipt.findings.length, 1);
   assert.equal(receipt.notes, undefined);
@@ -249,8 +259,9 @@ test('exa access denial and a missing Adaption key are not a thin search', async
   const state = await nextState(request, started.data.sessionId);
   assert.equal(state.status, 'incomplete');
   assert.equal(state.reason, 'exa-access-denied');
+  assert.deepEqual(state.notes.map(note => note.id), ['search-note-1']);
   assert.match(state.notes[0].line, /live search isn’t configured/i);
-  assert.equal(state.notes.some(note => /search was incomplete/i.test(note.line)), false);
+  assert.equal(state.notes.some(note => /search was incomplete|Your receipt|You can open/i.test(note.line)), false);
   const ended = await request('end', { sessionId: started.data.sessionId, body: {} });
   assert.equal(ended.data.reason, 'exa-access-denied');
   assert.equal(ended.data.score, null);
@@ -266,6 +277,7 @@ test('exa access denial and a missing Adaption key are not a thin search', async
     }),
   });
   const adaption = await configured('start', { body: { firstName: 'Mira', lastName: 'Vale', consent: true } });
+  assert.equal(adaption.data.notes.length, 1);
   assert.match(adaption.data.notes[0].line, /live search isn’t configured/i);
   const thinId = randomUUID();
   const thin = await startServer(t, {
@@ -278,6 +290,55 @@ test('exa access denial and a missing Adaption key are not a thin search', async
     }),
   });
   const little = await thin('start', { body: { firstName: 'Mira', lastName: 'Vale', consent: true } });
+  assert.equal(little.data.notes.length, 1);
   assert.match(little.data.notes[0].line, /fewer than three/i);
-  assert.equal(/isn’t configured/i.test(little.data.notes.map(note => note.line).join(' ')), false);
+  assert.equal(/isn’t configured|Your receipt|You can open/i.test(little.data.notes.map(note => note.line).join(' ')), false);
+});
+
+test('a provider timeout is one search note and one server line, not an NPC status', async t => {
+  const lines = [];
+  const request = await startServer(t, {
+    loadSettings() {},
+    log: line => lines.push(line),
+    createSession: input => createSearchSession({ ...input, forceIncomplete: 'reveal-coverage-timeout' }),
+  });
+  const started = await request('start', { body: { firstName: 'Mira', lastName: 'Vale', consent: true } });
+  const state = started.data.status === 'searching' ? await nextState(request, started.data.sessionId) : started.data;
+  assert.equal(state.status, 'incomplete');
+  assert.equal(state.reason, 'reveal-coverage-timeout');
+  assert.deepEqual(state.notes, [{
+    id: 'search-note-1',
+    line: 'Eh, the search was incomplete. I left what I found in your receipt.',
+  }]);
+  assert.equal(JSON.stringify(state).includes('Search timed out'), false);
+  assert.deepEqual(lines, ['Search incomplete: Exa failed because the extra public-credit search timed out.']);
+  assert.equal(/Mira|Vale|API_KEY|sk-/i.test(lines.join('\n')), false);
+  await request('state', { sessionId: state.sessionId });
+  assert.equal(lines.length, 1);
+  const ended = await request('end', { sessionId: state.sessionId, body: {} });
+  assert.equal(ended.data.status, 'incomplete');
+  assert.equal(ended.data.reason, 'reveal-coverage-timeout');
+  assert.equal(ended.data.findings.length, 0);
+});
+
+test('an ElevenLabs timeout is one server line and does not include the spoken text', async t => {
+  const lines = [];
+  const request = await startServer(t, {
+    voices: ['approved-voice'],
+    log: line => lines.push(line),
+    synthesise: async () => {
+      const error = new Error('https://api.elevenlabs.io/v1/text-to-speech/approved-voice');
+      error.name = 'TimeoutError';
+      throw error;
+    },
+  });
+  const { data: { sessionId } } = await request('start', { body: { mode: 'fictional' } });
+  const { prompt } = await nextState(request, sessionId);
+  const text = spokenCampusLine(prompt.question);
+  const speech = await request('api/tts', { sessionId, body: { text, voice: 'approved-voice' } });
+  assert.equal(speech.status, 503);
+  assert.deepEqual(lines, ['ElevenLabs failed because the request timed out.']);
+  assert.equal(lines.join('\n').includes(text), false);
+  assert.equal(/approved-voice|elevenlabs\.io|api.key/i.test(lines.join('\n')), false);
+  await request('end', { sessionId, body: {} });
 });
