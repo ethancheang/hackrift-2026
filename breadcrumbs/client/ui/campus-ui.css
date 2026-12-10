@@ -294,7 +294,8 @@ input { accent-color: var(--campus-rust); font: inherit; }
 .receipt-finding h3 { margin: .375rem 0 0; font-size: 1.125rem; line-height: 1.35; overflow-wrap: anywhere; }
 .receipt-match,
 .receipt-note,
-.receipt-empty { margin: .375rem 0 0; }
+.receipt-empty,
+.receipt-unscored { margin: .375rem 0 0; }
 .receipt-match { font-size: .875rem; }
 .receipt-tier { margin: .5rem 0 0; font: 700 .8125rem/1.4 var(--campus-mono); letter-spacing: .04em; text-transform: uppercase; }
 .receipt-tier-high { color: var(--campus-rust); }
@@ -305,6 +306,10 @@ input { accent-color: var(--campus-rust); font: inherit; }
 .receipt-tips ul { margin: .25rem 0 0; padding-left: 1.125rem; }
 .receipt-tips li + li { margin-top: .25rem; }
 .receipt-band { margin: 0 0 1rem; color: var(--campus-secondary); }
+.receipt-finding button { margin-top: .75rem; }
+.receipt-locked h3,
+.receipt-locked .receipt-tips { opacity: .55; }
+.receipt-rescore { margin: 0 0 1rem; font: 700 .875rem/1.35 var(--campus-mono); }
 .receipt-dialogue { margin: .75rem 0 0; padding-left: .75rem; border-left: 2px solid var(--campus-rust); }
 
 .receipt-sources { margin-top: .5rem; }
@@ -320,7 +325,9 @@ input { accent-color: var(--campus-rust); font: inherit; }
 .receipt-sources blockquote { margin: .25rem 0 0; color: var(--campus-secondary); font-size: .875rem; white-space: pre-line; }
 .receipt-score { margin: 0 0 .375rem; }
 .receipt-score:last-child { margin-bottom: 1rem; }
+.receipt-unscored { margin: 0 0 1rem; }
 .receipt-footer button { min-width: 9rem; }
+.receipt-footer button.ghost { border-color: var(--campus-border); background: var(--campus-paper); color: var(--campus-ink); }
 
 @media (max-width: 36rem) {
   #intro { justify-items: center; padding: .75rem; background: #132c32ad; }

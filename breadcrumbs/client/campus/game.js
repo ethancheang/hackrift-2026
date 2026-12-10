@@ -9,6 +9,7 @@ const {
 } = await import(useFloorplan ? './world-floorplan.js' : './world.js');
 import { startCampusSession, pollCampusSession, answerCampusQuestion, endCampusSession, campusVoiceIds, fetchCampusSpeech } from '../api/campus-session.js';
 import { showReceipt } from '../ui/campus-receipt.js';
+import { SEARCH_NOT_CONFIGURED, searchNotConfigured } from '../../shared/search-status.js';
 import { exposureForHeard } from '../ui/exposure-meter.js';
 
 const $ = s => document.querySelector(s);
@@ -246,7 +247,9 @@ function updateRun(next) {
   if (next.status === 'question') {
     statusMessage('A stranger wants to ask you something.');
   } else if (next.status === 'complete' || next.status === 'incomplete') {
-    if (nextConversation()) {
+    if (searchNotConfigured(next.reason)) {
+      statusMessage(nextConversation() ? SEARCH_NOT_CONFIGURED + '. A stranger has something to say.' : SEARCH_NOT_CONFIGURED + '.');
+    } else if (nextConversation()) {
       statusMessage('Keep walking. A stranger has something to say.');
     } else if (next.status === 'incomplete') {
       statusMessage('Search coverage is incomplete. Check your receipt.');

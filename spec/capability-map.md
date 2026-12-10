@@ -35,7 +35,7 @@ For an impact test, invite a volunteer to predict what a stranger could learn, t
 
 ## Shared engineering conventions for all six specifications
 
-**Baseline.** The reference is [the prototype at `2f4a1a2`](https://github.com/ethancheang/hackrift-2026/tree/2f4a1a244d0059f58e03c112e0da94350f13b436). In the current checkout, the browser UI is in `breadcrumbs/client/index.html`, its scene and interactions are in `breadcrumbs/client/campus/game.js`, its fictional data is in `breadcrumbs/data/persona.js`, and its Node.js server is in `breadcrumbs/server/server.js`. The current version uses Node.js 24 and Three.js 0.160.0. Each spec describes a responsibility and leaves the eventual application file layout to implementation.
+**Baseline.** The reference is [the prototype at `2f4a1a2`](https://github.com/ethancheang/hackrift-2026/tree/2f4a1a244d0059f58e03c112e0da94350f13b436). In the current checkout, the browser UI is in `breadcrumbs/client/index.html`, its scene and interactions are in `breadcrumbs/client/campus/game.js`, its receipt is in `breadcrumbs/client/ui/campus-receipt.js`, and its Node.js server is in `breadcrumbs/server/server.js`. The current version uses Node.js 24 and Three.js 0.160.0. Each spec describes a responsibility and leaves the eventual application file layout to implementation.
 
 **Commands.** From the repository root, run `npm --prefix breadcrumbs start` and open `http://localhost:8765`. From the repository root, inspect the pinned baseline with `git show --stat 2f4a1a2`. For a proposed commit, the repository whitespace check is `git diff --staged --check`. Run `npm --prefix breadcrumbs test` to check the current implementation.
 
@@ -43,7 +43,7 @@ For an impact test, invite a volunteer to predict what a stranger could learn, t
 
 ```js
 import * as THREE from 'three';
-import { FINDINGS, RISK } from '../../data/persona.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 ```
 
 **Verification.** Each specification gives checks a reviewer can perform with fictional examples, controlled delayed or failed searches, or an opted-in live run. A prepared example can establish downstream behaviour. The discovery acceptance check needs independent live evidence. Proposed checks below are review criteria, not completed tests.

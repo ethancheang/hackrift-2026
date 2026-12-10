@@ -4,6 +4,7 @@ import { createSearchSession } from './discovery/workflow.mjs';
 import { npcRevealLimit } from './discovery/linkedin-fallback.mjs';
 import { fromDiscovery } from '../logic/from-discovery.js';
 import { rank } from '../logic/rank.js';
+import { searchNotConfigured } from '../shared/search-status.js';
 
 const requestLimit = 4096;
 const maxSpeechRequests = 10;
@@ -60,7 +61,9 @@ function presentState(snapshot) {
   const notes = [];
   if (status === 'complete' || status === 'incomplete') {
     let available = 'Eh, that’s everything I managed to find on this walk.';
-    if (reason === 'insufficient-sourced-reveals') {
+    if (searchNotConfigured(reason)) {
+      available = 'Eh, live search isn’t configured.';
+    } else if (reason === 'insufficient-sourced-reveals') {
       available = 'Eh, I found fewer than three things I could trace to a source.';
     } else if (status === 'incomplete') {
       available = 'Eh, the search was incomplete. I left what I found in your receipt.';
@@ -84,6 +87,11 @@ function presentRanked(assessment) {
     tier,
     reasons,
     tips,
+    category: finding.category,
+    claim: finding.claim,
+    sourceUrl: finding.sourceUrl,
+    sourceType: finding.sourceType,
+    confidence: finding.confidence,
   }));
 }
 
