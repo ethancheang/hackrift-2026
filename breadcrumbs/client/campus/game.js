@@ -5,7 +5,7 @@ import { clone } from 'three/addons/utils/SkeletonUtils.js';
 const useFloorplan = new URLSearchParams(location.search).get('map') !== 'heart';
 const {
   buildWorld, collide, SPAWN, MAP_BOUNDS, BUILDING_OUTLINES, GREEN_PTS, FLOORS, floorY, levelAtY,
-  FLOOR_AREAS, LIFTS, ROOMS, floorWalkable, clampFloor, roomAt, setViewLevel, buildingAt
+  FLOOR_AREAS, LIFTS, ROOMS, NEIGHBOURHOOD = [], floorWalkable, clampFloor, roomAt, setViewLevel, buildingAt
 } = await import(useFloorplan ? './world-floorplan.js' : './world.js');
 import { startCampusSession, pollCampusSession, answerCampusQuestion, endCampusSession, campusVoiceIds, fetchCampusSpeech } from '../api/campus-session.js';
 import { showReceipt } from '../ui/campus-receipt.js';
@@ -142,7 +142,7 @@ let level=2;
 let playerActor, ready = false;
 // SIT outfits: the Kenney palette has an unused black band at the top. Paint SIT colours there and point only
 // each character's shirt vertices at them, so trousers that share the shirt's swatch keep their colour.
-const OUTFITS = { red: '#b3261e', navy: '#26324a', white: '#f2eee8' };
+const OUTFITS = { red: '#b3261e', navy: '#26324a', white: '#f2eee8', black: '#202126' };
 let outfitTexture = null;
 function outfitMap(original) {
   if (outfitTexture) return outfitTexture;
@@ -188,9 +188,47 @@ function animate(actor,name) {
 }
 const startButton = $('#start');
 const nearbySpawns = [...reachable].sort((a, b) => a.p.distanceToSquared(spawn) - b.p.distanceToSquared(spawn));
+// Decorative shop staff never enter npcs, pathfinding, or conversation selection.
+const shopStaff = [];
+function addShopStaff(models) {
+  for (const [i, x, z, outfit, facing] of [
+    [0, 84.1, -30.05, 'black', 0], [1, 87.1, -30.8, 'black', .25],
+    [2, 101.7, -31.6, 'white', 0], [3, 105.5, -31.05, 'white', Math.PI]
+  ]) {
+    const actor = character(models[i + 1], undefined, outfit);
+    actor.mesh.name = outfit === 'black' ? 'Playmade staff' : 'Luckin staff';
+    actor.mesh.position.set(x, .2, z); actor.mesh.rotation.y = facing;
+    const uniform = new THREE.MeshLambertMaterial({color: outfit === 'black' ? '#202126' : '#1F3A93'});
+    if (outfit === 'black') {
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(.52, .58, .18, 12), uniform);
+      cap.position.set(0, 1.87, 0); actor.mesh.add(cap);
+      const brim = new THREE.Mesh(new THREE.BoxGeometry(.8, .055, .4), uniform);
+      brim.position.set(0, 1.79, .48); actor.mesh.add(brim);
+    } else {
+      const apron = new THREE.Mesh(new THREE.BoxGeometry(.57, .52, .08), uniform);
+      apron.position.set(0, .68, .36); actor.mesh.add(apron);
+      for (const x of [-.19, .19]) {
+        const strap = new THREE.Mesh(new THREE.BoxGeometry(.075, .18, .08), uniform);
+        strap.position.set(x, .98, .33); actor.mesh.add(strap);
+      }
+    }
+    shopStaff.push({...actor, facing, phase:i*1.7});
+  }
+}
+function updateShopStaff(dt) {
+  for (const staff of shopStaff) {
+    staff.mesh.visible = level === 2;
+    if (!paused) {
+      staff.mixer.update(dt);
+      staff.phase += dt * .35;
+      staff.mesh.rotation.y = staff.facing + Math.sin(staff.phase) * .18;
+    }
+  }
+}
 const loader = new GLTFLoader();
 Promise.all(['male-a',...roles.map(r=>r[0])].map(id => loader.loadAsync(`/assets/characters/character-${id}.glb`))).then(models => {
   playerActor = character(models[0],player,'red');
+  if(!useFloorplan) addShopStaff(models);
   for (let i=0;i<30;i++) {
     const k=i%roles.length, [,name]=roles[k];
     // Students mostly wear SIT red or navy; aunties, uncles and the runner keep their own clothes.
@@ -562,13 +600,17 @@ const ray=new THREE.Raycaster(), focus=new THREE.Vector3(), desired=new THREE.Ve
 camera.position.copy(spawn).add(useFloorplan
   ? new THREE.Vector3(Math.sin(yaw)*Math.cos(pitch)*zoom, Math.sin(pitch)*zoom+2, Math.cos(yaw)*Math.cos(pitch)*zoom)
   : new THREE.Vector3(0,7,-14));
+let cameraIndoors=false;
 function updateCamera(dt) {
   const inBuilding = level > 2 || useFloorplan ? buildingAt(player.position.x, player.position.z) : null;
+  if(!!inBuilding!==cameraIndoors){cameraIndoors=!!inBuilding;zoom=cameraIndoors?5.5:10;pitch=cameraIndoors?.25:.42;}
   if (`${level}|${inBuilding}` !== viewKey) applyView(level, inBuilding);
   for(const n of npcs) n.mesh.visible = useFloorplan ? n.level===level : (level===2 || n.level<=level);
   focus.copy(player.position);focus.y+=1.4;
   desired.set(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch)).multiplyScalar(zoom).add(focus);
+  if(inBuilding)desired.y=Math.min(desired.y,floorY(level)+3.1);
   camera.position.lerp(desired,1-Math.exp(-8*dt));
+  if(inBuilding)camera.position.y=Math.min(camera.position.y,floorY(level)+3.1);
   direction.subVectors(camera.position,focus);const distance=direction.length();direction.normalize();
   ray.set(focus,direction);ray.far=distance+.4;
   const hit=ray.intersectObjects(buildings,false)[0];
@@ -583,6 +625,7 @@ function polygon(pts,color) {ctx.fillStyle=color;ctx.beginPath();pts.forEach(([x
 function minimap() {
   ctx.fillStyle='#f3eee3';ctx.fillRect(0,0,map.width,map.height);polygon(GREEN_PTS,'#98b57b');
   for(const b of BUILDING_OUTLINES)polygon(b.pts,b.kind==='hub'?'#b66a58':'#a5aaac');
+  for(const b of NEIGHBOURHOOD){polygon(b.pts,b.color);ctx.fillStyle='#24333b';ctx.font='9px system-ui';ctx.textAlign='center';ctx.fillText(b.name,mx((b.pts[0][0]+b.pts[2][0])/2),mz(b.pts[2][1])+10);ctx.textAlign='left';}
   if(level>2)for(const pts of FLOOR_AREAS[level])polygon(pts,'#dbb664');
   for(const d of LIFTS.filter(d=>d.level===level)){ctx.fillStyle='#315e77';ctx.fillRect(mx(d.p[0])-2,mz(d.p[1])-2,4,4);}
   ctx.save();ctx.translate(mx(player.position.x),mz(player.position.z));ctx.rotate(-player.rotation.y);
@@ -617,6 +660,7 @@ function frame(now) {
     }
     updateLift(dt);updateRoomToast();minimap();
   }
+  updateShopStaff(dt);
   if(playing && !paused) {playerActor?.mixer.update(dt);for(const n of npcs)n.mixer.update(dt);}
   sun.target.position.copy(player.position);sun.position.copy(player.position).add(new THREE.Vector3(-80,140,65));
   if(!paused)updateCamera(dt);
@@ -666,8 +710,8 @@ function updateLift(dt){
     const d=liftTrip.destination;level=d.level;player.position.set(d.p[0],floorY(level),d.p[1]);
     // Camera sits off to one side so the lift doors behind the player never hide them.
     player.rotation.y=d.angle;yaw=d.angle+Math.PI+.9;
-    // Indoors: closer and higher, looking down into the cutaway. Outdoors: back to the wide view.
-    zoom=level>2?8:10; pitch=level>2?.62:.42;
+    cameraIndoors=level>2&&!!buildingAt(d.p[0],d.p[1]);
+    zoom=cameraIndoors?5.5:10;pitch=cameraIndoors?.25:.42;
     camera.position.copy(player.position).add(new THREE.Vector3(Math.sin(yaw)*Math.cos(pitch)*zoom,Math.sin(pitch)*zoom+1.4,Math.cos(yaw)*Math.cos(pitch)*zoom));
     liftTrip.moved=true;liftFade.style.opacity='0';nextEncounter=clock+3;
   }

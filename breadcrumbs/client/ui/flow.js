@@ -73,13 +73,13 @@ export function askClarify() {
     };
     const onKey = event => {
       if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
-      const answer = { '1': 'yes', '2': 'no', '3': 'unsure' }[event.key];
+      const answer = { '1': 'yes', '2': 'no' }[event.key];
       if (answer) { event.preventDefault(); event.stopImmediatePropagation(); finish(answer); }
     };
     cancelClarify = () => finish('unsure');
     choices.setAttribute('role', 'group');
-    choices.setAttribute('aria-label', 'Is this finding about you? Keys 1, 2 or 3 also answer.');
-    [ ["Yes, that's me", 'yes'], ['No, not me', 'no'], ['Not sure', 'unsure'] ].forEach(([label, answer], index) => {
+    choices.setAttribute('aria-label', 'Is this finding about you? Keys 1 or 2 also answer.');
+    [ ["Yes, that's me", 'yes'], ['No, not me', 'no'] ].forEach(([label, answer], index) => {
       const button = document.createElement('button');
       button.type = 'button';
       button.textContent = `${index + 1}. ${label}`;
